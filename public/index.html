@@ -48,18 +48,70 @@
     gap: 20px; 
     color: white;
 ">
-    <!-- スピナーと原寸サイズアイコンを重ね合わせるコンテナ -->
+    <!-- エフェクトと原寸サイズアイコンを重ね合わせるコンテナ -->
     <div style="position: relative; display: flex; justify-content: center; align-items: center; width: 48px; height: 48px;">
-        <!-- クルクル回るスピナー -->
-        <div class="spinner" style="position: absolute; width: 100%; height: 100%; top: 0; left: 0; box-sizing: border-box;"></div>
+        <!-- 5x5 スプライトシートアニメーション（黄金比サイズ: 78px） -->
+        <div class="spinner" style="position: absolute; width: 78px; height: 78px; top: 50%; left: 50%; transform: translate(-50%, -50%) translate3d(0, 0, 0); box-sizing: border-box;"></div>
         
         <!-- ど真ん中に配置する原寸サイズのアイコン画像 -->
-        <img src="//imglive.net/badge.png" alt="Icon" style="position: absolute; max-width: none; max-height: none; object-fit: contain;">
+        <img src="//imglive.net/badge.png" alt="Icon" style="position: relative; z-index: 2; max-width: none; max-height: none; object-fit: contain; transform: translate3d(0, 0, 0);">
     </div>
     
     <!-- ローディングテキスト -->
     <div class="loading-text">Now Loading<span class="dots-box"><span class="d1">.</span><span class="d2">.</span><span class="d3">.</span></span></div>
 </div>
+
+<style>
+.spinner {
+    background-image: url('/texture_assets/Circle2_Sheet_Yellow.png');
+    background-size: 500% 500%;
+    background-repeat: no-repeat;
+    border: none;
+    border-radius: 0;
+    mix-blend-mode: screen;
+    will-change: background-position, transform;
+    backface-visibility: hidden;
+    animation: circle2SheetAnim 1.5s steps(1, end) infinite;
+    pointer-events: none;
+}
+
+@keyframes circle2SheetAnim {
+    /* 1行目 (0% - 20%) */
+    0%   { background-position: 0% 0%; }
+    4%   { background-position: 25% 0%; }
+    8%   { background-position: 50% 0%; }
+    12%  { background-position: 75% 0%; }
+    16%  { background-position: 100% 0%; }
+
+    /* 2行目 (20% - 40%) */
+    20%  { background-position: 0% 25%; }
+    24%  { background-position: 25% 25%; }
+    28%  { background-position: 50% 25%; }
+    32%  { background-position: 75% 25%; }
+    36%  { background-position: 100% 25%; }
+
+    /* 3行目 (40% - 60%) */
+    40%  { background-position: 0% 50%; }
+    44%  { background-position: 25% 50%; }
+    48%  { background-position: 50% 50%; }
+    52%  { background-position: 75% 50%; }
+    56%  { background-position: 100% 50%; }
+
+    /* 4行目 (60% - 80%) */
+    60%  { background-position: 0% 75%; }
+    64%  { background-position: 25% 75%; }
+    68%  { background-position: 50% 75%; }
+    72%  { background-position: 75% 75%; }
+    76%  { background-position: 100% 75%; }
+
+    /* 5行目 (80% - 100%) */
+    80%  { background-position: 0% 100%; }
+    84%  { background-position: 25% 100%; }
+    88%  { background-position: 50% 100%; }
+    92%  { background-position: 75% 100%; }
+    96%  { background-position: 100% 100%; }
+}
+</style>
 
 <!-- ゲーム画面本体 -->
 <div id="main-container" style="display: none; gap: 20px; align-items: flex-start;">
@@ -406,8 +458,9 @@
         <button id="pageWindowBtn" onclick="togglePageWindow()" style="height: 32px; font-size: 11px; padding: 0 10px;">📄 ページ一覧</button>
       </div>
 
-      <!-- 【2段目】コラム一覧、ユーザー一覧、露店を開く、ログアウト -->
+      <!-- 【2段目】グループ、コラム一覧、ユーザー一覧、露店を開く、ログアウト -->
       <div style="display: flex; gap: 6px; justify-content: flex-end;">
+        <button id="groupWindowBtn" onclick="toggleGroupWindow()" style="height: 32px; font-size: 11px; padding: 0 10px;">👥 グループ</button>
         <button id="columnWindowBtn" onclick="toggleColumnWindow()" style="height: 32px; font-size: 11px; padding: 0 10px;">📝 コラム一覧</button>
         <button id="userWindowBtn" onclick="toggleUserWindow()" style="height: 32px; font-size: 11px; padding: 0 10px;">👤 ユーザ一覧</button>
         <button id="vendingOpenBtn" onclick="openVendingMenu()" style="height: 32px; padding: 0 10px;">⛺ 露店を開く</button>

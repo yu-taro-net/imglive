@@ -1333,10 +1333,14 @@ window.addEventListener('keydown', (e) => {
         win.isOpen = !win.isOpen;
         
         // 🌟 追加：もしインベントリウィンドウなら、HTML側の表示状態（display）も完全同期させる
+        // 🌟 追加：もしインベントリウィンドウなら、HTML側の表示状態（display）も完全同期させる
         if (targetId === 'inventory') {
             const inventoryWindow = document.getElementById('inventory-window');
             if (inventoryWindow) {
                 inventoryWindow.style.display = win.isOpen ? 'block' : 'none';
+            }
+            if (typeof setInventoryCanvasHidden === 'function') {
+                setInventoryCanvasHidden(Boolean(win.isOpen));
             }
             // 開いた瞬間にCanvasの解像度を整えたり再描画する場合の安全策
             if (win.isOpen) {
@@ -1878,20 +1882,42 @@ window.addEventListener('DOMContentLoaded', () => {
     safeMakeDraggable('mzukan-overlay', 'mzukan-header');
 });
 
-// テスト用：即座にボタンを探してログに出す
-const testBtn = document.getElementById('inventory-close-btn');
-console.log("【強制テスト】閉じるボタンの検出:", testBtn);
+// 🌟 インベントリ閉じるボタン（#inventory-close-btn）の確実な制御
+document.addEventListener('click', (event) => {
+    const closeBtn = event.target && event.target.closest
+        ? event.target.closest('#inventory-close-btn')
+        : null;
 
-if (testBtn) {
-    testBtn.addEventListener('click', () => {
-        console.log("🟢 成功！ボタンがクリックされました！");
-        if (typeof toggleInventoryWindow === 'function') {
-            toggleInventoryWindow(false);
-        } else {
-            console.log("❌ toggleInventoryWindow 関数が見つかりません");
-        }
-    });
-}
+    if (!closeBtn) return;
+
+    console.log("🟢 成功！閉じるボタンがクリックされました:", closeBtn);
+
+    event.preventDefault();
+    event.stopPropagation();
+
+    const invWinEl = document.getElementById('inventory-window');
+    const gwObj = (typeof gameWindows !== 'undefined' && gameWindows)
+        ? gameWindows
+        : ((typeof window !== 'undefined' && window.gameWindows) ? window.gameWindows : null);
+
+    if (typeof toggleInventoryWindow === 'function') {
+        toggleInventoryWindow(false);
+    }
+
+    // toggleInventoryWindow 未定義・あるいは状態が残るケースに備えて同期
+    if (invWinEl) {
+        invWinEl.style.display = 'none';
+    }
+    if (gwObj && gwObj.inventory) {
+        gwObj.inventory.isOpen = false;
+    }
+
+    if (typeof selectedSlotIndex !== 'undefined') {
+        selectedSlotIndex = -1;
+    }
+    window.isHoveringInventoryCanvas = false;
+    window.hoveredItemForTooltip = null;
+}, true);
 
 const emitDropBookCard = ({ monsterKey, rank, displayName, amount, mouseX, mouseY, canvasEl = null }) => {
     const dropQty = Math.max(1, Number(amount) || 1);
@@ -2236,67 +2262,73 @@ canvas.addEventListener('mousedown', (event) => {
         }
 
         // 🌟 インベントリ（バッグ）ウィンドウ
+        // メインCanvas側のバッグスロットクリックは停止し、#inventoryCanvas 側に一本化する
         if (priorityWindow === "inventory" && win.isOpen) {
-            let bagX = win.x, bagY = win.y, cols = 5, slotSize = 40, spacing = 5;
-            let startX = bagX + 20, startY = bagY + 70;
-            let scrollRow = win.scrollY || 0;
-            let maxVisibleRows = 6, maxTotalSlots = 50;
+            const hasDomInventoryCanvas = Boolean(document.getElementById('inventoryCanvas'));
+            const isMainBagDisabled = Boolean(win.isHidden || hasDomInventoryCanvas);
 
-            let clickedSlotIndex = -1;
-            let drawnIndex = 0;
-            let startIndex = scrollRow * cols;
-            let endIndex = startIndex + (cols * maxVisibleRows);
+            if (!isMainBagDisabled) {
+                let bagX = win.x, bagY = win.y, cols = 5, slotSize = 40, spacing = 5;
+                let startX = bagX + 20, startY = bagY + 70;
+                let scrollRow = win.scrollY || 0;
+                let maxVisibleRows = 6, maxTotalSlots = 50;
 
-            for (let i = 0; i < maxTotalSlots; i++) {
-                if (i < startIndex || i >= endIndex) continue;
+                let clickedSlotIndex = -1;
+                let drawnIndex = 0;
+                let startIndex = scrollRow * cols;
+                let endIndex = startIndex + (cols * maxVisibleRows);
 
-                let col = drawnIndex % cols;
-                let row = Math.floor(drawnIndex / cols);
-                let x = startX + col * (slotSize + spacing);
-                let y = startY + row * (slotSize + spacing);
+                for (let i = 0; i < maxTotalSlots; i++) {
+                    if (i < startIndex || i >= endIndex) continue;
 
-                if (clickX >= x && clickX <= x + slotSize && clickY >= y && clickY <= y + slotSize) {
-                    clickedSlotIndex = i;
-                    break;
-                }
-                drawnIndex++;
-            }
+                    let col = drawnIndex % cols;
+                    let row = Math.floor(drawnIndex / cols);
+                    let x = startX + col * (slotSize + spacing);
+                    let y = startY + row * (slotSize + spacing);
 
-            if (clickedSlotIndex !== -1) {
-                const item = hero && hero.inventory && hero.inventory[clickedSlotIndex];
-                const vendingWin = document.getElementById('vending-window');
-                const isVendingOpen = vendingWin && vendingWin.style.display === 'block';
-
-                // 🌟 露店出品モード（共通関数を呼び出し）
-                if (item && isVendingOpen) {
-                    openVendingQuantityModal(item, item.count || 1, clickedSlotIndex);
-                    return;
+                    if (clickX >= x && clickX <= x + slotSize && clickY >= y && clickY <= y + slotSize) {
+                        clickedSlotIndex = i;
+                        break;
+                    }
+                    drawnIndex++;
                 }
 
-                // アイテム移動・スワップロジック
-                if (typeof selectedSlotIndex !== 'undefined' && selectedSlotIndex !== -1 && selectedSlotIndex !== clickedSlotIndex) {
-                    socket.emit('swapItems', { from: selectedSlotIndex, to: clickedSlotIndex });
-                    if (typeof playDropSound === 'function') playDropSound();
-                    selectedSlotIndex = -1;
-                    canvas.style.cursor = "grab"; 
-                } else if (typeof selectedSlotIndex !== 'undefined' && selectedSlotIndex === clickedSlotIndex) {
-                    selectedSlotIndex = -1; 
-                    canvas.style.cursor = "grab";
-                    if (typeof playDropSound === 'function') playDropSound();
-                } else if (item) {
-                    selectedSlotIndex = clickedSlotIndex; 
-                    canvas.style.cursor = "grabbing"; 
-                    if (typeof playHoverSound === 'function') playHoverSound();
-                }
-                return;
-            } else {
-                if (typeof selectedSlotIndex !== 'undefined' && selectedSlotIndex !== -1) {
-                    const item = hero.inventory[selectedSlotIndex];
-                    if (item && typeof openDropForm === 'function') {
-                        openDropForm(selectedSlotIndex, item);
-                        selectedSlotIndex = -1;
-                        canvas.style.cursor = "grab";
+                if (clickedSlotIndex !== -1) {
+                    const item = hero && hero.inventory && hero.inventory[clickedSlotIndex];
+                    const vendingWin = document.getElementById('vending-window');
+                    const isVendingOpen = vendingWin && vendingWin.style.display === 'block';
+
+                    // 🌟 露店出品モード（共通関数を呼び出し）
+                    if (item && isVendingOpen) {
+                        openVendingQuantityModal(item, item.count || 1, clickedSlotIndex);
                         return;
+                    }
+
+                    // アイテム移動・スワップロジック
+                    if (typeof selectedSlotIndex !== 'undefined' && selectedSlotIndex !== -1 && selectedSlotIndex !== clickedSlotIndex) {
+                        socket.emit('swapItems', { from: selectedSlotIndex, to: clickedSlotIndex });
+                        if (typeof playDropSound === 'function') playDropSound();
+                        selectedSlotIndex = -1;
+                        canvas.style.cursor = "grab"; 
+                    } else if (typeof selectedSlotIndex !== 'undefined' && selectedSlotIndex === clickedSlotIndex) {
+                        selectedSlotIndex = -1; 
+                        canvas.style.cursor = "grab";
+                        if (typeof playDropSound === 'function') playDropSound();
+                    } else if (item) {
+                        selectedSlotIndex = clickedSlotIndex; 
+                        canvas.style.cursor = "grabbing"; 
+                        if (typeof playHoverSound === 'function') playHoverSound();
+                    }
+                    return;
+                } else {
+                    if (typeof selectedSlotIndex !== 'undefined' && selectedSlotIndex !== -1) {
+                        const item = hero.inventory[selectedSlotIndex];
+                        if (item && typeof openDropForm === 'function') {
+                            openDropForm(selectedSlotIndex, item);
+                            selectedSlotIndex = -1;
+                            canvas.style.cursor = "grab";
+                            return;
+                        }
                     }
                 }
             }
@@ -4622,13 +4654,33 @@ canvas.addEventListener('click', (e) => {
         // ② グループ申し込み
         if (mouseX >= groupBtnX && mouseX <= groupBtnX + btnWidth && mouseY >= btnY && mouseY <= btnY + btnHeight) {
             const targetPlayer = window._selectedProfilePlayer;
-            console.log(`${targetPlayer.name} へグループ申し込み`);
+            if (!targetPlayer) return;
+
+            const targetName = targetPlayer.name || "相手";
+            const senderName = typeof getMyGroupDisplayName === 'function' ? getMyGroupDisplayName() : "自分";
+            const senderId = typeof getCurrentGroupPlayerId === 'function' ? getCurrentGroupPlayerId() : null;
+
+            if (targetPlayer.id && targetName && typeof setGroupMemberName === 'function') {
+                setGroupMemberName(targetPlayer.id, targetName);
+            }
+
+            console.log(`${targetName} へグループ申し込み`);
+            console.log('画面Aから送信する targetId:', targetPlayer.id); // 👈 ここに追加
+
             if (typeof socket !== 'undefined' && targetPlayer.id) {
                 socket.emit('sendGroupInvite', {
                     targetId: targetPlayer.id,
-                    senderName: window.hero ? window.hero.name : "自分"
+                    senderId,
+                    senderName
                 });
             }
+
+            if (typeof addSystemMessage === 'function') {
+                addSystemMessage(`${targetName} にグループ招待を送信しました。`);
+            }
+
+            window._isProfileWindowOpen = false;
+            window._selectedProfilePlayer = null;
             return;
         }
 
@@ -6544,24 +6596,136 @@ function drawChannelHUD(hero) {
 // :::DRAW_HELD_ITEM::: 🖐️ マウス追従アイテム（ドラッグ中）の描画
 // ============================================================
 /**
- * 役割：
- * - ドラッグ操作中（isDiscardingがfalse）かつアイテムが選択されているかを判定
- * - マウス座標(mouseX, mouseY)を基準にしたアイテム画像のレンダリング
- * - 半透明処理(globalAlpha = 0.6)による「掴んでいる感」の演出
- * - 描画コンテキストの保存・復元による環境汚染の防止
+- 役割：
+- - ドラッグ操作中（isDiscardingがfalse）かつアイテムが選択されているかを判定
+- - マウス座標(mouseX, mouseY)を基準にしたアイテム画像のレンダリング
+- - 半透明処理(globalAlpha = 0.6)による「掴んでいる感」の演出
+- - 描画コンテキストの保存・復元による環境汚染の防止
  */
 function drawHeldItem() {
+    if (window.isHoveringInventoryCanvas) return;
+
+    /*
+    const isBagHidden = Boolean(
+        (typeof gameWindows !== 'undefined' && gameWindows && gameWindows.inventory && gameWindows.inventory.isHidden) ||
+        window.isInventoryCanvasHidden
+    );
+    if (isBagHidden) return;
+    */
+
     // 捨てる動作中でなく、有効なスロットが選択されている場合
     if (!isDiscarding && typeof selectedSlotIndex !== 'undefined' && selectedSlotIndex !== -1) {
-        if (inventoryVisualBuffer && inventoryVisualBuffer[selectedSlotIndex]) {
-            const item = inventoryVisualBuffer[selectedSlotIndex];
-            const itemImg = itemImages[item.type];
-            
-            if (itemImg) {
+        const sourceList = (window.hero && Array.isArray(window.hero.inventory))
+            ? window.hero.inventory
+            : ((typeof inventoryVisualBuffer !== 'undefined') ? inventoryVisualBuffer : null);
+
+        if (sourceList && sourceList[selectedSlotIndex]) {
+            const item = sourceList[selectedSlotIndex];
+            if (!item || !item.type) return;
+
+            const catalogId = item.item_id || item.itemId || item.id;
+            const catalogEntry =
+                (catalogId && typeof ITEM_CATALOG !== 'undefined' && ITEM_CATALOG[catalogId]) ||
+                (item.type && typeof ITEM_CONFIG !== 'undefined' && ITEM_CONFIG[item.type]) ||
+                null;
+
+            const numericId = Number(catalogId || catalogEntry?.item_id || 0);
+            const keyName = String(item.type || item.name || catalogEntry?.name || '');
+
+            const isCircleAvatar = Boolean(
+                item.isCircleIcon ||
+                catalogEntry?.isCircleIcon ||
+                item.iconUrl ||
+                item.icon_url ||
+                catalogEntry?.iconUrl ||
+                catalogEntry?.icon_url ||
+                (numericId >= 50000 && numericId < 60000) ||
+                keyName.startsWith('avatar_')
+            );
+
+            let itemImg = null;
+            if (isCircleAvatar) {
+                const rawUrl =
+                    item.iconUrl ||
+                    item.icon_url ||
+                    catalogEntry?.iconUrl ||
+                    catalogEntry?.icon_url ||
+                    null;
+
+                if (rawUrl) {
+                    let resolvedSrc = String(rawUrl);
+                    if (typeof IMAGE_DOMAIN !== 'undefined' && IMAGE_DOMAIN !== "") {
+                        if (resolvedSrc.startsWith('/') && IMAGE_DOMAIN.endsWith('/')) {
+                            resolvedSrc = resolvedSrc.substring(1);
+                        }
+                        if (!resolvedSrc.startsWith('http://') && !resolvedSrc.startsWith('https://')) {
+                            resolvedSrc = IMAGE_DOMAIN + resolvedSrc;
+                        }
+                    } else if (!resolvedSrc.startsWith('/') && !resolvedSrc.startsWith('http://') && !resolvedSrc.startsWith('https://')) {
+                        resolvedSrc = '/' + resolvedSrc;
+                    }
+
+                    if (!window.itemImageCache) window.itemImageCache = {};
+                    if (!window.itemImageCache[resolvedSrc]) {
+                        const img = new Image();
+                        img.crossOrigin = "anonymous";
+                        img.src = resolvedSrc;
+                        window.itemImageCache[resolvedSrc] = img;
+                    }
+                    itemImg = window.itemImageCache[resolvedSrc];
+                }
+            }
+
+            if (!itemImg && item.image) {
+                itemImg = item.image;
+            } else if (!itemImg && typeof itemImages !== 'undefined' && itemImages[item.type]) {
+                itemImg = itemImages[item.type];
+            } else if (!itemImg && typeof ITEM_CONFIG !== 'undefined' && ITEM_CONFIG[item.type]) {
+                const config = ITEM_CONFIG[item.type];
+                itemImg = config.isAnimated ? (config.images ? config.images[0] : null) : config.image;
+            }
+
+            const isImgReady = Boolean(
+                itemImg &&
+                (typeof itemImg.complete === 'undefined' || itemImg.complete) &&
+                (typeof itemImg.naturalWidth === 'undefined' || itemImg.naturalWidth > 0)
+            );
+
+            if (isImgReady) {
+                const drawSize = 30; // スロット内アイコン（slotSize=40, m=5 → 30x30）と一致
+                const drawX = mouseX - drawSize / 2;
+                const drawY = mouseY - drawSize / 2;
+
                 ctx.save();
                 ctx.globalAlpha = 0.6; // 掴んでいる感を出すための半透明
-                // マウス座標を中心に描画
-                ctx.drawImage(itemImg, mouseX - 15, mouseY - 15, 30, 30);
+
+                if (isCircleAvatar) {
+                    const cropX = Number(item.cropX ?? item.crop_x ?? catalogEntry?.cropX ?? catalogEntry?.crop_x ?? 0.5);
+                    const cropY = Number(item.cropY ?? item.crop_y ?? catalogEntry?.cropY ?? catalogEntry?.crop_y ?? 0.25);
+                    const cropScale = Number(item.cropScale ?? item.crop_scale ?? catalogEntry?.cropScale ?? catalogEntry?.crop_scale ?? 1.5);
+
+                    const radius = drawSize / 2;
+                    const cx = drawX + radius;
+                    const cy = drawY + radius;
+
+                    ctx.beginPath();
+                    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+                    ctx.closePath();
+                    ctx.clip();
+
+                    const natW = itemImg.naturalWidth || drawSize;
+                    const natH = itemImg.naturalHeight || drawSize;
+                    const imgDrawW = drawSize * cropScale;
+                    const imgDrawH = drawSize * cropScale * (natH / natW);
+                    const imgDrawX = cx - imgDrawW * cropX;
+                    const imgDrawY = cy - imgDrawH * cropY;
+
+                    ctx.drawImage(itemImg, imgDrawX, imgDrawY, imgDrawW, imgDrawH);
+                } else {
+                    // マウス座標を中心に描画
+                    ctx.drawImage(itemImg, drawX, drawY, drawSize, drawSize);
+                }
+
                 ctx.restore();
             }
         }
@@ -6933,17 +7097,48 @@ function acceptGroupInvite() {
     const popup = document.getElementById("group-invite-popup");
     if (popup) popup.style.display = "none";
 
+    const inviterId = window._currentInviteData ? window._currentInviteData.senderId : null;
+    const inviterName = typeof currentInviterName !== 'undefined' && currentInviterName
+        ? currentInviterName
+        : (window._currentInviteData ? window._currentInviteData.senderName : "相手");
+
+    // 招待元の名前を覚えておく（グループウィンドウ表示用）
+    if (inviterId && inviterName && typeof setGroupMemberName === 'function') {
+        setGroupMemberName(inviterId, inviterName);
+    }
+
+    const myId = typeof getCurrentGroupPlayerId === 'function'
+        ? getCurrentGroupPlayerId()
+        : (typeof socket !== 'undefined' ? socket.id : null);
+    const myName = typeof getMyGroupDisplayName === 'function'
+        ? getMyGroupDisplayName()
+        : "メンバー";
+
     // 🌟 1. サーバーへ「受諾した」旨を伝える通信処理
     if (typeof socket !== 'undefined' && window._currentInviteData) {
         socket.emit('acceptGroupInvite', {
-            targetId: window._currentInviteData.senderId // 招待を送ってきた人のID
+            targetId: window._currentInviteData.senderId, // 招待を送ってきた人のID
+            accepterId: myId,
+            accepterName: myName
         });
     }
 
-    // 2. 名前の取得（currentInviterNameが定義されていなければ一時データから取得）
-    const inviterName = typeof currentInviterName !== 'undefined' 
-        ? currentInviterName 
-        : (window._currentInviteData ? window._currentInviteData.senderName : "相手");
+    // 🌟 2. ローカルのグループ状態とグループウィンドウに反映
+    if (typeof joinInvitedGroup === 'function') {
+        joinInvitedGroup(inviterId, inviterName);
+    }
+	
+	// 🌟 3. 受諾直後にグループウィンドウを開く
+    const groupWindow = document.getElementById("group-window");
+    if (groupWindow) {
+        groupWindow.style.display = "block";
+    }
+    if (typeof window._isGroupWindowOpen !== 'undefined') {
+        window._isGroupWindowOpen = true;
+    }
+    if (typeof renderGroupWindow === 'function') {
+        renderGroupWindow();
+    }
 
     console.log(`${inviterName}からのグループ招待を受諾しました`);
     
@@ -6953,6 +7148,9 @@ function acceptGroupInvite() {
     }
 
     // 使い終わった一時データをクリア
+    if (typeof currentInviterName !== 'undefined') {
+        currentInviterName = "";
+    }
     window._currentInviteData = null;
 }
 
@@ -6979,6 +7177,431 @@ function rejectGroupInvite() {
 
     // 使い終わった一時データをクリア
     window._currentInviteData = null;
+}
+
+function requestGroupInvite(targetPlayer) {
+    const target = targetPlayer || window._selectedProfilePlayer;
+    if (!target) return;
+
+    const targetId = target.id || target.playerId || target.socketId;
+    const targetName = target.name || "相手";
+    const senderName = typeof getMyGroupDisplayName === 'function' ? getMyGroupDisplayName() : "自分";
+    const senderId = typeof getCurrentGroupPlayerId === 'function' ? getCurrentGroupPlayerId() : null;
+
+    // 招待した相手の名前をあとで表示できるように控えておく
+    if (targetId && targetName && typeof setGroupMemberName === 'function') {
+        setGroupMemberName(targetId, targetName);
+    }
+
+    console.log(`${targetName} へグループ申し込み`);
+	console.log('requestGroupInvite 送信 targetId:', targetId);
+	
+    if (typeof socket !== 'undefined' && targetId) {
+        socket.emit('sendGroupInvite', {
+            targetId,
+            senderId,
+            senderName
+        });
+    }
+
+    if (typeof addSystemMessage === 'function') {
+        addSystemMessage(`${targetName} にグループ招待を送信しました。`);
+    }
+
+    window._isProfileWindowOpen = false;
+    window._selectedProfilePlayer = null;
+}
+
+// DOMボタン（#profile-btn-group）押下時のハンドラ
+document.addEventListener('click', (event) => {
+    const groupBtn = event.target && event.target.closest
+        ? event.target.closest('#profile-btn-group')
+        : null;
+    if (!groupBtn) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+
+    requestGroupInvite(window._selectedProfilePlayer);
+}, true);
+
+// 1. 表示・非表示の切り替え
+function setGroupWindowOpen(isOpen) {
+    const winEl = document.getElementById('group-window');
+    if (!winEl) return;
+
+    if (!winEl.style.left) winEl.style.left = '340px';
+    if (!winEl.style.top) winEl.style.top = '80px';
+    winEl.style.display = isOpen ? 'block' : 'none';
+}
+
+function toggleGroupWindow() {
+    const winEl = document.getElementById('group-window');
+    if (!winEl) return;
+    const isOpen = getComputedStyle(winEl).display !== 'none';
+    setGroupWindowOpen(!isOpen);
+}
+
+// 2. ×ボタンで閉じる（イベント委譲）
+document.addEventListener('click', (event) => {
+    const closeBtn = event.target.closest ? event.target.closest('#group-close-btn') : null;
+    if (!closeBtn) return;
+    setGroupWindowOpen(false);
+});
+
+// 3. ヘッダーのドラッグ移動
+(() => {
+    let dragging = false;
+    let offsetX = 0;
+    let offsetY = 0;
+
+    document.addEventListener('pointerdown', (event) => {
+        if (event.button !== 0 && event.pointerType === 'mouse') return;
+        const header = event.target.closest ? event.target.closest('#group-window .grp-header') : null;
+        if (!header) return;
+        if (event.target.closest('button, input, textarea, select, a')) return;
+
+        const winEl = header.closest('#group-window');
+        if (!winEl) return;
+
+        const rect = winEl.getBoundingClientRect();
+        dragging = true;
+        offsetX = event.clientX - rect.left;
+        offsetY = event.clientY - rect.top;
+        winEl.classList.add('is-dragging');
+        event.preventDefault();
+    });
+
+    document.addEventListener('pointermove', (event) => {
+        if (!dragging) return;
+        const winEl = document.getElementById('group-window');
+        if (!winEl) return;
+
+        const rect = winEl.getBoundingClientRect();
+        const maxLeft = Math.max(8, window.innerWidth - rect.width - 8);
+        const maxTop = Math.max(8, window.innerHeight - rect.height - 8);
+        const nextLeft = Math.min(Math.max(event.clientX - offsetX, 8), maxLeft);
+        const nextTop = Math.min(Math.max(event.clientY - offsetY, 8), maxTop);
+
+        winEl.style.left = `${Math.round(nextLeft)}px`;
+        winEl.style.top = `${Math.round(nextTop)}px`;
+    });
+
+    function stopDrag() {
+        if (!dragging) return;
+        dragging = false;
+        const winEl = document.getElementById('group-window');
+        if (winEl) winEl.classList.remove('is-dragging');
+    }
+
+    document.addEventListener('pointerup', stopDrag);
+    document.addEventListener('pointercancel', stopDrag);
+    window.addEventListener('blur', stopDrag);
+})();
+
+function getCurrentGroupPlayerId() {
+    if (window.__TEST_GROUP_ID__) {
+        return String(window.__TEST_GROUP_ID__);
+    }
+    if (window.hero && (window.hero.id || window.hero.playerId)) {
+        return String(window.hero.id || window.hero.playerId);
+    }
+    if (typeof window.myPlayerId !== 'undefined' && window.myPlayerId) {
+        return String(window.myPlayerId);
+    }
+    return 'p1';
+}
+
+function setTestGroupId(id) {
+    if (id) {
+        window.__TEST_GROUP_ID__ = String(id);
+    } else {
+        delete window.__TEST_GROUP_ID__;
+    }
+    if (typeof renderGroupWindow === 'function') {
+        renderGroupWindow();
+    }
+    return getCurrentGroupPlayerId();
+}
+
+const groupMemberNameMap = new Map();
+
+function setGroupMemberName(playerId, name) {
+    if (!playerId || !name) return;
+    groupMemberNameMap.set(String(playerId), String(name));
+}
+
+function escapeGroupHtml(str) {
+    return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        //.replace(/"/g, '&quot;')
+        //.replace(/'/g, '&#39;');
+}
+
+function getGroupMemberDisplayName(playerId) {
+    const id = String(playerId || '');
+    if (!id) return '不明なプレイヤー';
+
+    // 1. 招待受諾などで記録した名前があれば優先
+    if (groupMemberNameMap.has(id)) {
+        return groupMemberNameMap.get(id);
+    }
+
+    // 2. テスト用ID
+    if (id === 'leader_1') return 'リーダー(テスト)';
+    if (id === 'member_2') return 'メンバー2(テスト)';
+
+    // 3. 自分自身の名前（よくある変数名・プロパティを順番に確認）
+    const myId = typeof getCurrentGroupPlayerId === 'function'
+        ? String(getCurrentGroupPlayerId())
+        : '';
+    if (id === myId) {
+        if (window.hero && (window.hero.name || window.hero.playerName || window.hero.userName)) {
+            return String(window.hero.name || window.hero.playerName || window.hero.userName);
+        }
+        if (typeof window.myPlayerName !== 'undefined' && window.myPlayerName) {
+            return String(window.myPlayerName);
+        }
+    }
+
+    // 4. 画面上の他プレイヤー管理オブジェクトから探す
+    if (typeof window.players === 'object' && window.players && window.players[id]) {
+        const p = window.players[id];
+        if (p.name || p.playerName || p.userName) {
+            return String(p.name || p.playerName || p.userName);
+        }
+    }
+    if (typeof window.otherPlayers === 'object' && window.otherPlayers && window.otherPlayers[id]) {
+        const p = window.otherPlayers[id];
+        if (p.name || p.playerName || p.userName) {
+            return String(p.name || p.playerName || p.userName);
+        }
+    }
+
+    // 5. 見つからなければIDをそのまま返す
+    return id;
+}
+
+function getMyGroupDisplayName() {
+    if (window.hero && (window.hero.name || window.hero.playerName || window.hero.userName)) {
+        return String(window.hero.name || window.hero.playerName || window.hero.userName);
+    }
+    if (typeof window.myPlayerName !== 'undefined' && window.myPlayerName) {
+        return String(window.myPlayerName);
+    }
+    if (typeof window.playerName !== 'undefined' && window.playerName) {
+        return String(window.playerName);
+    }
+    return typeof getCurrentGroupPlayerId === 'function'
+        ? String(getCurrentGroupPlayerId())
+        : 'プレイヤー';
+}
+
+function renderGroupWindow() {
+    const bodyEl = document.getElementById('group-body');
+    if (!bodyEl) return;
+
+    const myId = getCurrentGroupPlayerId();
+    const group = typeof getPlayerGroup === 'function' ? getPlayerGroup(myId) : null;
+
+    if (!group) {
+        bodyEl.innerHTML = `
+            <div style="color: #94a3b8; margin-bottom: 10px;">現在グループに所属していません。</div>
+            <button id="group-create-btn" type="button" class="grp-btn">グループを作成</button>
+        `;
+
+        const createBtn = document.getElementById('group-create-btn');
+        if (createBtn && typeof createGroup === 'function') {
+            createBtn.addEventListener('click', () => {
+                createGroup(myId);
+                renderGroupWindow();
+            });
+        }
+        return;
+    }
+
+    const memberItemsHtml = group.members.map((memberId) => {
+        const isLeader = memberId === group.leaderId;
+        const badge = isLeader ? `<span class="grp-leader-badge">LEADER</span>` : '';
+        const displayName = escapeGroupHtml(getGroupMemberDisplayName(memberId));
+        return `
+            <li class="grp-member-item" title="${escapeGroupHtml(memberId)}">
+                <span>${displayName}</span>
+                ${badge}
+            </li>
+        `;
+    }).join('');
+
+    bodyEl.innerHTML = `
+        <div style="color: #cbd5e1; font-size: 11px;">メンバー (${group.members.length}人)</div>
+        <ul class="grp-member-list">${memberItemsHtml}</ul>
+        <button id="group-leave-btn" type="button" class="grp-btn grp-btn-leave">グループから抜ける</button>
+    `;
+
+    const leaveBtn = document.getElementById('group-leave-btn');
+    if (leaveBtn && typeof leaveGroup === 'function') {
+        leaveBtn.addEventListener('click', () => {
+            leaveGroup(myId);
+            renderGroupWindow();
+        });
+    }
+}
+
+// ウィンドウを開くときに最新状態を描画する
+const _origSetGroupWindowOpen = setGroupWindowOpen;
+setGroupWindowOpen = function(isOpen) {
+    _origSetGroupWindowOpen(isOpen);
+    if (isOpen) {
+        renderGroupWindow();
+    }
+};
+
+// ==========================================
+// グループ基本ロジック（最小セット）
+// ==========================================
+const groups = new Map();
+const playerGroupMap = new Map();
+
+function getPlayerGroup(playerId) {
+    if (!playerId) return null;
+    const groupId = playerGroupMap.get(String(playerId));
+    if (!groupId) return null;
+    return groups.get(groupId) || null;
+}
+
+// 相手がすでにグループを作成しているなどで招待できなかったときの通知
+if (typeof socket !== 'undefined' && socket) {
+    socket.on('groupInviteError', (data) => {
+        const msg = (data && data.message)
+            ? data.message
+            : '相手はすでにグループを作成しているため、招待できません。';
+
+        if (typeof addSystemMessage === 'function') {
+            addSystemMessage(msg);
+        } else {
+            console.warn(msg);
+        }
+    });
+}
+
+function createGroup(leaderId) {
+    const idStr = String(leaderId || '');
+    if (!idStr) return { ok: false, reason: 'INVALID_PLAYER_ID' };
+    if (playerGroupMap.has(idStr)) {
+        return { ok: false, reason: 'ALREADY_IN_GROUP', group: getPlayerGroup(idStr) };
+    }
+
+    const groupId = `group_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const group = {
+        id: groupId,
+        leaderId: idStr,
+        members: [idStr]
+    };
+
+    groups.set(groupId, group);
+    playerGroupMap.set(idStr, groupId);
+
+    // 👇 今回足すのはこのブロックだけです
+    if (typeof socket !== 'undefined' && socket) {
+        socket.emit('groupCreated', {
+            groupId: groupId,
+            leaderId: idStr
+        });
+    }
+
+    return { ok: true, group };
+}
+
+function leaveGroup(playerId) {
+    const idStr = String(playerId || '');
+    const group = getPlayerGroup(idStr);
+    if (!group) return { ok: false, reason: 'NOT_IN_GROUP' };
+
+    group.members = group.members.filter((m) => m !== idStr);
+    playerGroupMap.delete(idStr);
+
+    if (group.members.length === 0) {
+        groups.delete(group.id);
+
+        // 👇 抜けたことが確定したあとにサーバーへ知らせる
+        if (typeof socket !== 'undefined' && socket) {
+            socket.emit('groupLeft', {
+                playerId: idStr,
+                groupId: group.id,
+                disbanded: true
+            });
+        }
+
+        return { ok: true, disbanded: true };
+    }
+
+    if (group.leaderId === idStr) {
+        group.leaderId = group.members[0];
+    }
+
+    // 👇 メンバーが残っていても、自分が抜けたことはサーバーへ知らせる
+    if (typeof socket !== 'undefined' && socket) {
+        socket.emit('groupLeft', {
+            playerId: idStr,
+            groupId: group.id,
+            disbanded: false
+        });
+    }
+
+    return { ok: true, group };
+}
+
+function joinInvitedGroup(inviterId, inviterName) {
+    const myId = getCurrentGroupPlayerId();
+    const inviterKey = String(inviterId || inviterName || 'inviter');
+
+    // すでに自分が所属していなければ、一旦招待元のグループ（仮ID）に参加させる形にする
+    if (!getPlayerGroup(myId)) {
+        const groupId = `group_${inviterKey}`;
+        let group = groups.get(groupId);
+        if (!group) {
+            group = {
+                id: groupId,
+                leaderId: inviterKey,
+                members: [inviterKey]
+            };
+            groups.set(groupId, group);
+        }
+        if (!group.members.includes(myId)) {
+            group.members.push(myId);
+        }
+        playerGroupMap.set(myId, groupId);
+    }
+
+    if (typeof renderGroupWindow === 'function') {
+        renderGroupWindow();
+    }
+}
+
+function addAcceptedMemberToMyGroup(memberId) {
+    const myId = getCurrentGroupPlayerId();
+    const targetId = String(memberId || '');
+    if (!targetId) return;
+
+    let group = getPlayerGroup(myId);
+    if (!group && typeof createGroup === 'function') {
+        const created = createGroup(myId);
+        if (created && created.ok) {
+            group = created.group;
+        }
+    }
+    if (!group) return;
+
+    if (!group.members.includes(targetId)) {
+        group.members.push(targetId);
+    }
+    playerGroupMap.set(targetId, group.id);
+
+    if (typeof renderGroupWindow === 'function') {
+        renderGroupWindow();
+    }
 }
 
 function acceptTradeRequest() {
@@ -7078,7 +7701,7 @@ function rejectTradeRequest() {
 }
 
 /**
-- ❌ 交換窓を閉じる（キャンセルする）ときの処理
+ * ❌ 交換窓を閉じる（キャンセルする）ときの処理
  */
 function closeTradeWindow() {
 
@@ -7092,6 +7715,7 @@ function closeTradeWindow() {
     }
 
     // 自分と相手の「白薄（オーバーレイ）」を強制的に非表示にしてリセット
+    window._isMyTradeLocked = false;
     const myOverlay = document.getElementById('my-trade-overlay');
     const opponentOverlay = document.getElementById('opponent-trade-overlay');
     
@@ -8385,15 +9009,55 @@ function drawUIOverlay(hero) {
 
     // ウィンドウ群の描画
     drawGameWindows(hero);
+	
+	// バッグスロットのホバー判定（isHidden中でも有効にする）
+    if (typeof updateBagSlotHover === 'function') {
+        updateBagSlotHover();
+    }
     
     // ツールチップ描画の実行
     if (!window.isDisconnected && typeof tCtx !== 'undefined') {
         if (window.hoveredItemForTooltip) {
-            // スロットの位置ではなく、マウスのブラウザ画面上の生座標を渡す
-            const clientX = window.rawClientX !== undefined ? window.rawClientX : mouseX;
-            const clientY = window.rawClientY !== undefined ? window.rawClientY : mouseY;
-            
-            drawItemTooltip(tCtx, window.hoveredItemForTooltip, clientX, clientY, hero);
+            const invWin = (typeof gameWindows !== 'undefined' && gameWindows) ? gameWindows.inventory : null;
+            const isMainBagHidden = Boolean(invWin && invWin.isHidden);
+            const bagW = (invWin && typeof invWin.w === 'number') ? invWin.w : 260;
+            const bagH = (invWin && typeof invWin.h === 'number') ? invWin.h : 400;
+
+            // 画面基準（clientX/clientY）と stage基準（rawClientX/rawClientY）の両方を用意
+            const screenX = window.lastClientX !== undefined ? window.lastClientX : window.rawClientX;
+            const screenY = window.lastClientY !== undefined ? window.lastClientY : window.rawClientY;
+
+            const invCanvas = document.getElementById('inventoryCanvas');
+            const canvasRect = invCanvas ? invCanvas.getBoundingClientRect() : null;
+
+            const isOverInvCanvas = Boolean(
+                canvasRect &&
+                screenX !== undefined &&
+                screenY !== undefined &&
+                screenX >= canvasRect.left &&
+                screenX <= canvasRect.right &&
+                screenY >= canvasRect.top &&
+                screenY <= canvasRect.bottom
+            );
+
+            // メインCanvas側の隠れたバッグ枠上（かつ #inventoryCanvas 外）でのみツールチップをブロック
+            const isOverHiddenMainBag = Boolean(
+                isMainBagHidden &&
+                !isOverInvCanvas &&
+                invWin &&
+                typeof invWin.x === 'number' &&
+                typeof invWin.y === 'number' &&
+                mouseX >= invWin.x &&
+                mouseX <= invWin.x + bagW &&
+                mouseY >= invWin.y &&
+                mouseY <= invWin.y + bagH
+            );
+
+            if (!isOverHiddenMainBag) {
+                const tooltipX = window.rawClientX !== undefined ? window.rawClientX : mouseX;
+                const tooltipY = window.rawClientY !== undefined ? window.rawClientY : mouseY;
+                drawItemTooltip(tCtx, window.hoveredItemForTooltip, tooltipX, tooltipY, hero);
+            }
         }
     }
 }
@@ -9434,6 +10098,155 @@ window.badgeImg.onload = () => {
 window.badgeImg.src = '//imglive.net/badge.png';
 
 // ============================================================
+// :::PLAYER_NAME_STYLE::: ✨ プレイヤー名装飾設定
+// ============================================================
+// 'default' / 'gold' / 'neon' / 'sakura' / 'crimson'
+let PLAYER_NAME_STYLE_PRESET = 'neon';
+
+const PLAYER_NAME_STYLES = {
+    default: {
+        bgFill: 'rgba(0, 0, 0, 0.5)',
+        borderColor: null,
+        textColor: ({ currentOnline }) => (currentOnline ? '#ffd700' : '#ffffff'),
+        strokeColor: null,
+        strokeWidth: 0,
+        glowColor: null,
+        glowBlur: 0
+    },
+    gold: {
+        bgFill: 'rgba(28, 20, 4, 0.72)',
+        borderColor: 'rgba(250, 204, 21, 0.65)',
+        textColor: '#fef08a',
+        strokeColor: 'rgba(120, 53, 15, 0.9)',
+        strokeWidth: 3,
+        glowColor: 'rgba(250, 204, 21, 0.75)',
+        glowBlur: 8
+    },
+    neon: {
+        bgFill: 'rgba(8, 20, 38, 0.78)',
+        borderColor: 'rgba(56, 189, 248, 0.7)',
+        textColor: '#e0f2fe',
+        strokeColor: 'rgba(2, 132, 199, 0.85)',
+        strokeWidth: 2.5,
+        glowColor: '#38bdf8',
+        glowBlur: 10
+    },
+    sakura: {
+        bgFill: 'rgba(38, 12, 26, 0.72)',
+        borderColor: 'rgba(244, 114, 182, 0.65)',
+        textColor: '#fce7f3',
+        strokeColor: 'rgba(157, 23, 77, 0.85)',
+        strokeWidth: 2.5,
+        glowColor: 'rgba(244, 114, 182, 0.7)',
+        glowBlur: 7
+    },
+    crimson: {
+        bgFill: 'rgba(35, 7, 10, 0.82)',
+        borderColor: 'rgba(248, 113, 113, 0.75)',
+        textColor: '#fecaca',
+        strokeColor: 'rgba(127, 29, 29, 0.95)',
+        strokeWidth: 3,
+        glowColor: '#ef4444',
+        glowBlur: 9
+    },
+    emerald: {
+        bgFill: 'rgba(6, 28, 20, 0.76)',
+        borderColor: 'rgba(52, 211, 153, 0.68)',
+        textColor: '#d1fae5',
+        strokeColor: 'rgba(6, 95, 70, 0.9)',
+        strokeWidth: 2.5,
+        glowColor: 'rgba(16, 185, 129, 0.75)',
+        glowBlur: 8
+    },
+    amethyst: {
+        bgFill: 'rgba(24, 10, 42, 0.78)',
+        borderColor: 'rgba(192, 132, 252, 0.7)',
+        textColor: '#f3e8ff',
+        strokeColor: 'rgba(88, 28, 135, 0.92)',
+        strokeWidth: 2.5,
+        glowColor: 'rgba(168, 85, 247, 0.78)',
+        glowBlur: 9
+    },
+    silver: {
+        bgFill: 'rgba(24, 28, 36, 0.76)',
+        borderColor: 'rgba(203, 213, 225, 0.68)',
+        textColor: '#f8fafc',
+        strokeColor: 'rgba(51, 65, 85, 0.92)',
+        strokeWidth: 2.5,
+        glowColor: 'rgba(226, 232, 240, 0.65)',
+        glowBlur: 7
+    },
+    amber: {
+        bgFill: 'rgba(36, 17, 4, 0.76)',
+        borderColor: 'rgba(251, 146, 60, 0.68)',
+        textColor: '#ffedd5',
+        strokeColor: 'rgba(154, 52, 18, 0.92)',
+        strokeWidth: 3,
+        glowColor: 'rgba(249, 115, 22, 0.75)',
+        glowBlur: 8
+    },
+    ice: {
+        bgFill: 'rgba(7, 24, 44, 0.76)',
+        borderColor: 'rgba(125, 211, 252, 0.72)',
+        textColor: '#f0f9ff',
+        strokeColor: 'rgba(3, 105, 161, 0.88)',
+        strokeWidth: 2.5,
+        glowColor: 'rgba(186, 230, 253, 0.8)',
+        glowBlur: 9
+    },
+    obsidian: {
+        bgFill: 'rgba(10, 10, 14, 0.88)',
+        borderColor: 'rgba(148, 163, 184, 0.45)',
+        textColor: '#e2e8f0',
+        strokeColor: 'rgba(15, 23, 42, 0.98)',
+        strokeWidth: 3,
+        glowColor: 'rgba(148, 163, 184, 0.35)',
+        glowBlur: 5
+    }
+};
+
+function setPlayerNameStyle(presetName) {
+    if (PLAYER_NAME_STYLES[presetName]) {
+        PLAYER_NAME_STYLE_PRESET = presetName;
+    }
+    return PLAYER_NAME_STYLE_PRESET;
+}
+
+// ============================================================
+// :::PLAYER_NAME_STYLE_CMD::: 💬 /namestyle チャットコマンド処理
+// ============================================================
+function handlePlayerNameStyleCommand(text) {
+    if (typeof text !== 'string') return false;
+
+    const trimmed = text.trim();
+    const match = trimmed.match(/^\/namestyle(?:\s+(\S+))?$/i);
+    if (!match) return false;
+
+    const keys = Object.keys(PLAYER_NAME_STYLES);
+    const arg = match[1] ? match[1].toLowerCase() : null;
+
+    if (!arg) {
+        const currentIdx = keys.indexOf(PLAYER_NAME_STYLE_PRESET);
+        const nextKey = keys[(currentIdx + 1) % keys.length];
+        setPlayerNameStyle(nextKey);
+        return true;
+    }
+
+    if (arg === 'list' || arg === 'help') {
+        console.log('✨ 利用可能な名前スタイル:', keys.join(', '));
+        return true;
+    }
+
+    if (PLAYER_NAME_STYLES[arg]) {
+        setPlayerNameStyle(arg);
+        return true;
+    }
+
+    console.warn(`⚠️ 不明な名前スタイルです: "${arg}"（利用可能: ${keys.join(', ')}）`);
+    return true;
+}
+
+// ============================================================
 // :::DRAW_PLAYER_UI::: 🏷️ キャラクター頭上UI（HPバー・名前）の表示
 // ============================================================
 function drawPlayerUI(ctx, p, isMe, pW, frame) {
@@ -9466,7 +10279,8 @@ function drawPlayerUI(ctx, p, isMe, pW, frame) {
         ctx.fillRect(barX, barY, barW * hpRate, barH);
     }
 
-    // --- 2. プレイヤー名とバッジ画像の描画 (自分も他人も表示) ---
+    // --- 2. 装飾プリセットと表示名の決定 ---
+    const styleCfg = PLAYER_NAME_STYLES[PLAYER_NAME_STYLE_PRESET] || PLAYER_NAME_STYLES.default;
     const rawName = p.name || "Player";
     
     // フォントの設定
@@ -9481,7 +10295,7 @@ function drawPlayerUI(ctx, p, isMe, pW, frame) {
     // 背景帯の合計幅
     const totalW = nameWidth + badgeW + VIEW_CONFIG.playerName.paddingW;
     
-    // 名本のベース位置を計算
+    // 名前のベース位置を計算
     let nameY = p.y + ((p.y > VIEW_CONFIG.groundThreshold) 
         ? VIEW_CONFIG.playerName.offsetY_ground 
         : VIEW_CONFIG.playerName.offsetY_air) - 5;
@@ -9490,14 +10304,15 @@ function drawPlayerUI(ctx, p, isMe, pW, frame) {
         nameY = VIEW_CONFIG.playerName.safeMargin;
     }
     
-    // --- 3. 角丸の背景を描画（高さを22pxに少し広げ、位置を調整） ---
+    // --- 3. 角丸の背景＆枠線を描画 ---
     const bgX = p.x + pW / 2 - totalW / 2;
-    const bgH = 22; // 高さを少し持たせてはみ出しを防ぐ
-    const bgY = nameY - 12; // 基準位置に対して背景を上下中央に配置
+    const bgH = 22;
+    const bgY = nameY - 12;
     const bgW = totalW;
-    const radius = 4; // 角の丸み
+    const radius = 4;
 
-    ctx.fillStyle = "rgba(0, 0, 0, 0.5)";
+    ctx.save();
+    ctx.fillStyle = styleCfg.bgFill || "rgba(0, 0, 0, 0.5)";
     ctx.beginPath();
     ctx.moveTo(bgX + radius, bgY);
     ctx.lineTo(bgX + bgW - radius, bgY);
@@ -9510,28 +10325,52 @@ function drawPlayerUI(ctx, p, isMe, pW, frame) {
     ctx.quadraticCurveTo(bgX, bgY, bgX + radius, bgY);
     ctx.closePath();
     ctx.fill();
+
+    if (styleCfg.borderColor) {
+        ctx.strokeStyle = styleCfg.borderColor;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+    }
+    ctx.restore();
     
     // --- 4. バッジ画像と名前テキストの描画 ---
     let currentX = p.x + pW / 2 - totalW / 2 + (VIEW_CONFIG.playerName.paddingW / 2);
     
-    // 🔤 垂直基準を "middle"（中央揃え）にすることで、背景の縦中央に完全に合わせる
     ctx.textBaseline = "middle";
-
-    // 背景の縦中央座標を計算
     const centerY = bgY + (bgH / 2);
 
     if (currentLinked && window.badgeImg && (window.badgeImg.complete || window.isBadgeLoaded)) {
-        // バッジも背景の中央に配置（画像サイズ16x16なので中心から-8px）
         ctx.drawImage(window.badgeImg, currentX, centerY - (imgH / 2), imgW, imgH);
         currentX += imgW + 4; 
     }
     
-    // --- 5. 名前のテキスト描画 ---
-    ctx.fillStyle = currentOnline ? "#ffd700" : "#ffffff";
-    ctx.textAlign = "left"; 
-    // 文字も背景の完全な縦中央（centerY）に配置
-	// 調整2026-9-2
+    // --- 5. 名前のテキスト描画（縁取り・グロー対応） ---
+    const resolvedTextColor = (typeof styleCfg.textColor === 'function')
+        ? styleCfg.textColor({ p, isMe, currentOnline, currentLinked })
+        : (styleCfg.textColor || (currentOnline ? "#ffd700" : "#ffffff"));
+
+    ctx.save();
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+
+    if (styleCfg.glowColor && styleCfg.glowBlur > 0) {
+        ctx.shadowColor = styleCfg.glowColor;
+        ctx.shadowBlur = styleCfg.glowBlur;
+        ctx.shadowOffsetX = 0;
+        ctx.shadowOffsetY = 0;
+    }
+
+    if (styleCfg.strokeColor && styleCfg.strokeWidth > 0) {
+        ctx.strokeStyle = styleCfg.strokeColor;
+        ctx.lineWidth = styleCfg.strokeWidth;
+        ctx.lineJoin = 'round';
+        ctx.strokeText(rawName, currentX, centerY - 1);
+    }
+
+    ctx.fillStyle = resolvedTextColor;
+    // 調整2026-9-2
     ctx.fillText(rawName, currentX, centerY - 1);
+    ctx.restore();
     
     // 他の描画に影響を与えないようベースラインをデフォルトに戻す
     ctx.textBaseline = "alphabetic";
@@ -9753,6 +10592,8 @@ function applyEnemyAuraEffect(auraType, drawFunction) {
  */
 function drawEnemies(enemies, hero, frame) {
 
+	window._enemyHitBoxes = [];
+	
 	// 2026-9-5停止
 	//console.log("🎨 描画ループ開始！ 現在の敵の数:", enemies.length);
 	
@@ -9765,6 +10606,8 @@ function drawEnemies(enemies, hero, frame) {
 	
 	// 描画ループの中など
 if (enemies.length !== window.lastEnemyCount) {
+
+	window._enemyHitBoxes = [];
     //console.log(`⚠️ 敵の数が変化しました: ${window.lastEnemyCount} → ${enemies.length}`);
 	const aliveEnemies = enemies.filter(e => e && e.alive);
 	// 停止 2026-9-24
@@ -9875,6 +10718,17 @@ if (enemies.length !== window.lastEnemyCount) {
 
             // 描画のガタつきを防ぐため、整数座標に丸める
             ctx.translate(Math.round(baseX), Math.round(finalY));
+			
+			const centerX = Math.round(baseX);
+            const bottomY = Math.round(finalY);
+            const topY = bottomY - (footY || drawH);
+            window._enemyHitBoxes.push({
+                name: en.name || en.type || "Monster",
+                left: centerX - drawW / 2,
+                right: centerX + drawW / 2,
+                top: topY,
+                bottom: bottomY
+            });
 
             let shouldFlip = (en.dir === 1);
             if (isMonsterType) shouldFlip = !shouldFlip;
@@ -9933,6 +10787,46 @@ if (enemies.length !== window.lastEnemyCount) {
         // 🏥 HPバー描画
         drawEnemyHPBar(en, frame);
     });
+	
+	// 👇 ここからステップ3の名前枠描画を追加
+    if (window._hoveredEnemyInfo && typeof mouseX === 'number' && typeof mouseY === 'number') {
+        const label = window._hoveredEnemyInfo.name;
+
+        ctx.save();
+        ctx.font = "bold 13px sans-serif";
+        const padX = 10;
+        const boxW = Math.ceil(ctx.measureText(label).width + padX * 2);
+        const boxH = 24;
+
+        let boxX = Math.round(mouseX + 12);
+        let boxY = Math.round(mouseY - boxH - 8);
+
+        if (boxX + boxW > VIEW_CONFIG.SCREEN_WIDTH - 8) {
+            boxX = Math.round(mouseX - boxW - 12);
+        }
+        if (boxX < 8) boxX = 8;
+
+        if (boxY < 8) {
+            boxY = Math.round(mouseY + 14);
+        }
+        if (boxY + boxH > VIEW_CONFIG.SCREEN_HEIGHT - 8) {
+            boxY = VIEW_CONFIG.SCREEN_HEIGHT - boxH - 8;
+        }
+
+        ctx.fillStyle = "rgba(18, 22, 30, 0.88)";
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.28)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(boxX, boxY, boxW, boxH, 5);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = "#ffffff";
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillText(label, boxX + padX, boxY + boxH / 2 + 0.5);
+        ctx.restore();
+    }
 }
 
 function loadSingleEnemyImages(enemy) {
@@ -12018,7 +12912,7 @@ function drawItems(items, frame) {
             }
         } else if (isImageSafe) {
             if (isAvatarItem) {
-                // --- 🟢 フィールド上のアバターアイコン（丸枠＋アイテム感マシマシのメダリオン演出） ---
+                // --- 🟢 フィールド上のアバターアイコン（丸枠＋円弧エフェクト＋メダリオン演出） ---
                 ctx.imageSmoothingEnabled = true;
                 ctx.imageSmoothingQuality = 'high';
 
@@ -12027,6 +12921,58 @@ function drawItems(items, frame) {
                 const cropX = Number(item.cropX ?? item.crop_x ?? 0.5);
                 const cropY = Number(item.cropY ?? item.crop_y ?? 0.6);
                 const cropScale = Number(item.cropScale ?? item.crop_scale ?? 3);
+
+                // ✨ 5x5 円弧エフェクト（Circle1_Sheet_Yellow.png）
+                const circleSheetSrc = '/item_assets/Circle1_Sheet_Yellow.png';
+                if (!window.itemImageCache) window.itemImageCache = {};
+                if (!window.itemImageCache[circleSheetSrc]) {
+                    const sheetImg = new Image();
+                    sheetImg.crossOrigin = "anonymous";
+                    sheetImg.src = circleSheetSrc;
+                    window.itemImageCache[circleSheetSrc] = sheetImg;
+                }
+                const circleSheetImg = window.itemImageCache[circleSheetSrc];
+
+                if (
+                    circleSheetImg &&
+                    circleSheetImg.complete &&
+                    typeof circleSheetImg.naturalWidth === 'number' &&
+                    circleSheetImg.naturalWidth > 0 &&
+                    typeof circleSheetImg.naturalHeight === 'number' &&
+                    circleSheetImg.naturalHeight > 0
+                ) {
+                    const cols = 5;
+                    const rows = 5;
+                    const totalFrames = cols * rows;
+                    item._avatarEffectTick = (item._avatarEffectTick || 0) + 1;
+
+                    // アイテムごとの初期位相オフセット（完全一致を防ぐ）
+                    const phaseOffset = Math.abs(Math.floor(Number(offset) || 0));
+                    const animFrame = (Math.floor(item._avatarEffectTick / 2) + phaseOffset) % totalFrames;
+
+                    const col = animFrame % cols;
+                    const row = Math.floor(animFrame / cols);
+                    const cellW = circleSheetImg.naturalWidth / cols;
+                    const cellH = circleSheetImg.naturalHeight / rows;
+                    const effectSize = circleSize * 1.65;
+
+                    ctx.save();
+                    ctx.rotate(-item.angle);
+                    ctx.globalCompositeOperation = 'lighter';
+                    ctx.globalAlpha = 0.78;
+                    ctx.drawImage(
+                        circleSheetImg,
+                        col * cellW,
+                        row * cellH,
+                        cellW,
+                        cellH,
+                        -effectSize / 2,
+                        -effectSize / 2,
+                        effectSize,
+                        effectSize
+                    );
+                    ctx.restore();
+                }
 
                 // ✨ 脈動する外周オーラ（特別なドロップアイテム感を演出）
                 ctx.save();
@@ -12789,6 +13735,16 @@ let scrollbarDragStartY = 0;
 let scrollbarStartScrollY = 0;
 let dragStartY = 0;
 
+/**
+ * インベントリを開いたまま、描画だけ表示・非表示を切り替える
+ * @param {boolean} hidden - true で隠す、false で表示する
+ */
+function setInventoryCanvasHidden(hidden) {
+    if (!window.gameWindows) window.gameWindows = {};
+    if (!gameWindows.inventory) gameWindows.inventory = {};
+    gameWindows.inventory.isHidden = Boolean(hidden);
+}
+
 // ============================================================
 // :::DRAW_INVENTORY_WINDOW::: 🎒 インベントリウィンドウの呼び出し
 // ============================================================
@@ -12800,19 +13756,21 @@ let dragStartY = 0;
  */
 function drawInventoryWindow() {
     if (!gameWindows.inventory.isOpen) return;
-	
-    // 🌟 ここでスクロール位置を安全に初期化（未定義なら 0 にする）
+    if (gameWindows.inventory.isHidden) return;
+
     gameWindows.inventory.scrollY = gameWindows.inventory.scrollY || 0;
 
-    // 1. ウィンドウの基本枠を描画
     if (typeof drawSimpleWindow === 'function') {
-        drawSimpleWindow("🎒 Items & Equipment", gameWindows.inventory.x, gameWindows.inventory.y, gameWindows.inventory.w, gameWindows.inventory.h);
+        drawSimpleWindow(
+            "🎒 Items & Equipment",
+            gameWindows.inventory.x,
+            gameWindows.inventory.y,
+            gameWindows.inventory.w,
+            gameWindows.inventory.h
+        );
     }
 
-    // 2. バッグ専用のタブを描画する（装備・消費・ETC）
     drawBagTabs();
-
-    // 3. バッグ専用のアイテムグリッドを描画する
     drawBagGrid();
 }
 
@@ -13487,6 +14445,14 @@ function drawBagGrid() {
             const goldDrawX = cBagX + 20;
             const goldDrawY = cStartY + maxVisibleRows * (slotSize + spacing); 
             const radius = 6;
+			
+			// クリック判定用に所持金バーの座標を保存
+            window._bagGoldHitBox = {
+                x: goldDrawX,
+                y: goldDrawY,
+                w: goldBarW,
+                h: goldBarH
+            };
 
             bc.save();
             const bgGrad = bc.createLinearGradient(goldDrawX, goldDrawY, goldDrawX, goldDrawY + goldBarH);
@@ -13612,11 +14578,103 @@ function drawBagGrid() {
     }
 }
 
+function updateBagSlotHover() {
+    if (window.isDisconnected) return;
+    if (!gameWindows || !gameWindows.inventory || !gameWindows.inventory.isOpen) return;
+
+    const bagX = gameWindows.inventory.x;
+    const bagY = gameWindows.inventory.y;
+    const cols = 5;
+    const slotSize = 40;
+    const spacing = 5;
+    const startX = bagX + 20;
+    const startY = bagY + 70;
+
+    const bagSource = (window.hero && window.hero.inventory) ? window.hero.inventory :
+                      ((typeof inventoryVisualBuffer !== 'undefined') ? inventoryVisualBuffer : []);
+
+    const scrollRow = gameWindows.inventory.scrollY || 0;
+    const maxVisibleRows = 6;
+    const maxTotalSlots = 50;
+    const startIndex = scrollRow * cols;
+    const endIndex = startIndex + (cols * maxVisibleRows);
+
+    const mX = (typeof mouseX !== 'undefined') ? mouseX : -1;
+    const mY = (typeof mouseY !== 'undefined') ? mouseY : -1;
+
+    let hoveredSlotIndex = -1;
+    for (let i = 0; i < maxTotalSlots; i++) {
+        if (i < startIndex || i >= endIndex) continue;
+        const drawnIdx = i - startIndex;
+        const col = drawnIdx % cols;
+        const row = Math.floor(drawnIdx / cols);
+        const x = startX + col * (slotSize + spacing);
+        const y = startY + row * (slotSize + spacing);
+
+        if (mX >= x && mX <= x + slotSize && mY >= y && mY <= y + slotSize) {
+            hoveredSlotIndex = i;
+            break;
+        }
+    }
+
+    if (hoveredSlotIndex !== -1 && bagSource[hoveredSlotIndex]) {
+        window.hoveredItemForTooltip = bagSource[hoveredSlotIndex];
+    }
+}
+
+// ============================================================
+// :::BAG_GOLD_UI_CONTROLLER::: 💰 インベントリ内所持金UIのクリック判定
+// ============================================================
+(function attachInventoryGoldClickHandler() {
+    const bindClick = () => {
+        const invCanvas = document.getElementById('inventoryCanvas');
+        if (!invCanvas) {
+            setTimeout(bindClick, 200);
+            return;
+        }
+
+        if (invCanvas._hasGoldClickListener) return;
+        invCanvas._hasGoldClickListener = true;
+
+        invCanvas.addEventListener('click', (event) => {
+            const box = window._bagGoldHitBox;
+            if (!box) return;
+
+            const rect = invCanvas.getBoundingClientRect();
+            if (!rect.width || !rect.height) return;
+
+            const clickX = (event.clientX - rect.left) * (300 / rect.width);
+            const clickY = (event.clientY - rect.top) * (400 / rect.height);
+
+            if (clickX >= box.x && clickX <= box.x + box.w &&
+    clickY >= box.y && clickY <= box.y + box.h) {
+    console.log("💰 バッグ内所持金UIがクリックされました！");
+
+    const currentGold = (typeof hero !== 'undefined' && hero && typeof hero.gold === 'number')
+        ? hero.gold
+        : ((window.hero && typeof window.hero.gold === 'number') ? window.hero.gold : null);
+
+    if (typeof openGoldDropModal === 'function') {
+        openGoldDropModal(currentGold, (amount) => {
+            if (typeof socket !== 'undefined') {
+                socket.emit('chat', { text: `/dropgold ${amount}` });
+            }
+        });
+    } else if (typeof openDropGoldWindow === 'function') {
+        openDropGoldWindow();
+    } else {
+        console.warn("⚠️ openGoldDropModal が見つかりません。定義順やスコープを確認してください。");
+    }
+}
+        });
+    };
+
+    bindClick();
+})();
+
 // ============================================================
 // :::INVENTORY_CANVAS_CONTROLLER::: 🖱️ インベントリ操作一括制御（inventoryCanvas + window 両立版・DBG強化）
 // ============================================================
-const inventoryCanvas = document.getElementById('inventoryCanvas');
-
 const invDbgNow = () => {
     try {
         return new Date().toISOString().split('T')[1].replace('Z', '');
@@ -13653,28 +14711,35 @@ if (typeof lastBagClickTime === 'undefined') {
     var lastBagClickIndex = -1;
 }
 
-if (!inventoryCanvas) {
-    console.error(`🛑 [${invDbgNow()}][INV_DBG][00_NO_CANVAS] #inventoryCanvas が見つかりません（DOM生成前またはID相違の可能性）`);
-    invDbgSnapshot('00_NO_CANVAS_DETAIL');
-}
+const attachInventoryCanvasHoverListeners = () => {
+    const c = document.getElementById('inventoryCanvas');
+    if (!c || c.dataset.invHoverBound === '1') {
+        return !!c;
+    }
+    c.dataset.invHoverBound = '1';
 
-if (inventoryCanvas) {
-    console.log(`✅ [${invDbgNow()}][INV_DBG][00_REGISTERED] #inventoryCanvas（mousemove/mouseleave）＆ window（mousedown）を登録します`, {
-        widthAttr: inventoryCanvas.getAttribute('width'),
-        heightAttr: inventoryCanvas.getAttribute('height'),
-        rect: inventoryCanvas.getBoundingClientRect()
+    console.log(`✅ [${invDbgNow()}][INV_DBG][00_REGISTERED] #inventoryCanvas（mousemove/mouseleave）を登録します`, {
+        widthAttr: c.getAttribute('width'),
+        heightAttr: c.getAttribute('height'),
+        rect: c.getBoundingClientRect()
     });
     invDbgSnapshot('00_INIT_SNAPSHOT');
 
     // 🌟 1. ホバー・ポップアップ追尾は inventoryCanvas 側の mousemove / mouseleave で担当
-    inventoryCanvas.addEventListener('mousemove', (event) => {
+    c.addEventListener('mousemove', (event) => {
+        window.isHoveringInventoryCanvas = true;
+
         const win = (typeof gameWindows !== 'undefined' && gameWindows) ? gameWindows.inventory : null;
         const winX = (win && typeof win.x === 'number') ? win.x : 0;
         const winY = (win && typeof win.y === 'number') ? win.y : 0;
-        const rect = inventoryCanvas.getBoundingClientRect();
+        const rect = c.getBoundingClientRect();
 
         mouseX = event.clientX - rect.left + winX;
         mouseY = event.clientY - rect.top + winY;
+
+        // 画面上の生座標（canvasRect との比較用）
+        window.lastClientX = event.clientX;
+        window.lastClientY = event.clientY;
 
         const stageCanvas = document.getElementById('stage');
         if (stageCanvas) {
@@ -13691,9 +14756,13 @@ if (inventoryCanvas) {
         }
     });
 
-    inventoryCanvas.addEventListener('mouseleave', () => {
+    c.addEventListener('mouseleave', () => {
+        window.isHoveringInventoryCanvas = false;
+
         mouseX = -1;
         mouseY = -1;
+        window.lastClientX = undefined;
+        window.lastClientY = undefined;
         window.rawClientX = undefined;
         window.rawClientY = undefined;
         window.hoveredItemForTooltip = null;
@@ -13703,488 +14772,532 @@ if (inventoryCanvas) {
         }
     });
 
-    // 🌟 2. クリック・ダブルクリック・掴み・スワップ・ドロップは window 側で担当（mousedown は1つに集約）
-    window.addEventListener('mousedown', (event) => {
-        const targetCanvas = document.getElementById('inventoryCanvas');
-        if (!targetCanvas) {
-            console.warn(`🛑 [${invDbgNow()}][INV_DBG][01_NO_TARGET_CANVAS] mousedown時に #inventoryCanvas が見つかりません`);
-            return;
-        }
+    return true;
+};
 
-        const win = (typeof gameWindows !== 'undefined' && gameWindows) ? gameWindows.inventory : null;
-        const invDom = document.getElementById('inventory-window');
-        const isDomVisible = !invDom || invDom.style.display !== 'none';
-        const computedDisplay = invDom ? getComputedStyle(invDom).display : 'NO_DOM';
+if (!attachInventoryCanvasHoverListeners()) {
+    console.warn(`🛑 [${invDbgNow()}][INV_DBG][00_NO_CANVAS] #inventoryCanvas が未生成のためDOM監視で待機します`);
+    invDbgSnapshot('00_NO_CANVAS_DETAIL');
+    document.addEventListener('DOMContentLoaded', () => {
+        attachInventoryCanvasHoverListeners();
+    });
+}
 
-        if (!win || !win.isOpen || !isDomVisible) {
-            console.log(`⏭️ [${invDbgNow()}][INV_DBG][01_GUARD_CLOSED] バッグ非表示/未初期化のため通過`, {
-                hasWin: !!win,
-                winIsOpen: win ? win.isOpen : undefined,
-                isDomVisible,
-                invDomStyleDisplay: invDom ? invDom.style.display : undefined,
-                computedDisplay,
-                clientX: event.clientX,
-                clientY: event.clientY
-            });
-            return;
-        }
+// 🌟 2. クリック・ダブルクリック・掴み・スワップ・ドロップは window 側で担当（mousedown は1つに集約）
+window.addEventListener('mousedown', (event) => {
+    attachInventoryCanvasHoverListeners();
 
-        const rect = targetCanvas.getBoundingClientRect();
-        if (rect.width <= 0 || rect.height <= 0) {
-            console.warn(`🛑 [${invDbgNow()}][INV_DBG][01_GUARD_ZERO_RECT] rectサイズが0以下`, {
-                rect,
-                computedDisplay
-            });
-            return;
-        }
+    const targetCanvas = document.getElementById('inventoryCanvas');
+    if (!targetCanvas) {
+        console.warn(`🛑 [${invDbgNow()}][INV_DBG][01_NO_TARGET_CANVAS] mousedown時に #inventoryCanvas が見つかりません`);
+        return;
+    }
 
-        const isInsideCanvasRect =
-            event.clientX >= rect.left &&
-            event.clientX <= rect.right &&
-            event.clientY >= rect.top &&
-            event.clientY <= rect.bottom;
+    const invDom = document.getElementById('inventory-window');
+    const computedDisplay = invDom ? getComputedStyle(invDom).display : 'NO_DOM';
+    const isDomVisible = !invDom || (invDom.style.display !== 'none' && computedDisplay !== 'none');
 
-        const hasGrabbedItem = (typeof selectedSlotIndex !== 'undefined' && selectedSlotIndex !== -1);
+    const gwObj = (typeof gameWindows !== 'undefined' && gameWindows)
+        ? gameWindows
+        : ((typeof window !== 'undefined' && window.gameWindows) ? window.gameWindows : null);
 
-        // 🌟 10スロット（画面上部固定枠）のクリックは canvas 側の制御に委ね、ここで誤ドロップしない
-        const stageCanvas = document.getElementById('stage') || document.querySelector('canvas');
-        if (stageCanvas && !isInsideCanvasRect) {
-            const stageRect = stageCanvas.getBoundingClientRect();
-            const rawX = event.clientX - stageRect.left;
-            const rawY = event.clientY - stageRect.top;
-            const topBarIndex = Math.floor((rawX - 20) / 48);
-            const isTopBarClick = (rawY >= 130 && rawY <= 170 && topBarIndex >= 0 && topBarIndex < 10);
-            if (isTopBarClick) {
-                console.log(`⏭️ [${invDbgNow()}][INV_DBG][01_TOPBAR_DELEGATE] 10スロット領域のため委譲`, {
-                    rawX, rawY, topBarIndex, hasGrabbedItem
-                });
-                return;
-            }
-        }
+    const rawWin = (gwObj && gwObj.inventory) ? gwObj.inventory : null;
 
-        if (!isInsideCanvasRect && !hasGrabbedItem) {
-            console.log(`⏭️ [${invDbgNow()}][INV_DBG][01_OUTSIDE_NO_GRAB] canvas外かつ掴みアイテムなし`, {
-                clientX: event.clientX, clientY: event.clientY, rect
-            });
-            return;
-        }
+    // gameWindows.inventory が未取得でも、インベントリDOMが表示中なら最低限の初期値で通す
+    const win = rawWin || (isDomVisible ? { isOpen: true, x: 0, y: 0, scrollY: 0 } : null);
 
-        if (event.target && event.target.closest && event.target.closest('#trade-quantity-modal, #vending-window')) {
-            console.log(`⏭️ [${invDbgNow()}][INV_DBG][01_MODAL_BLOCK] モーダル/露店ウィンドウ内のため通過`, {
-                targetId: event.target.id
-            });
-            return;
-        }
-
-        console.log(`🖱️ [${invDbgNow()}][INV_DBG][01_START] mousedown 発火`, {
-            button: event.button,
-            buttons: event.buttons,
+    if (!win || !isDomVisible) {
+        console.log(`⏭️ [${invDbgNow()}][INV_DBG][01_GUARD_CLOSED] バッグ非表示/未初期化のため通過`, {
+            hasGwObj: !!gwObj,
+            hasWin: !!rawWin,
+            winIsOpen: rawWin ? rawWin.isOpen : undefined,
+            isDomVisible,
+            invDomStyleDisplay: invDom ? invDom.style.display : undefined,
+            computedDisplay,
             clientX: event.clientX,
-            clientY: event.clientY,
-            targetTag: event.target && event.target.tagName,
-            targetId: event.target && event.target.id,
-            isInsideCanvasRect,
-            hasGrabbedItem,
-            isDisconnected: window.isDisconnected
+            clientY: event.clientY
         });
+        return;
+    }
 
-        if (window.isDisconnected) {
-            console.warn(`🛑 [${invDbgNow()}][INV_DBG][01_STOP] window.isDisconnected が true のため終了`);
+    const rect = targetCanvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) {
+        console.warn(`🛑 [${invDbgNow()}][INV_DBG][01_GUARD_ZERO_RECT] rectサイズが0以下`, {
+            rect,
+            computedDisplay
+        });
+        return;
+    }
+
+    const isInsideCanvasRect =
+        event.clientX >= rect.left &&
+        event.clientX <= rect.right &&
+        event.clientY >= rect.top &&
+        event.clientY <= rect.bottom;
+
+    const hasGrabbedItem = (typeof selectedSlotIndex !== 'undefined' && selectedSlotIndex !== -1);
+
+    // 🌟 10スロット（画面上部固定枠）のクリックは canvas 側の制御に委ね、ここで誤ドロップしない
+    const stageCanvas = document.getElementById('stage') || document.querySelector('canvas');
+    if (stageCanvas && !isInsideCanvasRect) {
+        const stageRect = stageCanvas.getBoundingClientRect();
+        const rawX = event.clientX - stageRect.left;
+        const rawY = event.clientY - stageRect.top;
+        const topBarIndex = Math.floor((rawX - 20) / 48);
+        const isTopBarClick = (rawY >= 130 && rawY <= 170 && topBarIndex >= 0 && topBarIndex < 10);
+        if (isTopBarClick) {
+            console.log(`⏭️ [${invDbgNow()}][INV_DBG][01_TOPBAR_DELEGATE] 10スロット領域のため委譲`, {
+                rawX, rawY, topBarIndex, hasGrabbedItem
+            });
             return;
         }
+    }
 
-        const winX = (win && typeof win.x === 'number') ? win.x : 0;
-        const winY = (win && typeof win.y === 'number') ? win.y : 0;
-
-        // mousemove と同じ考え方で、インベントリ内の正確なローカル座標を算出
-        const clickX = event.clientX - rect.left + winX;
-        const clickY = event.clientY - rect.top + winY;
-
-        console.log(`[InventoryClick] (${Math.round(clickX)}, ${Math.round(clickY)})`, {
-            rectLeft: rect.left,
-            rectTop: rect.top,
-            rectWidth: rect.width,
-            rectHeight: rect.height,
-            canvasWidthAttr: targetCanvas.width,
-            canvasHeightAttr: targetCanvas.height,
-            winX,
-            winY
+    if (!isInsideCanvasRect && !hasGrabbedItem) {
+        console.log(`⏭️ [${invDbgNow()}][INV_DBG][01_OUTSIDE_NO_GRAB] canvas外かつ掴みアイテムなし`, {
+            clientX: event.clientX, clientY: event.clientY, rect
         });
+        return;
+    }
 
-        let bagX = win.x;
-        let bagY = win.y;
-        let cols = 5;
-        let slotSize = 40;
-        let spacing = 5;
-        let startX = bagX + 20;
-        let startY = bagY + 70;
-        let scrollRow = win.scrollY || 0;
-        let maxVisibleRows = 6;
-        let maxTotalSlots = 50;
-
-        let clickedSlotIndex = -1;
-        let drawnIndex = 0;
-        let startIndex = scrollRow * cols;
-        let endIndex = startIndex + (cols * maxVisibleRows);
-
-        let alreadyCheckedETC = new Set();
-
-        console.log(`📐 [${invDbgNow()}][INV_DBG][03_GRID] スロット判定パラメータ`, {
-            bagX, bagY, startX, startY, slotSize, spacing,
-            scrollRow, startIndex, endIndex,
-            hasHero: typeof hero !== 'undefined' && !!hero,
-            hasInventory: typeof hero !== 'undefined' && !!(hero && hero.inventory),
-            inventoryLen: (typeof hero !== 'undefined' && hero && hero.inventory) ? hero.inventory.length : -1
+    if (event.target && event.target.closest && event.target.closest('#trade-quantity-modal, #vending-window')) {
+        console.log(`⏭️ [${invDbgNow()}][INV_DBG][01_MODAL_BLOCK] モーダル/露店ウィンドウ内のため通過`, {
+            targetId: event.target.id
         });
+        return;
+    }
 
-        if (isInsideCanvasRect) {
-            for (let i = 0; i < maxTotalSlots; i++) {
-                let item = (typeof hero !== 'undefined' && hero && hero.inventory) ? hero.inventory[i] : null;
+    console.log(`🖱️ [${invDbgNow()}][INV_DBG][01_START] mousedown 発火`, {
+        button: event.button,
+        buttons: event.buttons,
+        clientX: event.clientX,
+        clientY: event.clientY,
+        targetTag: event.target && event.target.tagName,
+        targetId: event.target && event.target.id,
+        isInsideCanvasRect,
+        hasGrabbedItem,
+        isDisconnected: window.isDisconnected
+    });
 
-                if (i < startIndex || i >= endIndex) {
-                    continue;
-                }
+    if (window.isDisconnected) {
+        console.warn(`🛑 [${invDbgNow()}][INV_DBG][01_STOP] window.isDisconnected が true のため終了`);
+        return;
+    }
 
-                let col = drawnIndex % cols;
-                let row = Math.floor(drawnIndex / cols);
-                let x = startX + col * (slotSize + spacing);
-                let y = startY + row * (slotSize + spacing);
+    // mousemove と同じ inventoryCanvas 基準のローカル座標に統一
+    const clickX = event.clientX - rect.left;
+    const clickY = event.clientY - rect.top;
 
-                if (clickX >= x && clickX <= x + slotSize && clickY >= y && clickY <= y + slotSize) {
-                    if (item && item.type) {
-                        let category = (typeof itemCategories !== 'undefined') ? itemCategories[item.type] : null;
-                        if (category === 'ETC') {
-                            if (!alreadyCheckedETC.has(item.type)) {
-                                alreadyCheckedETC.add(item.type);
-                            }
+    console.log(`[InventoryClick] (${Math.round(clickX)}, ${Math.round(clickY)})`, {
+        rectLeft: rect.left,
+        rectTop: rect.top,
+        rectWidth: rect.width,
+        rectHeight: rect.height,
+        canvasWidthAttr: targetCanvas.width,
+        canvasHeightAttr: targetCanvas.height
+    });
+
+    let cols = 5;
+    let slotSize = 40;
+    let spacing = 5;
+    let startX = 20;
+    let startY = 70;
+    let scrollRow = win.scrollY || 0;
+    let maxVisibleRows = 6;
+    let maxTotalSlots = 50;
+
+    let clickedSlotIndex = -1;
+    let drawnIndex = 0;
+    let startIndex = scrollRow * cols;
+    let endIndex = startIndex + (cols * maxVisibleRows);
+
+    let alreadyCheckedETC = new Set();
+
+    console.log(`📐 [${invDbgNow()}][INV_DBG][03_GRID] スロット判定パラメータ`, {
+        startX, startY, slotSize, spacing,
+        scrollRow, startIndex, endIndex,
+        hasHero: typeof hero !== 'undefined' && !!hero,
+        hasInventory: typeof hero !== 'undefined' && !!(hero && hero.inventory),
+        inventoryLen: (typeof hero !== 'undefined' && hero && hero.inventory) ? hero.inventory.length : -1
+    });
+
+    if (isInsideCanvasRect) {
+        for (let i = 0; i < maxTotalSlots; i++) {
+            let item = (typeof hero !== 'undefined' && hero && hero.inventory) ? hero.inventory[i] : null;
+
+            if (i < startIndex || i >= endIndex) {
+                continue;
+            }
+
+            let col = drawnIndex % cols;
+            let row = Math.floor(drawnIndex / cols);
+            let x = startX + col * (slotSize + spacing);
+            let y = startY + row * (slotSize + spacing);
+
+            if (clickX >= x && clickX <= x + slotSize && clickY >= y && clickY <= y + slotSize) {
+                if (item && item.type) {
+                    let category = (typeof itemCategories !== 'undefined') ? itemCategories[item.type] : null;
+                    if (category === 'ETC') {
+                        if (!alreadyCheckedETC.has(item.type)) {
+                            alreadyCheckedETC.add(item.type);
                         }
                     }
-                    clickedSlotIndex = i;
-                    console.log(`🎯 [${invDbgNow()}][INV_DBG][04_HIT] スロットヒット`, {
-                        clickedSlotIndex, col, row, x, y,
-                        xMax: x + slotSize, yMax: y + slotSize, item
-                    });
-                    break;
                 }
-                drawnIndex++;
-            }
-            if (clickedSlotIndex === -1) {
-                console.log(`❌ [${invDbgNow()}][INV_DBG][04_MISS] スロット判定ミス（枠外または座標ズレ）`, {
-                    clickX, clickY, startX, startY,
-                    gridRight: startX + cols * (slotSize + spacing),
-                    gridBottom: startY + maxVisibleRows * (slotSize + spacing)
+                clickedSlotIndex = i;
+                console.log(`🎯 [${invDbgNow()}][INV_DBG][04_HIT] スロットヒット`, {
+                    clickedSlotIndex, col, row, x, y,
+                    xMax: x + slotSize, yMax: y + slotSize, item
                 });
+                break;
             }
+            drawnIndex++;
+        }
+        if (clickedSlotIndex === -1) {
+            console.log(`❌ [${invDbgNow()}][INV_DBG][04_MISS] スロット判定ミス（枠外または座標ズレ）`, {
+                clickX, clickY, startX, startY,
+                gridRight: startX + cols * (slotSize + spacing),
+                gridBottom: startY + maxVisibleRows * (slotSize + spacing)
+            });
+        }
+    }
+
+    // トレード中の操作可否チェック共通ヘルパー
+    const checkTradeActionBlocked = (modeLabel) => {
+        const tradeEl = document.getElementById('trade-window');
+        const isTradeOpen = (tradeEl && tradeEl.style.display !== 'none' && tradeEl.style.display !== '');
+        if (!isTradeOpen) return false;
+
+        const targetNameEl = document.getElementById('trade-target-name');
+        const nameText = targetNameEl ? targetNameEl.innerText.trim() : "";
+        const hasOpponent = nameText !== "" && !nameText.includes("待機中");
+
+        const myOverlay = document.getElementById('my-trade-overlay');
+        const isMyLocked = myOverlay && myOverlay.style.display === 'block';
+
+        console.log(`🤝 [${invDbgNow()}][INV_DBG][06_TRADE_GUARD] トレード状態チェック`, {
+            modeLabel, isTradeOpen, nameText, hasOpponent, isMyLocked
+        });
+
+        if (!hasOpponent) {
+            console.log(`⚠️ 相手が入室するまでアイテムを${modeLabel}することはできません。`);
+            if (typeof showTradeAlert === 'function') {
+                showTradeAlert("相手の入室を待っています...");
+            }
+            return true;
         }
 
-        // バッグ内のスロットがクリックされた場合
-        if (clickedSlotIndex !== -1) {
-            console.log(`[ClickDebug] バッグスロットIndex: ${clickedSlotIndex} をクリック.`);
-            
-            const item = (typeof hero !== 'undefined' && hero && hero.inventory) ? hero.inventory[clickedSlotIndex] : null;
-            const vendingWin = document.getElementById('vending-window');
-            const isVendingOpen = vendingWin && vendingWin.style.display === 'block';
-
-            console.log(`📦 [${invDbgNow()}][INV_DBG][05_SLOT_DETAIL] クリック対象アイテム状態`, {
-                clickedSlotIndex,
-                hasItem: !!item,
-                item,
-                isVendingOpen,
-                selectedSlotIndex: (typeof selectedSlotIndex !== 'undefined') ? selectedSlotIndex : 'UNDEF'
-            });
-
-            // 🌟 トレードが開いていて、未入室またはロック済みの場合は操作をブロック
-            const tradeEl = document.getElementById('trade-window');
-            const isTradeOpen = (tradeEl && tradeEl.style.display !== 'none' && tradeEl.style.display !== '');
-            if (isTradeOpen) {
-                const targetNameEl = document.getElementById('trade-target-name');
-                const nameText = targetNameEl ? targetNameEl.innerText.trim() : "";
-                const hasOpponent = nameText !== "" && !nameText.includes("待機中");
-
-                const myOverlay = document.getElementById('my-trade-overlay');
-                const isMyLocked = myOverlay && myOverlay.style.display === 'block';
-
-                console.log(`🤝 [${invDbgNow()}][INV_DBG][06_TRADE_GUARD] トレード状態チェック`, {
-                    isTradeOpen, nameText, hasOpponent, isMyLocked
-                });
-
-                if (!hasOpponent) {
-                    console.log("⚠️ 相手が入室するまでアイテムを操作することはできません。");
-                    if (typeof showTradeAlert === 'function') {
-                        showTradeAlert("相手の入室を待っています...");
-                    }
-                    return;
-                }
-
-                if (isMyLocked) {
-                    console.log("⚠️ すでに準備完了（ロック）しているため、アイテムを操作できません。");
-                    if (typeof showTradeAlert === 'function') {
-                        showTradeAlert("すでに準備完了しています");
-                    }
-                    return;
-                }
+        if (isMyLocked) {
+            console.log(`⚠️ すでに準備完了（ロック）しているため、アイテムを${modeLabel}できません。`);
+            if (typeof showTradeAlert === 'function') {
+                showTradeAlert("すでに準備完了しています");
             }
+            return true;
+        }
 
-            // 🌟 露店出品モード（共通関数を呼び出し！）
-            if (item && isVendingOpen) {
-                console.log(`🏪 [${invDbgNow()}][INV_DBG][07_VENDING] 露店数量モーダル起動`, { item, clickedSlotIndex });
-                openVendingQuantityModal(item, item.count || 1, clickedSlotIndex);
+        return false;
+    };
+
+    // バッグ内のスロットがクリックされた場合
+    if (clickedSlotIndex !== -1) {
+        console.log(`[ClickDebug] バッグスロットIndex: ${clickedSlotIndex} をクリック.`);
+
+        const item = (typeof hero !== 'undefined' && hero && hero.inventory) ? hero.inventory[clickedSlotIndex] : null;
+        const vendingWin = document.getElementById('vending-window');
+        const isVendingOpen = vendingWin && vendingWin.style.display === 'block';
+
+        console.log(`📦 [${invDbgNow()}][INV_DBG][05_SLOT_DETAIL] クリック対象アイテム状態`, {
+            clickedSlotIndex,
+            hasItem: !!item,
+            item,
+            isVendingOpen,
+            selectedSlotIndex: (typeof selectedSlotIndex !== 'undefined') ? selectedSlotIndex : 'UNDEF'
+        });
+
+        // 🌟 トレードが開いていて、未入室またはロック済みの場合は操作をブロック
+        if (checkTradeActionBlocked('操作')) {
+            return;
+        }
+
+        // 🌟 露店出品モード（共通関数を呼び出し！）
+        if (item && isVendingOpen) {
+            console.log(`🏪 [${invDbgNow()}][INV_DBG][07_VENDING] 露店数量モーダル起動`, { item, clickedSlotIndex });
+            openVendingQuantityModal(item, item.count || 1, clickedSlotIndex);
+            return;
+        }
+
+        // ------------------------------------------------------------
+        // 🌟 ダブルクリックの判定処理 (露店モードオフ時)
+        // ------------------------------------------------------------
+        const currentTime = Date.now();
+        const timeDiff = currentTime - lastBagClickTime;
+
+        console.log(`⏱️ [${invDbgNow()}][INV_DBG][08_DBLCLICK_CHECK] ダブルクリック判定値`, {
+            currentTime, lastBagClickTime, timeDiff,
+            lastBagClickIndex, clickedSlotIndex
+        });
+
+        if (lastBagClickIndex === clickedSlotIndex && timeDiff < 400 && timeDiff > 50) {
+            console.log(`[Doubleclick] バッグスロット ${clickedSlotIndex} のダブルクリックを検知！`);
+
+            if (!item) {
+                console.warn(`🛑 [${invDbgNow()}][INV_DBG][08_DBL_STOP] ダブルクリック時 item が空のため終了`);
+                lastBagClickTime = 0;
+                lastBagClickIndex = -1;
                 return;
             }
 
-            // ------------------------------------------------------------
-            // 🌟 ダブルクリックの判定処理 (露店モードオフ時)
-            // ------------------------------------------------------------
-            const currentTime = Date.now();
-            const timeDiff = currentTime - lastBagClickTime;
+            // 4. トレードウィンドウが開いている場合の割り込み処理
+            const tradeEl = document.getElementById('trade-window');
+            const isTradeOpen = (tradeEl && tradeEl.style.display !== 'none' && tradeEl.style.display !== '');
 
-            console.log(`⏱️ [${invDbgNow()}][INV_DBG][08_DBLCLICK_CHECK] ダブルクリック判定値`, {
-                currentTime, lastBagClickTime, timeDiff,
-                lastBagClickIndex, clickedSlotIndex
-            });
-
-            if (lastBagClickIndex === clickedSlotIndex && timeDiff < 400 && timeDiff > 50) {
-                console.log(`[Doubleclick] バッグスロット ${clickedSlotIndex} のダブルクリックを検知！`);
-
-                if (!item) {
-                    console.warn(`🛑 [${invDbgNow()}][INV_DBG][08_DBL_STOP] ダブルクリック時 item が空のため終了`);
+            if (isTradeOpen) {
+                if (checkTradeActionBlocked('陳列')) {
                     lastBagClickTime = 0;
                     lastBagClickIndex = -1;
                     return;
                 }
 
-                // 4. トレードウィンドウが開いている場合の割り込み処理
-                const tradeEl = document.getElementById('trade-window');
-                const isTradeOpen = (tradeEl && tradeEl.style.display !== 'none' && tradeEl.style.display !== '');
-                
-                if (isTradeOpen) {
-                    const targetNameEl = document.getElementById('trade-target-name');
-                    const nameText = targetNameEl ? targetNameEl.innerText.trim() : "";
-                    const hasOpponent = nameText !== "" && !nameText.includes("待機中");
+                const alreadyExists = myTradeSlots.some(slot => slot && slot.slot_index === clickedSlotIndex);
+                if (alreadyExists) {
+                    console.log("⚠️ このアイテムはすでにトレードスロットに陳列されています！");
+                    lastBagClickTime = 0;
+                    lastBagClickIndex = -1;
+                    return;
+                }
 
-                    const myOverlay = document.getElementById('my-trade-overlay');
-                    const isMyLocked = myOverlay && myOverlay.style.display === 'block';
+                const emptySlotIndex = myTradeSlots.findIndex(slot => slot === null);
+                if (emptySlotIndex === -1) {
+                    console.log("⚠️ トレードスロットがいっぱいです（最大9個まで）！");
+                    lastBagClickTime = 0;
+                    lastBagClickIndex = -1;
+                    return;
+                }
 
-                    if (!hasOpponent) {
-                        console.log("⚠️ 相手が入室するまでアイテムを陳列することはできません。");
-                        if (typeof showTradeAlert === 'function') {
-                            showTradeAlert("相手の入室を待っています...");
-                        }
-                        lastBagClickTime = 0;
-                        lastBagClickIndex = -1;
-                        return;
-                    }
+                // 🌟 複数所持している場合はトレード専用の数量選択モーダルを表示する
+                const totalOwned = item.count || 1;
 
-                    if (isMyLocked) {
-                        console.log("⚠️ すでに準備完了（ロック）しているため、アイテムを追加できません。");
-                        if (typeof showTradeAlert === 'function') {
-                            showTradeAlert("すでに準備完了しています");
-                        }
-                        lastBagClickTime = 0;
-                        lastBagClickIndex = -1;
-                        return;
-                    }
-
-                    const alreadyExists = myTradeSlots.some(slot => slot && slot.slot_index === clickedSlotIndex);
-                    if (alreadyExists) {
-                        console.log("⚠️ このアイテムはすでにトレードスロットに陳列されています！");
-                        lastBagClickTime = 0;
-                        lastBagClickIndex = -1;
-                        return;
-                    }
-
-                    const emptySlotIndex = myTradeSlots.findIndex(slot => slot === null);
-                    if (emptySlotIndex === -1) {
+                if (totalOwned <= 1) {
+                    const directEmptyCheck = myTradeSlots.findIndex(slot => slot === null);
+                    if (directEmptyCheck === -1) {
                         console.log("⚠️ トレードスロットがいっぱいです（最大9個まで）！");
                         lastBagClickTime = 0;
                         lastBagClickIndex = -1;
                         return;
                     }
 
-                    // 🌟 複数所持している場合はトレード専用の数量選択モーダルを表示する
-                    const totalOwned = item.count || 1;
+                    console.log(`[Trade] トレードスロットへアイテムを追加します: スロット ${clickedSlotIndex}`);
 
-                    if (totalOwned <= 1) {
-                        const directEmptyCheck = myTradeSlots.findIndex(slot => slot === null);
-                        if (directEmptyCheck === -1) {
-                            console.log("⚠️ トレードスロットがいっぱいです（最大9個まで）！");
-                            lastBagClickTime = 0;
-                            lastBagClickIndex = -1;
-                            return;
-                        }
+                    myTradeSlots[directEmptyCheck] = { ...item, slot_index: clickedSlotIndex, count: 1 };
+                    updateMyTradeDisplay();
 
-                        console.log(`[Trade] トレードスロットへアイテムを追加します: スロット ${clickedSlotIndex}`);
-                        
-                        myTradeSlots[directEmptyCheck] = { ...item, slot_index: clickedSlotIndex, count: 1 };
-                        updateMyTradeDisplay();
-                        
-                        socket.emit('updateTradeOffer', { 
-                            tradeSlots: myTradeSlots,
-                            targetId: window._currentTradePartnerId || null
-                        });
-                    } else {
-                        const modal = document.getElementById('trade-quantity-modal');
-                        const qInput = document.getElementById('trade-modal-quantity-input');
-                        const confirmBtn = document.getElementById('trade-modal-confirm-btn');
-                        const cancelBtn = document.getElementById('trade-modal-cancel-btn');
-
-                        if (modal && qInput) {
-                            document.getElementById('trade-modal-item-name').innerText = item.name || item.type || "アイテム";
-                            document.getElementById('trade-modal-max-quantity').innerText = totalOwned;
-                            
-                            qInput.value = totalOwned;
-                            qInput.disabled = false;
-                            modal.style.display = 'block';
-
-                            confirmBtn.onclick = null;
-                            cancelBtn.onclick = null;
-
-                            cancelBtn.onclick = () => {
-                                modal.style.display = 'none';
-                            };
-
-                            confirmBtn.onclick = () => {
-                                const tradeCount = parseInt(qInput.value);
-
-                                if (isNaN(tradeCount) || tradeCount <= 0 || tradeCount > totalOwned) {
-                                    alert("有効な数量を入力してください。");
-                                    return;
-                                }
-
-                                const currentEmptyIndex = myTradeSlots.findIndex(slot => slot === null);
-                                if (currentEmptyIndex === -1) {
-                                    alert("トレードスロットがいっぱいです！");
-                                    modal.style.display = 'none';
-                                    return;
-                                }
-
-                                myTradeSlots[currentEmptyIndex] = { 
-                                    ...item, 
-                                    slot_index: clickedSlotIndex, 
-                                    count: tradeCount 
-                                };
-                                updateMyTradeDisplay();
-                                
-                                socket.emit('updateTradeOffer', { 
-                                    tradeSlots: myTradeSlots,
-                                    targetId: window._currentTradePartnerId || null
-                                });
-
-                                if (typeof playMouseClickSound === 'function') playMouseClickSound();
-                                modal.style.display = 'none';
-                            };
-                        }
-                    }
-
-                    selectedSlotIndex = -1;
-                    lastBagClickTime = 0;
-                    lastBagClickIndex = -1;
-                    return;
-                }
-
-                // アイテムの装備品判定
-                const itemName = (item.name || "").toLowerCase();
-                const itemType = (item.type || "").toLowerCase();
-                const isEquipment = itemType === 'sword' || itemType === 'shield' || 
-                                   itemName.includes('剣') || itemName.includes('盾') ||
-                                   itemName.includes('sword') || itemName.includes('shield');
-
-                if (isEquipment) {
-                    console.log(`[Equip] スロット ${clickedSlotIndex} の装備品を脱着します: ${itemName}`);
-                    socket.emit('equipItem', { slotIndex: clickedSlotIndex });
-                } else {
-                    const targetItemName = item.name || item.type || "";
-                    console.log(`[ItemUse] スロット ${clickedSlotIndex} の消費アイテムを使用します: ${targetItemName}`);
-                    socket.emit('useConsumableItem', { 
-                        slotIndex: clickedSlotIndex, 
-                        item: item, 
-                        itemName: targetItemName 
+                    socket.emit('updateTradeOffer', {
+                        tradeSlots: myTradeSlots,
+                        targetId: window._currentTradePartnerId || null
                     });
+                } else {
+                    const modal = document.getElementById('trade-quantity-modal');
+                    const qInput = document.getElementById('trade-modal-quantity-input');
+                    const confirmBtn = document.getElementById('trade-modal-confirm-btn');
+                    const cancelBtn = document.getElementById('trade-modal-cancel-btn');
+
+                    if (modal && qInput) {
+                        document.getElementById('trade-modal-item-name').innerText = item.name || item.type || "アイテム";
+                        document.getElementById('trade-modal-max-quantity').innerText = totalOwned;
+
+                        qInput.value = totalOwned;
+                        qInput.disabled = false;
+                        modal.style.display = 'block';
+
+                        confirmBtn.onclick = null;
+                        cancelBtn.onclick = null;
+
+                        cancelBtn.onclick = () => {
+                            modal.style.display = 'none';
+                        };
+
+                        confirmBtn.onclick = () => {
+                            const tradeCount = parseInt(qInput.value, 10);
+
+                            if (isNaN(tradeCount) || tradeCount <= 0 || tradeCount > totalOwned) {
+                                alert("有効な数量を入力してください。");
+                                return;
+                            }
+
+                            const currentEmptyIndex = myTradeSlots.findIndex(slot => slot === null);
+                            if (currentEmptyIndex === -1) {
+                                alert("トレードスロットがいっぱいです！");
+                                modal.style.display = 'none';
+                                return;
+                            }
+
+                            myTradeSlots[currentEmptyIndex] = {
+                                ...item,
+                                slot_index: clickedSlotIndex,
+                                count: tradeCount
+                            };
+                            updateMyTradeDisplay();
+
+                            socket.emit('updateTradeOffer', {
+                                tradeSlots: myTradeSlots,
+                                targetId: window._currentTradePartnerId || null
+                            });
+
+                            if (typeof playMouseClickSound === 'function') playMouseClickSound();
+                            modal.style.display = 'none';
+                        };
+                    }
                 }
-                
-                if (typeof playEquipSound === 'function') playEquipSound();
 
                 selectedSlotIndex = -1;
                 lastBagClickTime = 0;
                 lastBagClickIndex = -1;
-                targetCanvas.style.cursor = "grab";
+                if (typeof drawBagGrid === 'function') {
+                    drawBagGrid();
+                }
                 return;
+            }
+
+            // アイテムの装備品判定
+            const itemName = (item.name || "").toLowerCase();
+            const itemType = (item.type || "").toLowerCase();
+            const isEquipment = itemType === 'sword' || itemType === 'shield' ||
+                               itemName.includes('剣') || itemName.includes('盾') ||
+                               itemName.includes('sword') || itemName.includes('shield');
+
+            if (isEquipment) {
+                console.log(`[Equip] スロット ${clickedSlotIndex} の装備品を脱着します: ${itemName}`);
+                socket.emit('equipItem', { slotIndex: clickedSlotIndex });
             } else {
-                lastBagClickTime = currentTime;
-                lastBagClickIndex = clickedSlotIndex;
-                console.log(`📝 [${invDbgNow()}][INV_DBG][08_FIRST_CLICK] 1回目クリック記録`, {
-                    lastBagClickTime, lastBagClickIndex
+                const targetItemName = item.name || item.type || "";
+                console.log(`[ItemUse] スロット ${clickedSlotIndex} の消費アイテムを使用します: ${targetItemName}`);
+                socket.emit('useConsumableItem', {
+                    slotIndex: clickedSlotIndex,
+                    item: item,
+                    itemName: targetItemName
                 });
             }
-            // ------------------------------------------------------------
 
-            // 🌟 アイテムを掴む・スワップするロジック
-            if (typeof selectedSlotIndex !== 'undefined' && selectedSlotIndex !== -1 && selectedSlotIndex !== clickedSlotIndex) {
-                console.log(`🔄 [${invDbgNow()}][INV_DBG][09_SWAP] スワップ送信`, { from: selectedSlotIndex, to: clickedSlotIndex });
-                socket.emit('swapItems', { from: selectedSlotIndex, to: clickedSlotIndex });
-                if (typeof playDropSound === 'function') playDropSound();
-                selectedSlotIndex = -1;
-                targetCanvas.style.cursor = "grab"; 
-            } else if (typeof selectedSlotIndex !== 'undefined' && selectedSlotIndex === clickedSlotIndex) {
-                console.log(`↩️ [${invDbgNow()}][INV_DBG][09_DESELECT] 同一スロット再クリックで選択解除`, { clickedSlotIndex });
-                selectedSlotIndex = -1; 
-                targetCanvas.style.cursor = "grab";
-                if (typeof playDropSound === 'function') playDropSound();
-            } else if (item) {
-                selectedSlotIndex = clickedSlotIndex; 
-                targetCanvas.style.cursor = "grabbing"; 
-                console.log(`✊ [${invDbgNow()}][INV_DBG][09_GRAB] アイテム選択（掴み）`, { selectedSlotIndex, item });
-                if (typeof playHoverSound === 'function') playHoverSound();
-            } else {
-                console.log(`⬜ [${invDbgNow()}][INV_DBG][09_EMPTY_SLOT] 空スロットをクリック（何もしない）`, {
-                    clickedSlotIndex,
-                    selectedSlotIndex: (typeof selectedSlotIndex !== 'undefined') ? selectedSlotIndex : 'UNDEF'
-                });
+            if (typeof playEquipSound === 'function') playEquipSound();
+
+            selectedSlotIndex = -1;
+            lastBagClickTime = 0;
+            lastBagClickIndex = -1;
+            targetCanvas.style.cursor = "grab";
+            if (typeof drawBagGrid === 'function') {
+                drawBagGrid();
             }
             return;
-        } else if (isInsideCanvasRect) {
-            lastBagClickIndex = -1;
+        } else {
+            lastBagClickTime = currentTime;
+            lastBagClickIndex = clickedSlotIndex;
+            console.log(`📝 [${invDbgNow()}][INV_DBG][08_FIRST_CLICK] 1回目クリック記録`, {
+                lastBagClickTime, lastBagClickIndex
+            });
+        }
+        // ------------------------------------------------------------
 
-            let isInsideBagWindow = false;
-            if (win && win.isOpen) {
-                let totalBagWidth = 260; 
-                let totalBagHeight = 400; 
+        // 🌟 アイテムを掴む・スワップするロジック
+        if (typeof selectedSlotIndex !== 'undefined' && selectedSlotIndex !== -1 && selectedSlotIndex !== clickedSlotIndex) {
+            console.log(`🔄 [${invDbgNow()}][INV_DBG][09_SWAP] スワップ送信`, { from: selectedSlotIndex, to: clickedSlotIndex });
+            socket.emit('swapItems', { from: selectedSlotIndex, to: clickedSlotIndex });
+            if (typeof playDropSound === 'function') playDropSound();
+            selectedSlotIndex = -1;
+            targetCanvas.style.cursor = "grab";
+            if (typeof drawBagGrid === 'function') {
+                drawBagGrid();
+            }
+        } else if (typeof selectedSlotIndex !== 'undefined' && selectedSlotIndex === clickedSlotIndex) {
+            console.log(`↩️ [${invDbgNow()}][INV_DBG][09_DESELECT] 同一スロット再クリックで選択解除`, { clickedSlotIndex });
+            selectedSlotIndex = -1;
+            targetCanvas.style.cursor = "grab";
+            if (typeof playDropSound === 'function') playDropSound();
+            if (typeof drawBagGrid === 'function') {
+                drawBagGrid();
+            }
+        } else if (item) {
+            selectedSlotIndex = clickedSlotIndex;
+            targetCanvas.style.cursor = "grabbing";
 
-                if (clickX >= bagX && clickX <= bagX + totalBagWidth && clickY >= bagY && clickY <= bagY + totalBagHeight) {
-                    isInsideBagWindow = true;
-                }
+            // 掴んだ瞬間にマウスを動かさなくても即座に描画・ホバー状態へ反映
+            window.isHoveringInventoryCanvas = true;
+            window.lastClientX = event.clientX;
+            window.lastClientY = event.clientY;
+
+            const winX = (win && typeof win.x === 'number') ? win.x : 0;
+            const winY = (win && typeof win.y === 'number') ? win.y : 0;
+            if (typeof mouseX !== 'undefined' && typeof mouseY !== 'undefined') {
+                mouseX = clickX + winX;
+                mouseY = clickY + winY;
             }
 
-            console.log(`🌐 [${invDbgNow()}][INV_DBG][10_OUTSIDE_SLOT] スロット外クリック判定`, {
-                clickX, clickY, bagX, bagY, isInsideBagWindow,
+            const stageCanvasForCoord = document.getElementById('stage');
+            if (stageCanvasForCoord) {
+                const stageRect = stageCanvasForCoord.getBoundingClientRect();
+                window.rawClientX = event.clientX - stageRect.left;
+                window.rawClientY = event.clientY - stageRect.top;
+            }
+
+            if (typeof drawBagGrid === 'function') {
+                drawBagGrid();
+            }
+
+            console.log(`✊ [${invDbgNow()}][INV_DBG][09_GRAB] アイテム選択（掴み）`, { selectedSlotIndex, item });
+            if (typeof playHoverSound === 'function') playHoverSound();
+        } else {
+            console.log(`⬜ [${invDbgNow()}][INV_DBG][09_EMPTY_SLOT] 空スロットをクリック（何もしない）`, {
+                clickedSlotIndex,
                 selectedSlotIndex: (typeof selectedSlotIndex !== 'undefined') ? selectedSlotIndex : 'UNDEF'
             });
+        }
+        return;
+    } else if (isInsideCanvasRect) {
+        lastBagClickIndex = -1;
 
-            if (!isInsideBagWindow && typeof selectedSlotIndex !== 'undefined' && selectedSlotIndex !== -1) {
-                const item = (typeof hero !== 'undefined' && hero && hero.inventory) ? hero.inventory[selectedSlotIndex] : null;
-                console.log(`🗑️ [${invDbgNow()}][INV_DBG][10_DROP_CHECK] ドロップフォーム判定`, {
-                    selectedSlotIndex, item, hasOpenDropForm: typeof openDropForm === 'function'
-                });
-                if (item && typeof openDropForm === 'function') {
-                    openDropForm(selectedSlotIndex, item);
-                    selectedSlotIndex = -1;
-                    targetCanvas.style.cursor = "grab";
-                    return;
-                }
+        let isInsideBagWindow = false;
+        if (win && isDomVisible) {
+            let totalBagWidth = 300;
+            let totalBagHeight = 400;
+
+            if (clickX >= 0 && clickX <= totalBagWidth && clickY >= 0 && clickY <= totalBagHeight) {
+                isInsideBagWindow = true;
             }
-        } else if (hasGrabbedItem) {
+        }
+
+        console.log(`🌐 [${invDbgNow()}][INV_DBG][10_OUTSIDE_SLOT] スロット外クリック判定`, {
+            clickX, clickY, isInsideBagWindow,
+            selectedSlotIndex: (typeof selectedSlotIndex !== 'undefined') ? selectedSlotIndex : 'UNDEF'
+        });
+
+        if (!isInsideBagWindow && typeof selectedSlotIndex !== 'undefined' && selectedSlotIndex !== -1) {
             const item = (typeof hero !== 'undefined' && hero && hero.inventory) ? hero.inventory[selectedSlotIndex] : null;
-            console.log(`🗑️ [${invDbgNow()}][INV_DBG][11_OUTSIDE_CANVAS_DROP] canvas外クリックでドロップ判定`, {
+            console.log(`🗑️ [${invDbgNow()}][INV_DBG][10_DROP_CHECK] ドロップフォーム判定`, {
                 selectedSlotIndex, item, hasOpenDropForm: typeof openDropForm === 'function'
             });
             if (item && typeof openDropForm === 'function') {
                 openDropForm(selectedSlotIndex, item);
+                selectedSlotIndex = -1;
+                targetCanvas.style.cursor = "grab";
+                if (typeof drawBagGrid === 'function') {
+                    drawBagGrid();
+                }
+                return;
             }
-            selectedSlotIndex = -1;
-            targetCanvas.style.cursor = "grab";
         }
-    });
-}
+    } else if (hasGrabbedItem) {
+        const item = (typeof hero !== 'undefined' && hero && hero.inventory) ? hero.inventory[selectedSlotIndex] : null;
+        console.log(`🗑️ [${invDbgNow()}][INV_DBG][11_OUTSIDE_CANVAS_DROP] canvas外クリックでドロップ判定`, {
+            selectedSlotIndex, item, hasOpenDropForm: typeof openDropForm === 'function'
+        });
+        if (item && typeof openDropForm === 'function') {
+            openDropForm(selectedSlotIndex, item);
+        }
+        selectedSlotIndex = -1;
+        targetCanvas.style.cursor = "grab";
+        if (typeof drawBagGrid === 'function') {
+            drawBagGrid();
+        }
+    }
+});
 
 /**
  * 🖱️ バッグ専用：タブがクリックされたかを判定し、切り替える関数
@@ -14454,6 +15567,7 @@ window.addEventListener('wheel', (event) => {
     if (typeof gameWindows === 'undefined') window.gameWindows = {};
     if (!gameWindows.inventory) gameWindows.inventory = {};
     gameWindows.inventory.scrollY = gameWindows.inventory.scrollY || 0;
+    window._scrollAccumulator = Number(window._scrollAccumulator) || 0;
     
     let maxScrollRow = 4; // スクロール可能な最大行数
 
@@ -14467,10 +15581,14 @@ window.addEventListener('wheel', (event) => {
         // 下に1行スクロール
         gameWindows.inventory.scrollY = Math.min(gameWindows.inventory.scrollY + 1, maxScrollRow);
         window._scrollAccumulator = 0; // リセット
+        console.log('isHidden:', gameWindows.inventory.isHidden, 'scrollY:', gameWindows.inventory.scrollY);
+        if (typeof drawBagGrid === 'function') drawBagGrid();
     } else if (window._scrollAccumulator <= -scrollThreshold) {
         // 上に1行スクロール
         gameWindows.inventory.scrollY = Math.max(gameWindows.inventory.scrollY - 1, 0);
         window._scrollAccumulator = 0; // リセット
+        console.log('isHidden:', gameWindows.inventory.isHidden, 'scrollY:', gameWindows.inventory.scrollY);
+        if (typeof drawBagGrid === 'function') drawBagGrid();
     }
 }, { passive: false });
 
@@ -17287,20 +18405,69 @@ function drawFriendRow(friend, x, y, width, isOnline) {
         ctx.fillText(`Lv.${playerLevel}`, x + 68, centerY);
     }
 
-    // 4. ユーザー名
-    ctx.font = isOnline ? 'bold 11px Arial' : '11px Arial';
-    ctx.fillStyle = isOnline ? '#ffffff' : '#8899aa';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    const nameX = (isOnline && playerLevel !== null) ? x + 105 : (isOnline ? x + 75 : x + 26);
-    ctx.fillText(friend.username, nameX, centerY);
+    // 🐾 アニマル名の解決
+    let animalLabel = "";
+    if (friend.animalName && friend.animalName !== "なし") {
+        animalLabel = String(friend.animalName);
+    } else {
+        const rawModelId =
+            friend.model_id !== undefined && friend.model_id !== null
+                ? friend.model_id
+                : (friend.animal_id !== undefined && friend.animal_id !== null ? friend.animal_id : "");
 
-    // 5. 「詳細」ボタン（右側に配置）
+        if (typeof ANIMAL_MAP !== 'undefined' && ANIMAL_MAP[String(rawModelId)] !== undefined) {
+            const mapped = ANIMAL_MAP[String(rawModelId)];
+            if (mapped && mapped !== "なし") animalLabel = String(mapped);
+        } else if (rawModelId !== "" && String(rawModelId).trim() !== "") {
+            animalLabel = `ID:${rawModelId}`;
+        }
+    }
+
+    // 「詳細」ボタンの座標を先に算出（名前＋アニマルの右端制限に使う）
     const btnW = 46;
     const btnH = 18;
     const btnX = x + width - btnW - 6;
     const btnY = centerY - (btnH / 2);
 
+    // 4. ユーザー名（＋右横にアニマル種別）
+    const userName = friend.username || friend.name || "Player";
+    const nameX = (isOnline && playerLevel !== null) ? x + 105 : (isOnline ? x + 75 : x + 26);
+    const maxTextAreaWidth = Math.max(40, btnX - nameX - 8);
+
+    ctx.save();
+    ctx.font = isOnline ? 'bold 11px Arial' : '11px Arial';
+    ctx.fillStyle = isOnline ? '#ffffff' : '#8899aa';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+
+    let displayName = userName;
+    let displayAnimalText = animalLabel ? ` [${animalLabel}]` : "";
+
+    ctx.font = isOnline ? 'bold 10px Arial' : '10px Arial';
+    const animalTextWidth = displayAnimalText ? ctx.measureText(displayAnimalText).width : 0;
+
+    ctx.font = isOnline ? 'bold 11px Arial' : '11px Arial';
+    const maxNameWidth = Math.max(24, maxTextAreaWidth - animalTextWidth);
+    let nameWidth = ctx.measureText(displayName).width;
+
+    if (nameWidth > maxNameWidth) {
+        while (displayName.length > 1 && ctx.measureText(displayName + "…").width > maxNameWidth) {
+            displayName = displayName.slice(0, -1);
+        }
+        displayName += "…";
+        nameWidth = ctx.measureText(displayName).width;
+    }
+
+    ctx.fillText(displayName, nameX, centerY);
+
+    if (displayAnimalText && nameWidth + animalTextWidth <= maxTextAreaWidth) {
+        ctx.font = isOnline ? 'bold 10px Arial' : '10px Arial';
+        ctx.fillStyle = isOnline ? '#fde047' : '#94a3b8';
+        ctx.fillText(displayAnimalText, nameX + nameWidth, centerY + 0.5);
+    }
+    ctx.restore();
+
+    // 5. 「詳細」ボタン（右側に配置）
     ctx.fillStyle = isOnline ? '#2b5078' : '#2d3748';
     ctx.fillRect(btnX, btnY, btnW, btnH);
     
@@ -18732,8 +19899,9 @@ canvas.addEventListener('mousemove', (e) => {
     let isOverBagItem = false;
 
     // 1. まずバッグウィンドウ（inventory）のアイテムスロット上にあるかチェック
+    // メインCanvas側のバッグ描画が非表示（isHidden）のときはスキップして default を維持する
     const invWin = gameWindows["inventory"];
-    if (invWin && invWin.isOpen) {
+    if (invWin && invWin.isOpen && !invWin.isHidden) {
         if (mouseX >= invWin.x && mouseX <= invWin.x + invWin.w && 
             mouseY >= invWin.y && mouseY <= invWin.y + invWin.h) {
             
@@ -18842,7 +20010,7 @@ canvas.addEventListener('mousemove', (e) => {
     // 2. その他のウィンドウ（ステータスなど）の判定
     const winList = Object.values(gameWindows).reverse();
     for (const win of winList) {
-        if (win.isOpen) {
+        if (win.isOpen && !win.isHidden) {
             if (win.isMouseOverClose(mouseX, mouseY)) {
                 canvas.style.cursor = "pointer";
                 foundWindow = true;
@@ -18872,7 +20040,7 @@ canvas.addEventListener('mousemove', (e) => {
     if (tooltip && typeof hero !== 'undefined' && hero && hero._renderActiveItems && hero._renderActiveItems.length > 0) {
         let isWindowCoveringHUD = false; 
         for (const win of Object.values(gameWindows)) {
-            if (win && win.isOpen) {
+            if (win && win.isOpen && !win.isHidden) {
                 if (win.x < VIEW_CONFIG.SCREEN_WIDTH - 20 && win.x + win.w > VIEW_CONFIG.SCREEN_WIDTH - 200 &&
                     win.y < 80 && win.y + win.h > 0) {
                     isWindowCoveringHUD = true;
@@ -18953,7 +20121,7 @@ canvas.addEventListener('mousemove', (e) => {
     // ------------------------------------------
     let isAnyWindowCovering = false;
     for (const win of Object.values(gameWindows)) {
-        if (win && win.isOpen) {
+        if (win && win.isOpen && !win.isHidden) {
             if (mouseX >= win.x && mouseX <= win.x + (win.w || 200) &&
                 mouseY >= win.y && mouseY <= win.y + (win.h || 300)) {
                 isAnyWindowCovering = true;
@@ -18980,6 +20148,24 @@ canvas.addEventListener('mousemove', (e) => {
     } else {
         window._tenSlotCursorMode = 'default';
         canvas.style.cursor = "default";
+    }
+	
+	// ------------------------------------------
+    // 👾 モンスターのオンマウス判定
+    // ------------------------------------------
+    window._hoveredEnemyInfo = null;
+
+    if (!foundWindow && !foundActiveItemHUD && !foundVending && !isAnyWindowCovering && Array.isArray(window._enemyHitBoxes)) {
+        for (let i = window._enemyHitBoxes.length - 1; i >= 0; i--) {
+            const box = window._enemyHitBoxes[i];
+            if (mouseX >= box.left && mouseX <= box.right && mouseY >= box.top && mouseY <= box.bottom) {
+                window._hoveredEnemyInfo = box;
+                if (!isDiscarding && selectedSlotIndex === -1) {
+                    canvas.style.cursor = "pointer";
+                }
+                break;
+            }
+        }
     }
 });
 
@@ -19568,9 +20754,13 @@ canvas.addEventListener('click', (event) => {
 
     // ------------------------------------------------------------
     // 2. 50スロットバッグウィンドウが開いている場合の判定
+    // メインCanvas側のバッグ描画が非表示（isHidden）または #inventoryCanvas 利用中は停止
     // ------------------------------------------------------------
     const inventoryWin = (typeof gameWindows !== 'undefined') ? gameWindows["inventory"] : null;
-    if (targetIndex === -1 && inventoryWin && inventoryWin.isOpen) {
+    const hasDomInventoryCanvas = Boolean(document.getElementById('inventoryCanvas'));
+    const isMainBagDisabled = Boolean(inventoryWin && (inventoryWin.isHidden || hasDomInventoryCanvas));
+
+    if (targetIndex === -1 && inventoryWin && inventoryWin.isOpen && !isMainBagDisabled) {
         let bagX = inventoryWin.x;
         let bagY = inventoryWin.y;
         let cols = 5;
@@ -19635,6 +20825,19 @@ canvas.addEventListener('click', (event) => {
             const isTradeOpen = (tradeEl && tradeEl.style.display !== 'none' && tradeEl.style.display !== '');
             
             if (isTradeOpen) {
+                // 🔒 自分が交換ロック済み（#my-trade-overlay 表示中）なら陳列不可
+                const myOverlay = document.getElementById('my-trade-overlay');
+                const isLocked = (window._isMyTradeLocked === true) ||
+                    (myOverlay && (myOverlay.style.display === 'block' || (myOverlay.style.display === '' && window.getComputedStyle(myOverlay).display !== 'none')));
+
+                if (isLocked) {
+                    console.log("⚠️ 交換確定（ロック）中のためアイテムを陳列できません。");
+                    lastClickTime = 0;
+                    lastClickIndex = -1;
+                    lastClickWindow = '';
+                    return;
+                }
+
                 // 相手が入室しているかチェック（「（待機中...）」や空欄のときはガードする）
                 const targetNameEl = document.getElementById('trade-target-name');
                 const nameText = targetNameEl ? targetNameEl.innerText.trim() : "";
@@ -19675,6 +20878,15 @@ canvas.addEventListener('click', (event) => {
                 if (itemCount > 1 && !isEquipment) {
                     if (typeof openTradeQuantityModal === 'function') {
                         openTradeQuantityModal(item, itemCount, (selectedQty) => {
+                            // モーダル確定時点でもロック状態と空きスロットを再確認
+                            const currentOverlay = document.getElementById('my-trade-overlay');
+                            const stillLocked = (window._isMyTradeLocked === true) ||
+                                (currentOverlay && (currentOverlay.style.display === 'block' || (currentOverlay.style.display === '' && window.getComputedStyle(currentOverlay).display !== 'none')));
+                            if (stillLocked) {
+                                console.log("⚠️ 交換確定（ロック）中のためアイテムを陳列できません。");
+                                return;
+                            }
+
                             // モーダル内で空きスロットを再確認して安全に追加
                             const currentEmptyCheck = myTradeSlots.findIndex(slot => slot === null);
                             if (currentEmptyCheck === -1) {
@@ -20016,6 +21228,215 @@ if (document.readyState === 'complete' || document.readyState === 'interactive')
 }
 
 // ============================================================
+// :::GOLD_DROP_MODAL::: 💰 数量指定ドロップ用オリジナルUI
+// ============================================================
+function openGoldDropModal(currentGold = null, onConfirm = null) {
+    // すでに開いている場合は一度閉じて重複を防ぐ
+    const existing = document.getElementById('custom-gold-drop-modal');
+    if (existing) {
+        existing.remove();
+    }
+
+    const backdrop = document.createElement('div');
+    backdrop.id = 'custom-gold-drop-modal';
+    backdrop.style.cssText = [
+        'position: fixed',
+        'inset: 0',
+        'background: rgba(10, 15, 28, 0.72)',
+        'display: flex',
+        'align-items: center',
+        'justify-content: center',
+        'z-index: 2147483647',
+        'backdrop-filter: blur(2px)'
+    ].join(';');
+
+    const panel = document.createElement('div');
+    panel.style.cssText = [
+        'width: 300px',
+        'background: linear-gradient(180deg, #1e293b 0%, #0f172a 100%)',
+        'border: 1px solid rgba(250, 204, 21, 0.45)',
+        'border-radius: 10px',
+        'padding: 18px',
+        'color: #f8fafc',
+        'box-shadow: 0 14px 34px rgba(0, 0, 0, 0.55)',
+        'font-family: sans-serif'
+    ].join(';');
+
+    // ダイアログ内の操作が背面へ伝播・貫通しないように停止
+    const stopEvent = (e) => {
+        e.stopPropagation();
+        if (typeof e.stopImmediatePropagation === 'function') {
+            e.stopImmediatePropagation();
+        }
+    };
+
+    ['click', 'dblclick', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'wheel'].forEach((eventName) => {
+        panel.addEventListener(eventName, stopEvent);
+        if (eventName !== 'click') {
+            backdrop.addEventListener(eventName, stopEvent);
+        }
+    });
+
+    const titleEl = document.createElement('div');
+    titleEl.textContent = '💰 所持金を捨てる';
+    titleEl.style.cssText = 'font-size: 15px; font-weight: bold; color: #facc15; margin-bottom: 6px;';
+
+    const goldInfoEl = document.createElement('div');
+    goldInfoEl.textContent = currentGold !== null ? `現在の所持金: ${currentGold} G` : '捨てる数量を入力してください';
+    goldInfoEl.style.cssText = 'font-size: 12px; color: #94a3b8; margin-bottom: 12px;';
+
+    const inputEl = document.createElement('input');
+    inputEl.type = 'number';
+    inputEl.min = '1';
+    if (currentGold !== null) {
+        inputEl.max = String(currentGold);
+    }
+    inputEl.value = currentGold !== null ? String(Math.min(100, Math.max(1, currentGold))) : '100';
+    inputEl.style.cssText = [
+        'width: 100%',
+        'box-sizing: border-box',
+        'padding: 8px 10px',
+        'border-radius: 6px',
+        'border: 1px solid #475569',
+        'background: #020617',
+        'color: #f8fafc',
+        'font-size: 15px',
+        'font-weight: bold',
+        'outline: none',
+        'margin-bottom: 8px'
+    ].join(';');
+
+    // クイック選択ボタン（10 / 100 / 全額）
+    const quickRow = document.createElement('div');
+    quickRow.style.cssText = 'display: flex; gap: 6px; margin-bottom: 12px;';
+
+    const makeQuickBtn = (label, getValue) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.textContent = label;
+        btn.style.cssText = [
+            'flex: 1',
+            'padding: 4px 6px',
+            'font-size: 11px',
+            'border-radius: 5px',
+            'border: 1px solid #334155',
+            'background: #1e293b',
+            'color: #e2e8f0',
+            'cursor: pointer'
+        ].join(';');
+        btn.onclick = (e) => {
+            stopEvent(e);
+            const val = getValue();
+            if (val !== null && val > 0) {
+                inputEl.value = String(val);
+                errorEl.textContent = '';
+            }
+        };
+        return btn;
+    };
+
+    quickRow.appendChild(makeQuickBtn('10', () => 10));
+    quickRow.appendChild(makeQuickBtn('100', () => 100));
+    if (currentGold !== null && currentGold > 0) {
+        quickRow.appendChild(makeQuickBtn('全額', () => currentGold));
+    }
+
+    const errorEl = document.createElement('div');
+    errorEl.style.cssText = 'min-height: 16px; font-size: 11px; color: #f87171; margin-bottom: 10px;';
+
+    const btnRow = document.createElement('div');
+    btnRow.style.cssText = 'display: flex; justify-content: flex-end; gap: 8px;';
+
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.textContent = 'キャンセル';
+    cancelBtn.style.cssText = [
+        'padding: 7px 12px',
+        'border-radius: 6px',
+        'border: 1px solid #475569',
+        'background: transparent',
+        'color: #cbd5e1',
+        'font-size: 12px',
+        'cursor: pointer'
+    ].join(';');
+
+    const confirmBtn = document.createElement('button');
+    confirmBtn.type = 'button';
+    confirmBtn.textContent = '捨てる';
+    confirmBtn.style.cssText = [
+        'padding: 7px 14px',
+        'border-radius: 6px',
+        'border: none',
+        'background: #eab308',
+        'color: #0f172a',
+        'font-weight: bold',
+        'font-size: 12px',
+        'cursor: pointer'
+    ].join(';');
+
+    const closeModal = () => {
+        window.removeEventListener('keydown', onKeyDown);
+        backdrop.remove();
+    };
+
+    const submitAmount = () => {
+        const amount = Math.floor(Number(inputEl.value));
+        if (!Number.isFinite(amount) || amount <= 0) {
+            errorEl.textContent = '1以上の金額を入力してください。';
+            return;
+        }
+        if (currentGold !== null && amount > currentGold) {
+            errorEl.textContent = '所持金を超える金額は指定できません。';
+            return;
+        }
+        closeModal();
+        if (typeof onConfirm === 'function') {
+            onConfirm(amount);
+        }
+    };
+
+    const onKeyDown = (e) => {
+        if (e.key === 'Escape') {
+            closeModal();
+        } else if (e.key === 'Enter') {
+            e.preventDefault();
+            submitAmount();
+        }
+    };
+
+    cancelBtn.onclick = (e) => {
+        stopEvent(e);
+        closeModal();
+    };
+    confirmBtn.onclick = (e) => {
+        stopEvent(e);
+        submitAmount();
+    };
+    backdrop.addEventListener('click', (e) => {
+        stopEvent(e);
+        if (e.target === backdrop) {
+            closeModal();
+        }
+    });
+    window.addEventListener('keydown', onKeyDown);
+
+    btnRow.appendChild(cancelBtn);
+    btnRow.appendChild(confirmBtn);
+
+    panel.appendChild(titleEl);
+    panel.appendChild(goldInfoEl);
+    panel.appendChild(inputEl);
+    panel.appendChild(quickRow);
+    panel.appendChild(errorEl);
+    panel.appendChild(btnRow);
+    backdrop.appendChild(panel);
+    document.body.appendChild(backdrop);
+
+    inputEl.focus();
+    inputEl.select();
+}
+
+// ============================================================
 // :::GOLD_UI_CONTROLLER::: 💰 所持金UIのクリック判定
 // ============================================================
 canvas.addEventListener('click', (event) => {
@@ -20033,9 +21454,15 @@ canvas.addEventListener('click', (event) => {
         
         console.log("💰 所持金UIがクリックされました！");
 
-        if (typeof socket !== 'undefined') {
-            socket.emit('chat', { text: '/dropgold 100' });
-        }
+        const currentGold = (typeof hero !== 'undefined' && hero && typeof hero.gold === 'number')
+            ? hero.gold
+            : null;
+
+        openGoldDropModal(currentGold, (amount) => {
+            if (typeof socket !== 'undefined') {
+                socket.emit('chat', { text: `/dropgold ${amount}` });
+            }
+        });
     }
 });
 

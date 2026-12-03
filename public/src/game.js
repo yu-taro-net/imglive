@@ -1406,6 +1406,25 @@ socket.on('receiveGroupInvite', (data) => {
     window._currentInviteData = data;
 });
 
+socket.on('groupInviteAccepted', (data) => {
+    const memberId = data && data.accepterId ? String(data.accepterId) : '';
+    if (!memberId) return;
+
+    // 承認した相手の名前を覚えておく（グループウィンドウ表示用）
+    if (data && data.accepterName && typeof setGroupMemberName === 'function') {
+        setGroupMemberName(memberId, data.accepterName);
+    }
+
+    if (typeof addAcceptedMemberToMyGroup === 'function') {
+        addAcceptedMemberToMyGroup(memberId);
+    }
+
+    if (typeof addSystemMessage === 'function') {
+        const name = data && data.accepterName ? data.accepterName : memberId;
+        addSystemMessage(`${name} がグループ招待を承認しました。`);
+    }
+});
+
 // 🔄 交換申し込みを受信したとき（ひとつにまとめる）
 socket.on('receiveTradeRequest', (data) => {
     const requesterName = data.senderName || "誰か";
@@ -3551,6 +3570,18 @@ startBtn.onclick = () => {
 // 🔐 ネットワークフィード永続化＆管理システム
 // ==========================================
 
+function resolveJstTimeStr(dateObj = new Date()) {
+    if (typeof formatJstTime === 'function') {
+        return formatJstTime(dateObj);
+    }
+    return dateObj.toLocaleTimeString('ja-JP', {
+        timeZone: 'Asia/Tokyo',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false
+    });
+}
+
 // 1. ログのHTML要素を作るヘルパー関数
 function createLogElement(message, type, timeStr) {
     const color = type === 'login' ? '#4CAF50' : '#ff6b6b';
@@ -3579,7 +3610,9 @@ function loadSavedLogs() {
     });
 }
 
+// ============================================================
 // 3. 画面にあるログをすべて集めて localStorage に保存する関数
+// ============================================================
 function saveLogsToStorage() {
     const logContainer = document.getElementById('login-activity-log');
     if (!logContainer) return;
@@ -3590,39 +3623,47 @@ function saveLogsToStorage() {
     for (let el of logElements) {
         const text = el.innerText;
         const timeMatch = text.match(/\[(.*?)\]/);
-        const timeStr = timeMatch ? timeMatch[1] : '00:00';
+        const timeStr = timeMatch ? timeMatch[1] : 'たった今';
         const message = text.replace(/\[.*?\]\s*/, '');
         const type = el.getAttribute('data-log-type') || (el.style.color.includes('ff6b6b') ? 'logout' : 'login');
+        const createdAt = Number(el.getAttribute('data-created-at')) || Date.now();
 
-        logsData.push({ message, type, timeStr });
+        logsData.push({ message, type, timeStr, createdAt });
     }
 
     localStorage.setItem('network_feed_logs', JSON.stringify(logsData));
 }
 
+// ============================================================
 // 4. ログを追加して保存する関数
-function addNetworkLog(message, type = 'login') {
+// ============================================================
+function addNetworkLog(message, type = 'login', createdAt = Date.now()) {
     const logContainer = document.getElementById('login-activity-log');
     if (!logContainer) return;
 
-    const now = new Date();
-    const timeStr = now.toTimeString().slice(0, 5);
+    const timestamp = (typeof createdAt === 'number' && !Number.isNaN(createdAt))
+        ? createdAt
+        : new Date(createdAt).getTime() || Date.now();
+
+    const timeStr = typeof formatRelativeTime === 'function'
+        ? formatRelativeTime(timestamp)
+        : (typeof resolveJstTimeStr === 'function' ? resolveJstTimeStr(new Date(timestamp)) : 'たった今');
 
     const newLog = createLogElement(message, type, timeStr);
+    newLog.setAttribute('data-created-at', String(timestamp));
     newLog.style.opacity = '0';
     newLog.style.transform = 'translateY(-5px)';
     newLog.style.transition = 'all 0.3s ease';
 
-    logContainer.insertBefore(newLog, logContainer.firstChild);
+    logContainer.appendChild(newLog);
 
     setTimeout(() => {
         newLog.style.opacity = '1';
         newLog.style.transform = 'translateY(0)';
     }, 10);
 
-    const logs = logContainer.children;
-    if (logs.length > 20) {
-        logContainer.removeChild(logs[logs.length - 1]);
+    while (logContainer.children.length > 20) {
+        logContainer.removeChild(logContainer.firstElementChild);
     }
 
     saveLogsToStorage();
@@ -3675,14 +3716,10 @@ const initLoginSystem = () => {
         // ★ ログイン開始ボタンを押した瞬間に、NETWORK FEED に緑文字で1行追加
         const logBox = document.getElementById('login-activity-log');
         if (logBox) {
-            const timeText = typeof formatJstTime === 'function'
-                ? formatJstTime(new Date())
-                : new Date().toLocaleTimeString('ja-JP', {
-                    timeZone: 'Asia/Tokyo',
-                    hour: '2-digit',
-                    minute: '2-digit',
-                    hour12: false
-                });
+            const nowTs = Date.now();
+            const timeText = typeof formatRelativeTime === 'function'
+                ? formatRelativeTime(nowTs)
+                : 'たった今';
 
             const safeName = String(userName || 'Player')
                 .replace(/&/g, '&amp;')
@@ -3703,6 +3740,7 @@ const initLoginSystem = () => {
 
             const line = document.createElement('div');
             line.style.cssText = 'color: #4CAF50; display: flex; align-items: center; gap: 6px; flex-shrink: 0;';
+            line.setAttribute('data-created-at', String(nowTs));
             line.innerHTML = `
                 <span style="font-size: 9px; opacity: 0.7; font-family: monospace;">[${timeText}]</span>
                 <span>${safeName}さんがログインしました</span>
@@ -3715,8 +3753,6 @@ const initLoginSystem = () => {
             while (logBox.children.length > 20) {
                 logBox.removeChild(logBox.firstElementChild);
             }
-
-            logBox.scrollTop = logBox.scrollHeight;
         }
 
         if (typeof socket !== 'undefined' && socket.connected) {
@@ -9546,7 +9582,6 @@ function openOtherPlayerVending(p) {
                     
                     const itemEl = document.createElement('div');
                     itemEl.className = 'shop-item-row-div';
-                    itemEl.title = isSoldOut ? "売り切れました" : "ダブルクリックで購入";
                     itemEl.style.cssText = `
                         display: flex; justify-content: space-between; align-items: center; 
                         padding: 6px 8px; background: ${isSoldOut ? '#f8fafc' : '#ffffff'}; 
@@ -9903,6 +9938,55 @@ function formatJstTime(createdAt) {
 }
 
 // ============================================================
+// 🕒 経過時間フォーマッター（たった今 / 〇〇秒前 / 〇〇分前 / 〇〇時間前 / 〇〇日前）
+// ============================================================
+function formatRelativeTime(createdAt) {
+    if (!createdAt) return '不明';
+
+    let targetDate;
+    if (createdAt instanceof Date) {
+        targetDate = createdAt;
+    } else if (typeof createdAt === 'number') {
+        targetDate = new Date(createdAt < 1e12 ? createdAt * 1000 : createdAt);
+    } else {
+        const str = String(createdAt).trim();
+        // "YYYY-MM-DD HH:mm:ss" は JST (+09:00) として解釈
+        if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(str)) {
+            targetDate = new Date(str.replace(' ', 'T') + '+09:00');
+        } else {
+            targetDate = new Date(str);
+        }
+    }
+
+    const timestamp = targetDate.getTime();
+    if (Number.isNaN(timestamp)) {
+        return typeof formatJstTime === 'function' ? formatJstTime(createdAt) : String(createdAt);
+    }
+
+    const diffSeconds = Math.max(0, Math.floor((Date.now() - timestamp) / 1000));
+
+    if (diffSeconds <= 5) {
+        return 'たった今';
+    }
+    if (diffSeconds < 60) {
+        return `${diffSeconds}秒前`;
+    }
+
+    const diffMinutes = Math.floor(diffSeconds / 60);
+    if (diffMinutes < 60) {
+        return `${diffMinutes}分前`;
+    }
+
+    const diffHours = Math.floor(diffMinutes / 60);
+    if (diffHours < 24) {
+        return `${diffHours}時間前`;
+    }
+
+    const diffDays = Math.floor(diffHours / 24);
+    return `${diffDays}日前`;
+}
+
+// ============================================================
 // 🖥️ ログイン画面の NETWORK FEED（#login-activity-log）描画
 // ============================================================
 function renderLoginActivityLog(logs) {
@@ -9910,7 +9994,7 @@ function renderLoginActivityLog(logs) {
     if (!logBox) return;
 
     if (!Array.isArray(logs) || logs.length === 0) {
-        logBox.innerHTML = `<div style="color: #777;">履歴はまだありません。 <span style="font-size: 9px; color: #38bdf8; font-family: monospace;">[DB]</span></div>`;
+        logBox.innerHTML = `<div style="color: #777;">履歴はまだありません。 </div>`;
         return;
     }
 
@@ -9919,11 +10003,10 @@ function renderLoginActivityLog(logs) {
         const color = isLogin ? '#4CAF50' : '#ff6b6b';
         const suffix = isLogin ? 'さんがログインしました' : 'さんがログアウトしました';
 
-        const timeText = formatJstTime(row.created_at);
-		
-		console.log('🧪 [row.created_at]', row.created_at);
-		
-		console.log('🧪 [row]', row);
+        const timeText = formatRelativeTime(row.created_at);
+
+        console.log('🧪 [row.created_at]', row.created_at);
+        console.log('🧪 [row]', row);
 
         const safeName = String(row.username || 'Player')
             .replace(/&/g, '&amp;')
@@ -9945,7 +10028,6 @@ function renderLoginActivityLog(logs) {
                 <span style="font-size: 9px; opacity: 0.7; font-family: monospace;">[${timeText}]</span>
                 <span>${safeName} ${suffix}</span>
                 ${domainBadge}
-                <span style="font-size: 9px; color: #38bdf8; font-family: monospace;">[DB]</span>
             </div>
         `;
     }).join('');
@@ -11538,12 +11620,13 @@ function onTradeLockButtonClicked() {
     if (!myOverlay) return;
 
     // すでにロックされている場合は何もしない
-    if (myOverlay.style.display === 'block') {
+    if (isMyTradeLocked()) {
         return;
     }
 
+    window._isMyTradeLocked = true;
     myOverlay.style.display = 'block';
-    console.log("🔒 自分のトレードをロックしました（解除不可）");
+    console.log("🔒 自分のトレードをロックしました（解除不可・陳列不可）");
 
     if (typeof socket !== 'undefined') {
         socket.emit('updateTradeLock', {
@@ -11551,6 +11634,19 @@ function onTradeLockButtonClicked() {
             targetId: window._currentTradePartnerId || null
         });
     }
+}
+
+// 自分が交換ロック済み（#my-trade-overlay 表示中）かどうかを返す
+function isMyTradeLocked() {
+    if (window._isMyTradeLocked === true) {
+        return true;
+    }
+    const myOverlay = document.getElementById('my-trade-overlay');
+    if (!myOverlay) return false;
+
+    const styleDisplay = myOverlay.style.display;
+    const computedDisplay = window.getComputedStyle(myOverlay).display;
+    return styleDisplay === 'block' || (styleDisplay === '' && computedDisplay !== 'none');
 }
 
 /**
@@ -12998,7 +13094,7 @@ const ENEMY_CATALOG = {
 };
 
 // ============================================================
-// 🔍 ガチガチ・デバッグ監視システム（INVENTORY_CANVAS_CONTROLLER 統合版）
+// 🔍 ガチガチ・デバッグ監視システム（INVENTORY_CANVAS_CONTROLLER 統合版・強化）
 // ============================================================
 (function() {
     console.log("🛡️ デバッグ監視システムが有効化されました。操作を行ってください。");
@@ -13009,6 +13105,13 @@ const ENEMY_CATALOG = {
         } catch (_) {
             return '';
         }
+    };
+
+    const getActiveDragState = () => {
+        return {
+            activeDragging: (typeof activeDragging !== 'undefined') ? activeDragging : 'UNDEF',
+            windowActiveDragging: (typeof window !== 'undefined') ? window.activeDragging : 'UNDEF'
+        };
     };
 
     const dbgSnapshot = (tag, extra = {}) => {
@@ -13029,6 +13132,7 @@ const ENEMY_CATALOG = {
             invLen: (typeof hero !== 'undefined' && hero && Array.isArray(hero.inventory)) ? hero.inventory.length : null,
             selectedSlotIndex: (typeof selectedSlotIndex !== 'undefined') ? selectedSlotIndex : 'UNDEF',
             isDisconnected: (typeof window !== 'undefined') ? window.isDisconnected : 'UNDEF',
+            dragState: getActiveDragState(),
             ...extra
         });
     };
@@ -13044,52 +13148,83 @@ const ENEMY_CATALOG = {
         });
     }
 
-    // 2. クリックイベントやマウスアップの暴発を監視する大元キャッチャー
-    document.addEventListener('click', (e) => {
-        const isInvCanvas = e.target && (e.target.id === 'inventoryCanvas' || (e.target.closest && e.target.closest('#inventoryCanvas')));
-        console.log("🖱️ [GLOBAL CLICK] ターゲット:", e.target, " / 親要素にキャンセル処理がないか確認", {
-            isInvCanvas,
-            defaultPrevented: e.defaultPrevented
-        });
-        if (isInvCanvas) {
-            dbgSnapshot('CLICK_ON_INV_CANVAS', { clientX: e.clientX, clientY: e.clientY });
-        }
-    }, true /* キャプチャフェーズで最速検知 */);
-
-    // mousedown もキャプチャフェーズで最速監視（伝播停止の有無を確認）
+    // 2. mousedown / mouseup / click をキャプチャフェーズで監視
     document.addEventListener('mousedown', (e) => {
         const isInvCanvas = e.target && (e.target.id === 'inventoryCanvas' || (e.target.closest && e.target.closest('#inventoryCanvas')));
         if (isInvCanvas) {
+            const topEl = document.elementFromPoint(e.clientX, e.clientY);
             console.log(`🧲 [${dbgNow()}][INV_DBG][CAP_MOUSEDOWN] inventoryCanvas 系 mousedown キャプチャ`, {
                 clientX: e.clientX,
                 clientY: e.clientY,
+                button: e.button,
                 targetId: e.target && e.target.id,
+                topElementId: topEl && topEl.id,
                 defaultPrevented: e.defaultPrevented
             });
             dbgSnapshot('CAP_MOUSEDOWN_SNAP');
         }
     }, true);
 
-    // 3. cancelGrab が呼ばれた瞬間にスタックトレース（どこから呼ばれたか）を出す
-    const _origCancelGrab = window.cancelGrab;
-    if (typeof _origCancelGrab === 'function') {
-        window.cancelGrab = function() {
-            console.error("❌ [CANCEL GRAB 検出] cancelGrab() が呼び出されました！ 呼び出し元:", new Error().stack);
-            return _origCancelGrab.apply(this, arguments);
-        };
-    }
+    document.addEventListener('mouseup', (e) => {
+        const isInvCanvas = e.target && (e.target.id === 'inventoryCanvas' || (e.target.closest && e.target.closest('#inventoryCanvas')));
+        const wasInvDown = false;
+        if (isInvCanvas) {
+            const topEl = document.elementFromPoint(e.clientX, e.clientY);
+            console.log(`🖐️ [${dbgNow()}][INV_DBG][CAP_MOUSEUP]`, {
+                clientX: e.clientX,
+                clientY: e.clientY,
+                button: e.button,
+                targetId: e.target && e.target.id,
+                topElementId: topEl && topEl.id,
+                defaultPrevented: e.defaultPrevented,
+                dragState: getActiveDragState()
+            });
+        }
+    }, true);
 
-    // 4. placeGrabbedAction が呼ばれたときの引数と結果を監視
-    const _origPlaceAction = window.placeGrabbedAction;
-    if (typeof _origPlaceAction === 'function') {
-        window.placeGrabbedAction = function(targetKeyName) {
-            console.log(`🎯 [PLACE 実行] キー "${targetKeyName}" へ配置を試みます。activeDragging:`, activeDragging);
-            return _origPlaceAction.apply(this, arguments);
-        };
-    }
+    document.addEventListener('click', (e) => {
+        const isInvCanvas = e.target && (e.target.id === 'inventoryCanvas' || (e.target.closest && e.target.closest('#inventoryCanvas')));
+        console.log("🖱️ [GLOBAL CLICK] ターゲット:", e.target, " / 親要素にキャンセル処理がないか確認", {
+            isInvCanvas,
+            clientX: e.clientX,
+            clientY: e.clientY,
+            defaultPrevented: e.defaultPrevented,
+            dragState: getActiveDragState()
+        });
+        if (isInvCanvas) {
+            dbgSnapshot('CLICK_ON_INV_CANVAS', { clientX: e.clientX, clientY: e.clientY });
+        }
+    }, true);
+
+    // 3 & 4. cancelGrab / placeGrabbedAction を後から定義されてもフックできるよう監視
+    const hookTargetFunctions = () => {
+        if (typeof window.cancelGrab === 'function' && !window.cancelGrab._invDbgHooked) {
+            const _origCancelGrab = window.cancelGrab;
+            const wrappedCancelGrab = function() {
+                console.error("❌ [CANCEL GRAB 検出] cancelGrab() が呼び出されました！ 呼び出し元:", new Error().stack);
+                return _origCancelGrab.apply(this, arguments);
+            };
+            wrappedCancelGrab._invDbgHooked = true;
+            window.cancelGrab = wrappedCancelGrab;
+        }
+
+        if (typeof window.placeGrabbedAction === 'function' && !window.placeGrabbedAction._invDbgHooked) {
+            const _origPlaceAction = window.placeGrabbedAction;
+            const wrappedPlaceAction = function(targetKeyName) {
+                console.log(`🎯 [PLACE 実行] キー "${targetKeyName}" へ配置を試みます。`, getActiveDragState());
+                return _origPlaceAction.apply(this, arguments);
+            };
+            wrappedPlaceAction._invDbgHooked = true;
+            window.placeGrabbedAction = wrappedPlaceAction;
+        }
+    };
+
+    hookTargetFunctions();
+    window.addEventListener('load', hookTargetFunctions);
 
     // 5. INVENTORY_CANVAS_CONTROLLER 状態・登録確認
     const registerInvDbgController = () => {
+        hookTargetFunctions();
         const inventoryCanvas = document.getElementById('inventoryCanvas');
         dbgSnapshot('00_DBG_SYS_CHECK');
 

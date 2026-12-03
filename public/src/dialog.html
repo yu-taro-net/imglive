@@ -289,33 +289,32 @@
 </div>
 
 <!-- インベントリウィンドウ全体的外枠 -->
-<div id="inventory-window" class="game-window" style="display: none; height:auto; z-index: 9999999;">
-    
-    <!-- インベントリウィンドウのタイトルバー内などに配置 -->
-<div class="window-header">
-    <span>インベントリ</span>
-    <div>
-        <!-- 🌟 新しく追加する「アイテム整理」ボタン -->
-        <button id="organize-inventory-btn" style="margin-right: 8px; padding: 2px 8px; cursor: pointer; font-size: 12px;">整理</button>
-        <button id="inventory-close-btn" class="close-btn">&times;</button>
+<div id="inventory-window" class="game-window inv-panel" style="display: none; height: auto; z-index: 9999999;">
+    <!-- インベントリウィンドウのタイトルバー -->
+    <div class="window-header inv-header">
+        <span class="inv-title">インベントリ</span>
+        <div class="inv-header-actions">
+            <!-- アイテム整理ボタン -->
+            <button id="organize-inventory-btn" type="button" class="inv-organize-btn">整理</button>
+            <!-- 閉じるボタン -->
+            <button id="inventory-close-btn" type="button" class="close-btn inv-close-btn" aria-label="閉じる">&times;</button>
+        </div>
     </div>
-</div>
-
-    <!-- アイテムタブ（装備・消費・ETC） -->
-	<!--
-    <div class="inventory-tabs">
-        <button class="tab-btn active">装備</button>
-        <button class="tab-btn">消費</button>
-        <button class="tab-btn">ETC</button>
-    </div>
-	-->
 
     <!-- Canvasの描画内容がピタッと重なるコンテナエリア -->
-    <div id="inventory-canvas-area" style="position: relative; width: 300px; height: 400px;">
-        <canvas id="inventoryCanvas" style="width: 300px; height: 400px; display: block;"></canvas>
+    <div id="inventory-canvas-area" class="inv-canvas-area" style="position: relative; width: 300px; height: 400px;">
+        <canvas id="inventoryCanvas" class="inv-canvas" style="width: 300px; height: 400px; display: block;"></canvas>
     </div>
 </div>
 
+<div id="group-window" class="game-window grp-panel" style="display: none;">
+    <div class="window-header grp-header">
+        <span class="grp-title">グループ</span>
+        <button id="group-close-btn" type="button" class="grp-close-btn" aria-label="閉じる">&times;</button>
+    </div>
+    <div id="group-body" class="grp-body">
+        <div id="group-status-text">グループ情報なし</div>
+    </div>
 </div>
 
 <!-- 🌟 メイプル風アイテム交換ウィンドウ（全体デザイン統一版・ラベル削除・高さ安定化対応） -->
@@ -448,86 +447,205 @@
     backdrop-filter: blur(4px);
 "></div>
 
-<!-- ログイン画面（幅拡張・チャンネル完全フィット版） -->
-<div id="login-overlay" style="display:none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(10, 10, 15, 0.85); backdrop-filter: blur(8px); align-items: center; justify-content: center; z-index: 9999;">
-  
-  <!-- カード全体の幅を 440px に拡張 -->
-  <div class="login-card" style="background: linear-gradient(135deg, rgba(20, 20, 30, 0.95), rgba(10, 10, 15, 0.98)); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 14px; padding: 30px 28px; width: 440px; max-width: 92vw; box-shadow: 0 20px 40px rgba(0,0,0,0.6); color: #fff; font-family: sans-serif; box-sizing: border-box;">
-    
-    <!-- ヘッダー：タイトルとサーバー稼働インジケーター -->
-    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 22px;">
-      <div>
-        <h2 style="margin: 0; font-size: 20px; letter-spacing: 1.5px; color: #fff; font-weight: 700;">IMG PROJECT</h2>
-        <p id="form-mode-desc" style="color: #777; font-size: 10px; margin: 3px 0 0 0; letter-spacing: 0.5px;">ENTER THE VIRTUAL WORLD</p>
-      </div>
-      <div style="display: flex; align-items: center; gap: 6px; font-size: 10px; color: #4CAF50; background: rgba(76, 175, 80, 0.1); padding: 4px 10px; border-radius: 20px; border: 1px solid rgba(76, 175, 80, 0.2);">
-        <span style="width: 6px; height: 6px; background-color: #4CAF50; border-radius: 50%; box-shadow: 0 0 8px #4CAF50;"></span>
-        ONLINE
-      </div>
-    </div>
+<!-- ログイン画面（スクロール不要・2カラムネオンUI版） -->
+<style>
+  #login-overlay * {
+    box-sizing: border-box;
+  }
+  .login-shell {
+    background: radial-gradient(circle at top left, rgba(30, 35, 58, 0.96), rgba(11, 13, 22, 0.98));
+    border: 1px solid rgba(99, 102, 241, 0.28);
+    border-radius: 18px;
+    width: 680px;
+    max-width: 94vw;
+    padding: 28px;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.75), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    color: #f8fafc;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    position: relative;
+    overflow: hidden;
+  }
+  .login-shell::before {
+    content: "";
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    height: 3px;
+    background: linear-gradient(90deg, #38bdf8, #818cf8, #e879f9);
+  }
+  .login-grid {
+    display: grid;
+    grid-template-columns: 1.25fr 0.95fr;
+    gap: 24px;
+    align-items: stretch;
+  }
+  @media (max-width: 640px) {
+    .login-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+  .login-field {
+    width: 100%;
+    background: rgba(15, 23, 42, 0.75);
+    border: 1px solid rgba(148, 163, 184, 0.2);
+    border-radius: 8px;
+    padding: 11px 14px;
+    color: #fff;
+    font-size: 15px;
+    outline: none;
+    transition: border-color 0.2s, box-shadow 0.2s;
+  }
+  .login-field:focus {
+    border-color: #60a5fa;
+    box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.2);
+  }
+  .ch-btn-grid-new {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+  }
+  .ch-btn-grid-new .ch-btn {
+    background: rgba(15, 23, 42, 0.7);
+    border: 1px solid rgba(148, 163, 184, 0.2);
+    border-radius: 7px;
+    padding: 8px 6px;
+    color: #cbd5e1;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .ch-btn-grid-new .ch-btn:hover {
+    border-color: rgba(96, 165, 250, 0.6);
+    color: #fff;
+  }
+  .ch-btn-grid-new .ch-btn.active {
+    background: linear-gradient(135deg, rgba(59, 130, 246, 0.28), rgba(99, 102, 241, 0.28));
+    border-color: #60a5fa;
+    color: #ffffff;
+    box-shadow: 0 0 12px rgba(59, 130, 246, 0.25);
+  }
+  /* 8件表示（見切れ防止） */
+  #login-activity-log.feed-ticker {
+    background: rgba(7, 10, 18, 0.75);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 10px;
+    padding: 8px 10px;
+    font-size: 11px;
+    color: #cbd5e1;
+    height: 266px;
+    overflow-y: auto;
+    overflow-x: hidden;
+    scrollbar-width: thin;
+    display: flex;
+    flex-direction: column-reverse;
+    justify-content: flex-end;
+    gap: 6px;
+  }
+  #login-activity-log.feed-ticker > div {
+    background: rgba(255, 255, 255, 0.03);
+    border-left: 2px solid currentColor;
+    padding: 0 8px;
+    border-radius: 4px;
+    height: 26px;
+    line-height: 26px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    flex-shrink: 0;
+  }
+</style>
 
-    <!-- 入力セクション -->
-    <div style="display: flex; flex-direction: column; gap: 12px; margin-bottom: 18px;">
-      <div>
-        <label style="display: block; font-size: 10px; color: #888; margin-bottom: 4px; letter-spacing: 0.5px;">IDENTIFIER / NAME</label>
-        <input type="text" id="user-name-input" class="login-input" placeholder="プレイヤー名" maxlength="10" style="width: 100%; background: rgba(0,0,0,0.35); border: 1px solid #333; border-radius: 6px; padding: 10px 12px; color: #fff; font-size: 16px; box-sizing: border-box; outline: none;">
-      </div>
-      <div>
-        <label style="display: block; font-size: 10px; color: #888; margin-bottom: 4px; letter-spacing: 0.5px;">PASSWORD</label>
-        <input type="password" id="user-pass-input" class="login-input" placeholder="••••••••" autocomplete="new-password" style="width: 100%; background: rgba(0,0,0,0.35); border: 1px solid #333; border-radius: 6px; padding: 10px 12px; color: #fff; font-size: 16px; box-sizing: border-box; outline: none;">
-      </div>
-    </div>
+<div id="login-overlay" style="display:none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(6, 8, 15, 0.86); backdrop-filter: blur(10px); align-items: center; justify-content: center; z-index: 9999;">
+  <div class="login-shell">
 
-    <!-- チャンネル選択セクション（黄金解・完全フィット版） -->
-    <div style="margin-bottom: 18px; width: 100%; box-sizing: border-box;">
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-        <label style="font-size: 10px; color: #888; letter-spacing: 0.8px; font-weight: 600;">SELECT CHANNEL</label>
-      </div>
-      
-      <div class="ch-btn-grid">
-        <button type="button" id="ch-btn-1" class="ch-btn active" onclick="selectChannel(1)">01 (0人)</button>
-        <button type="button" id="ch-btn-2" class="ch-btn" onclick="selectChannel(2)">02 (0人)</button>
-        <button type="button" id="ch-btn-3" class="ch-btn" onclick="selectChannel(3)">03 (0人)</button>
-        <button type="button" id="ch-btn-4" class="ch-btn" onclick="selectChannel(4)">04 (0人)</button>
-        <button type="button" id="ch-btn-5" class="ch-btn" onclick="selectChannel(5)">05 (0人)</button>
-      </div>
-    </div>
-
-    <!-- ネットワークフィード（IN/OUTライブログ） -->
-    <div style="margin-bottom: 18px;">
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
-        <span style="font-size: 10px; color: #666; letter-spacing: 0.5px;">NETWORK FEED</span>
-        <span style="font-size: 9px; color: #4CAF50; font-family: monospace;">LIVE</span>
-      </div>
-      <div id="login-activity-log" style="background: rgba(0,0,0,0.5); border: 1px solid rgba(255,255,255,0.05); border-radius: 6px; padding: 8px 10px; font-size: 11px; color: #aaa; height: 52px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; scrollbar-width: thin;">
-        <div style="color: #4CAF50; display: flex; align-items: center; gap: 6px;">
-          <span style="font-size: 9px; opacity: 0.7; font-family: monospace;">[18:42]</span> PlayerA がログインしました
+    <!-- トップバー -->
+    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 22px; padding-bottom: 14px; border-bottom: 1px solid rgba(255,255,255,0.07);">
+      <div>
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <span style="display: inline-block; width: 8px; height: 8px; border-radius: 2px; background: linear-gradient(135deg, #38bdf8, #818cf8); transform: rotate(45deg);"></span>
+          <h2 style="margin: 0; font-size: 20px; letter-spacing: 2px; color: #fff; font-weight: 800;">IMG PROJECT</h2>
         </div>
-        <div style="color: #ff6b6b; display: flex; align-items: center; gap: 6px;">
-          <span style="font-size: 9px; opacity: 0.7; font-family: monospace;">[18:40]</span> PlayerB がログアウトしました
+        <p id="form-mode-desc" style="color: #64748b; font-size: 10px; margin: 4px 0 0 16px; letter-spacing: 1px;">ENTER THE VIRTUAL WORLD</p>
+      </div>
+
+      <div style="display: flex; align-items: center; gap: 7px; font-size: 10px; font-weight: 700; letter-spacing: 0.8px; color: #4ade80; background: rgba(34, 197, 94, 0.12); padding: 5px 12px; border-radius: 999px; border: 1px solid rgba(74, 222, 128, 0.25);">
+        <span style="width: 6px; height: 6px; background-color: #4ade80; border-radius: 50%; box-shadow: 0 0 8px #4ade80;"></span>
+        SERVER ONLINE
+      </div>
+    </div>
+
+    <!-- メイン2カラム -->
+    <div class="login-grid">
+
+      <!-- 左カラム：認証＆チャンネル -->
+      <div style="display: flex; flex-direction: column; justify-content: space-between;">
+        <div>
+          <div style="display: flex; flex-direction: column; gap: 12px; margin-bottom: 16px;">
+            <div>
+              <label style="display: block; font-size: 10px; font-weight: 700; color: #94a3b8; margin-bottom: 5px; letter-spacing: 0.8px;">IDENTIFIER / NAME</label>
+              <input type="text" id="user-name-input" class="login-input login-field" placeholder="プレイヤー名" maxlength="10">
+            </div>
+            <div>
+              <label style="display: block; font-size: 10px; font-weight: 700; color: #94a3b8; margin-bottom: 5px; letter-spacing: 0.8px;">PASSWORD</label>
+              <input type="password" id="user-pass-input" class="login-input login-field" placeholder="••••••••" autocomplete="new-password">
+            </div>
+          </div>
+
+          <div style="margin-bottom: 14px;">
+            <label style="display: block; font-size: 10px; font-weight: 700; color: #94a3b8; margin-bottom: 6px; letter-spacing: 0.8px;">SELECT CHANNEL</label>
+            <div class="ch-btn-grid ch-btn-grid-new">
+              <button type="button" id="ch-btn-1" class="ch-btn active" onclick="selectChannel(1)">01 (0人)</button>
+              <button type="button" id="ch-btn-2" class="ch-btn" onclick="selectChannel(2)">02 (0人)</button>
+              <button type="button" id="ch-btn-3" class="ch-btn" onclick="selectChannel(3)">03 (0人)</button>
+              <button type="button" id="ch-btn-4" class="ch-btn" onclick="selectChannel(4)">04 (0人)</button>
+              <button type="button" id="ch-btn-5" class="ch-btn" onclick="selectChannel(5)">05 (0人)</button>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <div id="login-error" style="font-size: 11px; color: #f87171; margin-bottom: 10px; min-height: 15px; text-align: center;"></div>
+
+          <div style="display: flex; flex-direction: column; gap: 8px;">
+            <button id="start-game-btn" class="primary-btn" style="width: 100%; background: linear-gradient(135deg, #4f46e5, #2563eb); border: none; border-radius: 8px; padding: 12px; color: #fff; font-weight: 700; font-size: 14px; letter-spacing: 0.5px; cursor: pointer; box-shadow: 0 6px 18px rgba(37, 99, 235, 0.35);">ログインして遊ぶ</button>
+            <button id="register-btn" class="primary-btn" style="width: 100%; background: rgba(232, 121, 249, 0.06); border: 1px solid rgba(232, 121, 249, 0.28); border-radius: 8px; padding: 9px; color: #f0abfc; font-size: 12px; font-weight: 600; cursor: pointer;">アカウント新規登録</button>
+          </div>
         </div>
       </div>
-    </div>
 
-    <!-- エラーメッセージ領域 -->
-    <div id="login-error" style="font-size: 11px; color: #ff5252; margin-bottom: 12px; min-height: 14px; text-align: center;"></div>
+      <!-- 右カラム：最新アクティビティ（スクロール不要ティッカー） -->
+      <div style="background: rgba(15, 23, 42, 0.45); border: 1px solid rgba(255, 255, 255, 0.06); border-radius: 12px; padding: 16px; display: flex; flex-direction: column; justify-content: space-between;">
+        <div>
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+            <span style="font-size: 10px; font-weight: 700; color: #94a3b8; letter-spacing: 0.8px;">NETWORK FEED</span>
+            <span style="font-size: 9px; color: #38bdf8; background: rgba(56, 189, 248, 0.12); border: 1px solid rgba(56, 189, 248, 0.25); padding: 2px 7px; border-radius: 4px; font-family: monospace;">LATEST 4</span>
+          </div>
 
-    <!-- アクションボタン群 -->
-    <div style="display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px;">
-      <button id="start-game-btn" class="primary-btn" style="width: 100%; background: linear-gradient(135deg, #4f46e5, #3b82f6); border: none; border-radius: 6px; padding: 12px; color: #fff; font-weight: bold; font-size: 14px; cursor: pointer; box-shadow: 0 4px 12px rgba(59,130,246,0.3);">ログインして遊ぶ</button>
-      <button id="register-btn" class="primary-btn" style="width: 100%; background: transparent; border: 1px solid rgba(255,255,255,0.15); border-radius: 6px; padding: 10px; color: #ff80ff; font-size: 12px; cursor: pointer;">アカウント新規登録</button>
-    </div>
+          <!-- appendChildで末尾に追加したログが、column-reverseにより自動で一番上に表示されます -->
+          <div id="login-activity-log" class="feed-ticker">
+            <div style="color: #ff6b6b; display: flex; align-items: center; gap: 6px;">
+              <span style="font-size: 9px; opacity: 0.7; font-family: monospace;">[18:40]</span> PlayerB がログアウトしました
+            </div>
+            <div style="color: #4CAF50; display: flex; align-items: center; gap: 6px;">
+              <span style="font-size: 9px; opacity: 0.7; font-family: monospace;">[18:42]</span> PlayerA がログインしました
+            </div>
+          </div>
+        </div>
 
-    <!-- フッター（メンテナンス情報 ＆ 中央揃えの屋号） -->
-    <div style="border-top: 1px solid rgba(255,255,255,0.06); padding-top: 12px; font-size: 10px; color: #666; display: flex; flex-direction: column; gap: 6px;">
-      <div style="display: none; color: #888;">
-        <span>次回メンテナンス:</span> <span style="color: #aaa;">2026.10.07 (Wed) 14:00〜</span>
+        <div style="margin-top: 14px; padding-top: 12px; border-top: 1px solid rgba(255, 255, 255, 0.06); display: flex; flex-direction: column; gap: 6px;">
+          <div style="font-size: 10px; color: #64748b; line-height: 1.5;">
+            ※ 最新の入退室ログがリアルタイムに上部へ表示されます。
+          </div>
+          <div style="display: none; font-size: 10px; color: #888;">
+            <span>次回メンテナンス:</span> <span style="color: #aaa;">2026.10.07 (Wed) 14:00〜</span>
+          </div>
+          <div style="text-align: right; margin-top: 2px;">
+            <span style="font-size: 11px; font-weight: 700; letter-spacing: 1.5px; font-family: monospace; color: #64748b;">© imgdata</span>
+          </div>
+        </div>
       </div>
-      <div style="text-align: center;">
-        <span style="font-size: 12px; font-weight: bold; letter-spacing: 1.5px; font-family: monospace; color: #aaa;">© imgdata</span>
-      </div>
-    </div>
 
+    </div>
   </div>
 </div>
 

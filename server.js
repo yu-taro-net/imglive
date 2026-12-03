@@ -576,6 +576,9 @@ const tradePairLocks = {};
 // 📦 プレイヤーごとの出品中アイテムを一時保存するマップ
 const tradeOffers = {};
 
+// グループ作成済みのプレイヤーIDを管理するセット（まだ無ければ追加）
+const createdGroupPlayers = new Set();
+
 // ============================================================
 // :::SOCKET_CONNECTION::: 📞 サーバー正門・新規接続処理・初期データ配信
 // ============================================================
@@ -5784,16 +5787,57 @@ socket.on('remove_active_item', (data) => {
 
 // 👥 グループ招待をクライアントから受け取ったとき
 socket.on('sendGroupInvite', (data) => {
-    // data.targetId には招待を送りたい相手のソケットIDやユーザーIDが入っています
-    // data.senderName には送った人の名前が入っています
+	console.log('[サーバー受信 sendGroupInvite]', { targetId: data && data.targetId, has: createdGroupPlayers.has(String(data && data.targetId ? data.targetId : '')) });
+    const targetId = (data && data.targetId) ? String(data.targetId) : '';
+    if (!targetId) return;
+
+    // 相手がすでにグループを作成している場合は弾く
+    if (createdGroupPlayers.has(targetId)) {
+        socket.emit('groupInviteError', {
+            targetId: targetId,
+            message: '相手はすでにグループを作成しているため、招待できません。'
+        });
+        return;
+    }
 
     // 相手に「グループ招待が来たよ」というイベント（receiveGroupInvite）を転送する
-    if (data.targetId) {
-        io.to(data.targetId).emit('receiveGroupInvite', {
-            senderId: socket.id, // 招待を送った人のIDを添えてあげる
-            senderName: data.senderName
-        });
+    io.to(targetId).emit('receiveGroupInvite', {
+        senderId: socket.id, // 招待を送った人のIDを添えてあげる
+        senderName: data.senderName
+    });
+});
+
+socket.on('groupCreated', (data) => {
+    const leaderId = (data && data.leaderId) ? String(data.leaderId) : '';
+    const socketId = socket.id ? String(socket.id) : '';
+
+    // プレイヤーIDとソケットIDの両方を記録しておくと、どちらで照合しても取りこぼしにくくなります
+    if (leaderId) {
+        createdGroupPlayers.add(leaderId);
     }
+    if (socketId) {
+        createdGroupPlayers.add(socketId);
+    }
+
+    console.log('グループ作成を記録:', { leaderId, socketId, all: Array.from(createdGroupPlayers) });
+});
+
+socket.on('groupLeft', (data) => {
+    const playerId = (data && data.playerId) ? String(data.playerId) : '';
+    const socketId = socket.id ? String(socket.id) : '';
+
+    if (playerId) {
+        createdGroupPlayers.delete(playerId);
+    }
+    if (socketId) {
+        createdGroupPlayers.delete(socketId);
+    }
+
+    console.log('グループ離脱を記録:', {
+        playerId,
+        socketId,
+        all: Array.from(createdGroupPlayers)
+    });
 });
 
 // 🔄 交換申し込みをクライアントから受け取ったとき
@@ -5815,9 +5859,13 @@ socket.on('sendTradeRequest', (data) => {
 
 // ⭕ グループ招待受諾の返信を処理する場合
 socket.on('acceptGroupInvite', (data) => {
-    if (data.targetId) {
+    if (data && data.targetId) {
+        const accepterId = (data.accepterId) ? String(data.accepterId) : socket.id;
+        const accepterName = data.accepterName || "メンバー";
+
         io.to(data.targetId).emit('groupInviteAccepted', {
-            // 必要に応じて受諾されたことを通知
+            accepterId: accepterId,
+            accepterName: accepterName
         });
     }
 });
