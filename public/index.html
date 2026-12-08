@@ -63,7 +63,7 @@
 
 <style>
 .spinner {
-    background-image: url('/texture_assets/Circle2_Sheet_Yellow.png');
+    background-image: url('//imglive.net/texture_assets/Circle2_Sheet_Yellow.png');
     background-size: 500% 500%;
     background-repeat: no-repeat;
     border: none;
@@ -469,6 +469,30 @@
 
     </div>
 </div>
+</div>
+
+<!-- ウィンドウを開くボタン -->
+<button id="open-photo-window">拾った写真を見る</button>
+<button id="test-pickup-btn">【テスト】写真を1枚拾う</button>
+
+<!-- 拾った画像格納ウィンドウ本体（最初は隠しておく） -->
+<div id="photo-window" style="display: none;">
+  <div class="photo-window-header">
+    <span>拾った写真</span>
+    <button id="close-photo-window">×</button>
+  </div>
+  <div id="photo-list" class="photo-window-body">
+    <!-- ここに今後、拾った画像が入ります -->
+    <p style="color: #888; font-size: 12px;">まだ写真がありません</p>
+  </div>
+</div>
+
+<!-- 拡大表示用オーバーレイ（最初は隠しておく） -->
+<div id="photo-preview-overlay" style="display: none;">
+  <div class="photo-preview-box">
+    <img id="photo-preview-img" src="" alt="拡大写真">
+    <button id="close-preview-btn">閉じる</button>
+  </div>
 </div>
 
 <script>

@@ -670,11 +670,11 @@ function togglePageWindow() {
         win.style.display = 'flex';
         console.log("📂 ページ一覧ウィンドウを開きました");
 
-        if (Object.keys(currentPagesData).length === 0) {
-            fetchPagesData();
-        } else {
+        // すでにキャッシュがあっても一旦描画しつつ、毎回最新DBを取りに行く
+        if (typeof currentPagesData === 'object' && currentPagesData && Object.keys(currentPagesData).length > 0) {
             renderPageList();
         }
+        fetchPagesData();
     } else {
         win.style.display = 'none';
         console.log("📁 ページ一覧ウィンドウを閉じました");
@@ -890,14 +890,19 @@ function toggleColumnWindow() {
 // 📦 サーバーから受け取った写真データを格納する変数
 let currentPhotoItems = [];
 
-// 📥 サーバーからの写真データを受信
+// 📥 サーバーからの写真データを受信（1か所に集約）
 if (typeof socket !== 'undefined' && socket) {
     socket.on('receive_photo_data', (data) => {
         console.log("📥 写真データを受信しました:", data);
-        currentPhotoItems = data.photos || [];
-        
-        // 受信した写真を描画する関数を呼ぶ
-        renderPhotoList();
+        const photos = (data && Array.isArray(data.photos)) ? data.photos : [];
+
+        currentPhotoItems = photos;
+        window.clientPhotoPool = photos;
+        window._photoPoolRequested = false;
+
+        if (typeof renderPhotoList === 'function') {
+            renderPhotoList();
+        }
     });
 }
 
@@ -1391,19 +1396,39 @@ function toggleUserWindow() {
 // 🌟 2. 相手からのグループ招待を受信する処理（ここに配置！）
 // ==========================================
 socket.on('receiveGroupInvite', (data) => {
-    const inviterName = data.senderName || "誰か";
-    
+    const inviterName = data?.senderName || "誰か";
+    const inviterId = data?.senderId ? String(data.senderId) : '';
+
     const textEl = document.getElementById('group-invite-text');
     if (textEl) {
         textEl.innerText = `'${inviterName}'様からグループの招待です`;
     }
-    
+
     const popupEl = document.getElementById('group-invite-popup');
     if (popupEl) {
         popupEl.style.display = 'block';
     }
-    
-    window._currentInviteData = data;
+
+    window._currentInviteData = {
+        ...(data || {}),
+        senderId: inviterId,
+        senderName: inviterName,
+        senderLevel: data?.senderLevel ?? data?.level ?? null,
+        senderModelId: data?.senderModelId ?? data?.model_id ?? data?.modelId ?? ''
+    };
+
+    if (inviterId) {
+        window.__groupMemberMeta = window.__groupMemberMeta || {};
+        window.__groupMemberMeta[inviterId] = {
+            ...(window.__groupMemberMeta[inviterId] || {}),
+            id: inviterId,
+            name: inviterName,
+            level: window._currentInviteData.senderLevel ?? window.__groupMemberMeta[inviterId]?.level,
+            model_id: (window._currentInviteData.senderModelId !== '' && window._currentInviteData.senderModelId !== undefined)
+                ? window._currentInviteData.senderModelId
+                : window.__groupMemberMeta[inviterId]?.model_id
+        };
+    }
 });
 
 socket.on('groupInviteAccepted', (data) => {
@@ -1424,6 +1449,45 @@ socket.on('groupInviteAccepted', (data) => {
         addSystemMessage(`${name} がグループ招待を承認しました。`);
     }
 });
+
+if (typeof socket !== 'undefined' && socket) {
+    socket.on('groupMemberLeft', (data) => {
+        const leftId = data && data.playerId ? String(data.playerId) : '';
+        if (!leftId || typeof groups === 'undefined') return;
+
+        groups.forEach((group, groupId) => {
+            if (!group || !Array.isArray(group.members)) return;
+
+            const beforeLen = group.members.length;
+            group.members = group.members.filter((m) => String(m) !== leftId);
+
+            if (group.memberDetails && Object.prototype.hasOwnProperty.call(group.memberDetails, leftId)) {
+                delete group.memberDetails[leftId];
+            }
+
+            if (group.members.length !== beforeLen) {
+                if (String(group.leaderId) === leftId) {
+                    group.leaderId = group.members.length > 0 ? group.members[0] : null;
+                }
+                if (group.members.length === 0) {
+                    groups.delete(groupId);
+                }
+            }
+        });
+
+        if (typeof playerGroupMap !== 'undefined' && playerGroupMap) {
+            playerGroupMap.forEach((gId, pId) => {
+                if (String(pId) === leftId) {
+                    playerGroupMap.delete(pId);
+                }
+            });
+        }
+
+        if (typeof renderGroupWindow === 'function') {
+            renderGroupWindow();
+        }
+    });
+}
 
 // 🔄 交換申し込みを受信したとき（ひとつにまとめる）
 socket.on('receiveTradeRequest', (data) => {
@@ -4654,6 +4718,24 @@ function changeChannel(number) {
         activeOfflineShops.length = 0; // 配列を空にして前チャンネルの露店残骸を一掃
         console.log("🧹 チャンネル移動のため、画面上の露店リスト（activeOfflineShops）をクリアしました。");
     }
+	
+	const vendingWin = document.getElementById('vending-window');
+    if (vendingWin && vendingWin.style.display !== 'none') {
+        if (typeof closeVendingMenu === 'function') {
+            closeVendingMenu();
+        } else {
+            vendingWin.style.display = 'none';
+        }
+    }
+
+    const otherVendingWin = document.getElementById('other-vending-window');
+    if (otherVendingWin && otherVendingWin.style.display !== 'none') {
+        if (typeof closeOtherVendingWindow === 'function') {
+            closeOtherVendingWindow();
+        } else {
+            otherVendingWin.style.display = 'none';
+        }
+    }
 
     // 🌟 2. サーバーに移動リクエストを送る
     socket.emit('change_channel', { newChannel: number });
@@ -5572,7 +5654,7 @@ function renderZukanList(category) {
 	
     row.innerHTML = `
         <img src="${imgSrc}" class="zukan-thumb" alt="icon">
-        <div style="width:50px; font-size:10px; color:#888;">ID:${item.item_id}</div>
+        <div style="width:72px; font-size:10px; color:#888; white-space:nowrap; flex-shrink:0;">ID:${item.item_id}</div>
         <div style="flex-grow:1; font-weight:bold;">${item.display_name}</div>
         <div style="font-size:10px; color:#666; width:80px; text-align:right;">${item.name}</div>
     `;
@@ -9390,6 +9472,23 @@ function drawVendingMerchantPreview(monsterType) {
     });
 }
 
+// 🌟 アイテムの種類（装備・消費・ETC）を判定する小さな関数
+function resolveVendingItemKind(item) {
+    const rawCat =
+        (typeof itemCategories !== 'undefined' && item && item.type ? itemCategories[item.type] : null) ||
+        item?.category ||
+        item?.kind ||
+        '';
+    const upper = String(rawCat).toUpperCase();
+
+    if (upper.includes('EQUIP') || upper.includes('WEAPON') || upper.includes('ARMOR') || rawCat === '装備') {
+        return { key: 'equip', label: '装備' };
+    }
+    if (upper.includes('USE') || upper.includes('CONSUM') || upper.includes('POTION') || rawCat === '消費') {
+        return { key: 'use', label: '消費' };
+    }
+    return { key: 'etc', label: 'ETC' };
+}
 
 // ============================================================
 // :::OPEN_OTHER_PLAYER_VENDING::: 🏪 他者の露店閲覧・ゴージャスリッチ描画（matchedShop完全連携版）
@@ -9450,6 +9549,31 @@ function openOtherPlayerVending(p) {
                 outline: 2px solid #2563eb !important;
                 outline-offset: -2px !important;
             }
+            /* 👇 ここから追加：アイテム種類ごとの左ライン色 */
+            .shop-item-row-div.item-kind-equip {
+                border-left: 3px solid #3b82f6 !important;
+            }
+            .shop-item-row-div.item-kind-use {
+                border-left: 3px solid #10b981 !important;
+            }
+            .shop-item-row-div.item-kind-etc {
+                border-left: 3px solid #94a3b8 !important;
+            }
+            /* 👇 ここから追加：小さな種類バッジ */
+            .vending-kind-badge {
+                display: inline-block;
+                font-size: 9px;
+                font-weight: 700;
+                line-height: 1.2;
+                padding: 1px 5px;
+                border-radius: 3px;
+                margin-left: 6px;
+                vertical-align: middle;
+                flex-shrink: 0;
+            }
+            .vending-kind-badge.kind-equip { background: #dbeafe; color: #1d4ed8; }
+            .vending-kind-badge.kind-use   { background: #d1fae5; color: #047857; }
+            .vending-kind-badge.kind-etc   { background: #f1f5f9; color: #475569; }
         `;
         document.head.appendChild(styleEl);
     }
@@ -9577,11 +9701,12 @@ function openOtherPlayerVending(p) {
                 shopItems.forEach((item, index) => {
                     const itemQty = Number(item.count ?? item.quantity ?? 1);
                     const isSoldOut = Boolean(item.isSoldOut || itemQty <= 0);
+                    const kindInfo = resolveVendingItemKind(item);
 
                     const ownerId = p.id || p.owner_id;
                     
                     const itemEl = document.createElement('div');
-                    itemEl.className = 'shop-item-row-div';
+                    itemEl.className = `shop-item-row-div item-kind-${kindInfo.key}`;
                     itemEl.style.cssText = `
                         display: flex; justify-content: space-between; align-items: center; 
                         padding: 6px 8px; background: ${isSoldOut ? '#f8fafc' : '#ffffff'}; 
@@ -9592,8 +9717,10 @@ function openOtherPlayerVending(p) {
                         transition: background 0.15s, border-color 0.15s, opacity 0.15s;
                     `;
 
-                    // 🌟 共通関数からHTMLを生成してセット
-                    itemEl.innerHTML = createVendingItemHTML(item);
+                    // 🌟 共通関数からHTMLを生成し、種類バッジを追加
+                    const baseHTML = createVendingItemHTML(item);
+                    const badgeHTML = `<span class="vending-kind-badge kind-${kindInfo.key}">${kindInfo.label}</span>`;
+                    itemEl.innerHTML = `${baseHTML}${badgeHTML}`;
 
                     // クリック時選択
                     itemEl.onclick = (e) => {
@@ -13251,3 +13378,269 @@ const ENEMY_CATALOG = {
         registerInvDbgController();
     }
 })();
+
+// 🌟 露店ウィンドウ（#vending-window / #other-vending-window）にマウスがある間、背景スクロールを止める
+(() => {
+    const VENDING_WINDOW_IDS = ['vending-window', 'other-vending-window'];
+    const SCROLLABLE_SELECTORS = [
+        '#vending-item-list',
+        '#other-vending-items',
+        '#vending-owner-chat-log',
+        '#vending-chat-log'
+    ];
+
+    function getHoveredVendingWindow(target) {
+        if (!target || typeof target.closest !== 'function') return null;
+        for (const id of VENDING_WINDOW_IDS) {
+            const win = document.getElementById(id);
+            if (win && win.style.display !== 'none' && win.contains(target)) {
+                return win;
+            }
+        }
+        return null;
+    }
+
+    function canScrollInside(target, deltaY) {
+        if (!target || typeof target.closest !== 'function') return false;
+        const box = target.closest(SCROLLABLE_SELECTORS.join(','));
+        if (!box) return false;
+
+        // 上下にまだスクロール余地があるか確認
+        if (deltaY < 0 && box.scrollTop > 0) return true;
+        if (deltaY > 0 && box.scrollTop + box.clientHeight < box.scrollHeight - 1) return true;
+        return false;
+    }
+
+    window.addEventListener('wheel', (e) => {
+        const win = getHoveredVendingWindow(e.target);
+        if (!win) return;
+
+        // 商品リストやチャット欄の内部スクロールは許可し、それ以外（外枠・余白・端到達時）の背景スクロールを防ぐ
+        if (!canScrollInside(e.target, e.deltaY)) {
+            e.preventDefault();
+        }
+    }, { passive: false });
+})();
+
+const openBtn = document.getElementById('open-photo-window');
+const closeBtn = document.getElementById('close-photo-window');
+const photoWindow = document.getElementById('photo-window');
+
+// 開く
+openBtn.addEventListener('click', () => {
+  photoWindow.style.display = 'flex';
+});
+
+// 閉じる
+closeBtn.addEventListener('click', () => {
+  photoWindow.style.display = 'none';
+});
+
+const photoList = document.getElementById('photo-list');
+const testPickupBtn = document.getElementById('test-pickup-btn');
+
+// ダミーのBase64画像（テスト用の小さな赤い画像）
+const dummyBase64 = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mP8z8AARQwirkG8G2gAAI2uB/1h2P8AAAAASUVORK5CYII=';
+
+// ★ここからステップ3の追加分
+const previewOverlay = document.getElementById('photo-preview-overlay');
+const previewImg = document.getElementById('photo-preview-img');
+const closePreviewBtn = document.getElementById('close-preview-btn');
+
+// 画像ソース（Data URL / URL / 生Base64）を安全に整形する
+function normalizePhotoSrc(rawSrc) {
+  if (!rawSrc || typeof rawSrc !== 'string') return '';
+
+  let imageSrc = rawSrc.trim();
+  if (!imageSrc) return '';
+
+  // URLやファイルパスっぽい場合はそのまま返す
+  if (/^(https?:\/\/|\/|\.\/|\.\.\/)/.test(imageSrc) || /\.(png|jpe?g|gif|webp)(\?.*)?$/i.test(imageSrc)) {
+    return imageSrc;
+  }
+
+  // 🌟 Base64データの整形・クリーニング
+  // 1. 改行やタブなどの不要な制御文字を完全に削除
+  imageSrc = imageSrc.replace(/[\r\n\t]+/g, '');
+
+  // 2. URLエンコードなどでスペースになってしまった部分を Base64 の '+' に復元
+  imageSrc = imageSrc.replace(/ /g, '+');
+
+  // 3. "data:image/..." のプレフィックスがない場合は自動で付与する
+  if (!imageSrc.startsWith('data:image/')) {
+    imageSrc = 'data:image/png;base64,' + imageSrc;
+  }
+
+  return imageSrc;
+}
+
+// 拾った写真をウィンドウに追加する関数
+function addPickedPhoto(base64Data) {
+  const normalizedSrc = normalizePhotoSrc(base64Data);
+  if (!normalizedSrc) {
+    console.warn('空の画像データをスキップしました');
+    return;
+  }
+
+  // 最初の「まだ写真がありません」という文字があれば消す
+  const emptyMsg = photoList.querySelector('p');
+  if (emptyMsg) {
+    emptyMsg.remove();
+  }
+
+  // imgタグを作ってBase64をセットし、ウィンドウの中に追加する
+  const img = document.createElement('img');
+  img.className = 'photo-item';
+
+  // 読み込み失敗時（Data URL decoding failed 等）はサムネイルを消してログを出す
+  img.addEventListener('error', () => {
+    console.warn('画像データの読み込みに失敗したためスキップしました:', normalizedSrc.slice(0, 80));
+    img.remove();
+    if (photoList.children.length === 0) {
+      const p = document.createElement('p');
+      p.style.color = '#888';
+      p.style.fontSize = '12px';
+      p.textContent = 'まだ写真がありません';
+      photoList.appendChild(p);
+    }
+  });
+
+  img.src = normalizedSrc;
+
+  // サムネイルをクリックしたら拡大表示する
+  img.addEventListener('click', () => {
+    previewImg.src = normalizedSrc;
+    previewOverlay.style.display = 'flex';
+  });
+
+  photoList.appendChild(img);
+}
+
+// 拡大画面を閉じる（「閉じる」ボタン、または背景クリックで閉じる）
+closePreviewBtn.addEventListener('click', () => {
+  previewOverlay.style.display = 'none';
+  previewImg.src = '';
+});
+
+previewOverlay.addEventListener('click', (e) => {
+  if (e.target === previewOverlay) {
+    previewOverlay.style.display = 'none';
+    previewImg.src = '';
+  }
+});
+
+// テストボタンを押したら1枚追加する
+testPickupBtn.addEventListener('click', () => {
+  //addPickedPhoto(dummyBase64);
+  requestPhotosFromServer();
+});
+
+// サーバーへ写真データを要求する（必要なタイミングで呼ぶ）
+function requestPhotosFromServer() {
+  if (typeof socket !== 'undefined') {
+    console.log('写真データを要求します');
+    socket.emit('request_photo_data');
+  }
+}
+
+// サーバーから写真データが届いたときの処理
+/*
+if (typeof socket !== 'undefined') {
+  socket.on('receive_photo_data', (data) => {
+    const photos = (data && data.photos) ? data.photos : [];
+    console.log('受信した写真件数:', photos.length);
+
+    // photo_src が入っている写真だけを絞る
+    const validPhotos = photos.filter(p => typeof p.photo_src === 'string' && p.photo_src.trim() !== '');
+    if (validPhotos.length === 0) {
+      console.log('表示できる画像データがありませんでした');
+      return;
+    }
+
+    // まずはテストとして「ランダムに1枚」拾ったことにしてウィンドウに追加
+    const picked = validPhotos[Math.floor(Math.random() * validPhotos.length)];
+    addPickedPhoto(picked.photo_src);
+  });
+}
+*/
+
+// サーバーから「地面の写真ドロップを拾った」合図が来たときの処理
+if (typeof socket !== 'undefined') {
+  socket.on('pickup_photo', (data) => {
+    if (data && data.photo_src) {
+      addPickedPhoto(data.photo_src);
+    } else {
+      requestPhotosFromServer();
+    }
+  });
+}
+
+// 📷 写真ドロップを拾ったときのコレクション追加処理
+function collectDroppedPhoto(item) {
+    if (!item) return false;
+
+    const isPhoto =
+        item.type === 'photo_drop' ||
+        item.isPhoto === true ||
+        item.category === 'photo';
+
+    if (!isPhoto) return false;
+
+    let src = (item.photo_src || item.photoSrc || '').trim();
+
+    if (!src && Array.isArray(window.clientPhotoPool) && window.clientPhotoPool.length > 0) {
+        const validPool = window.clientPhotoPool.filter(
+            p => p && typeof p.photo_src === 'string' && p.photo_src.trim() !== ''
+        );
+        if (validPool.length > 0) {
+            const picked = validPool[Math.floor(Math.random() * validPool.length)];
+            src = picked.photo_src.trim();
+        }
+    }
+
+    if (!src) {
+        console.warn('⚠️ [PICKUP_PHOTO] 追加できる photo_src がありません:', item);
+        return false;
+    }
+
+    const normalizedSrc = (typeof normalizePhotoSrc === 'function')
+        ? normalizePhotoSrc(src)
+        : src;
+
+    const now = Date.now();
+    window._lastCollectedPhoto = window._lastCollectedPhoto || { src: '', time: 0 };
+    if (
+        window._lastCollectedPhoto.src === normalizedSrc &&
+        (now - window._lastCollectedPhoto.time) < 300
+    ) {
+        return false;
+    }
+    window._lastCollectedPhoto = { src: normalizedSrc, time: now };
+
+    if (typeof renderPhotoList === 'function') {
+        renderPhotoList();
+    }
+
+    console.log('✅ [PICKUP_PHOTO] 拾った写真に追加しました:', String(normalizedSrc).slice(0, 80));
+    return true;
+}
+
+if (typeof socket !== 'undefined' && socket && !socket._pickupPhotoBound) {
+    socket._pickupPhotoBound = true;
+    socket.on('pickup_photo', (data) => {
+        if (typeof collectDroppedPhoto === 'function') {
+            collectDroppedPhoto({
+                type: 'photo_drop',
+                isPhoto: true,
+                photo_id: data && data.photo_id ? data.photo_id : null,
+                name: data && data.photo_name ? data.photo_name : '拾った写真',
+                photo_src: data && data.photo_src ? data.photo_src : ''
+            });
+        } else if (typeof addPickedPhoto === 'function' && data && data.photo_src) {
+            addPickedPhoto(data.photo_src);
+            if (typeof renderPhotoList === 'function') {
+                renderPhotoList();
+            }
+        }
+    });
+}

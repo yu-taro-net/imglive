@@ -2422,3 +2422,122 @@ canvas.is-pointer {
     transform: translateY(0);
     box-shadow: none;
 }
+
+/* 開くボタン（仮の配置） */
+#open-photo-window {
+  position: fixed;
+  bottom: 20px;
+  right: 20px;
+  z-index: 100;
+  padding: 8px 12px;
+  cursor: pointer;
+}
+
+/* ウィンドウ本体 */
+#photo-window {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 320px;
+  height: 260px;
+  background: #222;
+  color: #fff;
+  border: 2px solid #555;
+  border-radius: 8px;
+  z-index: 200;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ヘッダー部分 */
+.photo-window-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 12px;
+  background: #333;
+  border-bottom: 1px solid #555;
+  border-radius: 6px 6px 0 0;
+}
+
+/* 画像が並ぶ中身（増えたらスクロール） */
+.photo-window-body {
+  padding: 10px;
+  overflow-y: auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex: 1;
+}
+
+/* テスト用ボタン（仮の配置） */
+#test-pickup-btn {
+  position: fixed;
+  bottom: 60px;
+  right: 20px;
+  z-index: 100;
+  padding: 8px 12px;
+  cursor: pointer;
+}
+
+/* ウィンドウ内に並ぶ写真サムネイル */
+.photo-item {
+  width: 64px;
+  height: 64px;
+  object-fit: cover;
+  border: 1px solid #777;
+  border-radius: 4px;
+  background: #000;
+}
+
+/* サムネイルにクリックできるマークを出す */
+.photo-item {
+  width: 64px;
+  height: 64px;
+  object-fit: cover;
+  border: 1px solid #777;
+  border-radius: 4px;
+  background: #000;
+  cursor: pointer; /* これを追加 */
+}
+
+.photo-item:hover {
+  border-color: #fff;
+}
+
+/* 拡大表示用の背景（画面全体を少し暗くする） */
+#photo-preview-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  background: rgba(0, 0, 0, 0.75);
+  z-index: 300;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+
+/* 拡大写真と閉じるボタンの入れ物 */
+.photo-preview-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+/* 拡大画像のサイズ制限（画面からはみ出さないように） */
+#photo-preview-img {
+  max-width: 80vw;
+  max-height: 75vh;
+  border: 2px solid #fff;
+  border-radius: 6px;
+  background: #000;
+}
+
+#close-preview-btn {
+  padding: 6px 16px;
+  cursor: pointer;
+}

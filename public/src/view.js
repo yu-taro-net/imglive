@@ -514,7 +514,7 @@ const gameWindows = {
 	
     // --- メインステータス・成長系 ---
     status:     new GameWindow("status", 50, 50, 350, 350),      // [S] ステータス
-    equipment:  new GameWindow("equipment", 360, 50, 166, 148),  // [E] 装備（コンパクト化に合わせてサイズ変更）
+    equipment:  new GameWindow("equipment", 100, 150, 166, 148),  // [E] 装備（コンパクト化に合わせてサイズ変更）
     inventory:  new GameWindow("inventory", 520, 150, 260, 380),  // [I] インベントリ
     skill:      new GameWindow("skill", 480, 100, 280, 400),      // [K] スキル
     avatar:     new GameWindow("avatar", 380, 70, 280, 320),     // [A] アバター
@@ -2713,6 +2713,24 @@ function handleServerEvents(data) {
             }
         }
 
+        // 📷 写真ドロップ情報の引き継ぎ
+        const isPhoto = Boolean(
+            picked.isPhoto ||
+            picked.type === 'photo_drop' ||
+            picked.category === 'photo' ||
+            picked.photo_src ||
+            picked.photoSrc
+        );
+        const resolvedPhotoSrc = isPhoto
+            ? (
+                picked.photo_src ||
+                picked.photoSrc ||
+                window._lastPickedPhotoSrc ||
+                (window._lastCollectedPhoto && window._lastCollectedPhoto.src) ||
+                ''
+            )
+            : '';
+
         // ① 吸い込みエフェクトの追加
         const effObj = {
             type: picked.type,
@@ -2729,7 +2747,11 @@ function handleServerEvents(data) {
             name: picked.name || picked.monsterKey || picked.type,
             iconUrl: picked.iconUrl || picked.icon_url || null,
             cardId: picked.cardId,
-            cardRank: picked.cardRank !== undefined ? picked.cardRank : picked.rank
+            cardRank: picked.cardRank !== undefined ? picked.cardRank : picked.rank,
+            // 🌟 写真ドロップの識別情報・画像ソースを引き継ぐ
+            isPhoto: isPhoto,
+            category: picked.category || (isPhoto ? 'photo' : undefined),
+            photo_src: resolvedPhotoSrc
         };
 
         console.log('🧲 [DBG-CLIENT pickingUpEffects.push]', {
@@ -4659,19 +4681,22 @@ canvas.addEventListener('click', (e) => {
             const targetName = targetPlayer.name || "相手";
             const senderName = typeof getMyGroupDisplayName === 'function' ? getMyGroupDisplayName() : "自分";
             const senderId = typeof getCurrentGroupPlayerId === 'function' ? getCurrentGroupPlayerId() : null;
+            const myMeta = typeof getMyGroupMeta === 'function' ? getMyGroupMeta() : { level: null, model_id: '' };
 
             if (targetPlayer.id && targetName && typeof setGroupMemberName === 'function') {
                 setGroupMemberName(targetPlayer.id, targetName);
             }
 
             console.log(`${targetName} へグループ申し込み`);
-            console.log('画面Aから送信する targetId:', targetPlayer.id); // 👈 ここに追加
+            console.log('画面Aから送信する targetId:', targetPlayer.id);
 
             if (typeof socket !== 'undefined' && targetPlayer.id) {
                 socket.emit('sendGroupInvite', {
                     targetId: targetPlayer.id,
                     senderId,
-                    senderName
+                    senderName,
+                    senderLevel: myMeta.level,
+                    senderModelId: myMeta.model_id
                 });
             }
 
@@ -4840,6 +4865,28 @@ function openPlayerProfile(targetPlayer) {
     // ============================================================
 
     console.log(`${targetPlayer.name || targetPlayer.username} のプロフィールウィンドウを開きます`);
+}
+
+if (typeof openPlayerProfile === 'function') {
+    const _origOpenPlayerProfile = openPlayerProfile;
+    openPlayerProfile = function (targetPlayer) {
+        const res = _origOpenPlayerProfile.apply(this, arguments);
+        const p = targetPlayer || window._selectedProfilePlayer;
+        const pid = p && (p.id || p.playerId || p.socketId);
+        if (p && pid) {
+            window.__groupMemberMeta = window.__groupMemberMeta || {};
+            window.__groupMemberMeta[String(pid)] = {
+                ...(window.__groupMemberMeta[String(pid)] || {}),
+                id: String(pid),
+                name: p.name ?? window.__groupMemberMeta[String(pid)]?.name,
+                level: p.level ?? p.lv ?? window.__groupMemberMeta[String(pid)]?.level,
+                model_id: (p.model_id !== undefined && p.model_id !== '')
+                    ? p.model_id
+                    : (p.modelId ?? window.__groupMemberMeta[String(pid)]?.model_id)
+            };
+        }
+        return res;
+    };
 }
 
 // プロフィールウィンドウのドラッグ用状態変数
@@ -7090,17 +7137,32 @@ function showGroupInvitePopup(inviterName) {
     }
 }
 
-/**
- * ⭕ 招待を受諾したときの処理
- */
+function getMyGroupMeta() {
+    const me =
+        (typeof hero !== 'undefined' && hero) ||
+        (typeof window !== 'undefined' && window.hero) ||
+        (typeof players !== 'undefined' && players && typeof getCurrentGroupPlayerId === 'function'
+            ? players[getCurrentGroupPlayerId()]
+            : null) ||
+        null;
+
+    const level = (me && me.level !== undefined && me.level !== null) ? me.level : null;
+    const modelId = (me && (me.model_id !== undefined && me.model_id !== null && me.model_id !== ''))
+        ? me.model_id
+        : (me && me.modelId !== undefined ? me.modelId : '');
+
+    return { level, model_id: modelId };
+}
+
 function acceptGroupInvite() {
     const popup = document.getElementById("group-invite-popup");
     if (popup) popup.style.display = "none";
 
-    const inviterId = window._currentInviteData ? window._currentInviteData.senderId : null;
+    const inviteData = window._currentInviteData || null;
+    const inviterId = inviteData ? inviteData.senderId : null;
     const inviterName = typeof currentInviterName !== 'undefined' && currentInviterName
         ? currentInviterName
-        : (window._currentInviteData ? window._currentInviteData.senderName : "相手");
+        : (inviteData ? inviteData.senderName : "相手");
 
     // 招待元の名前を覚えておく（グループウィンドウ表示用）
     if (inviterId && inviterName && typeof setGroupMemberName === 'function') {
@@ -7113,22 +7175,32 @@ function acceptGroupInvite() {
     const myName = typeof getMyGroupDisplayName === 'function'
         ? getMyGroupDisplayName()
         : "メンバー";
+    const myMeta = getMyGroupMeta();
 
-    // 🌟 1. サーバーへ「受諾した」旨を伝える通信処理
-    if (typeof socket !== 'undefined' && window._currentInviteData) {
+    // 🌟 1. サーバーへ「受諾した」旨を伝える通信処理（自分の level / model_id も添える）
+    if (typeof socket !== 'undefined' && inviteData) {
         socket.emit('acceptGroupInvite', {
-            targetId: window._currentInviteData.senderId, // 招待を送ってきた人のID
+            targetId: inviteData.senderId, // 招待を送ってきた人のID
             accepterId: myId,
-            accepterName: myName
+            accepterName: myName,
+            accepterLevel: myMeta.level,
+            accepterModelId: myMeta.model_id
         });
     }
 
-    // 🌟 2. ローカルのグループ状態とグループウィンドウに反映
+    // 🌟 2. ローカルのグループ状態とグループウィンドウに反映（招待元の level / model_id も渡す）
+    const inviterMeta = inviteData ? {
+        id: inviterId,
+        name: inviterName,
+        level: inviteData.senderLevel ?? inviteData.level ?? null,
+        model_id: inviteData.senderModelId ?? inviteData.model_id ?? inviteData.modelId ?? ''
+    } : null;
+
     if (typeof joinInvitedGroup === 'function') {
-        joinInvitedGroup(inviterId, inviterName);
+        joinInvitedGroup(inviterId, inviterName, inviterMeta);
     }
-	
-	// 🌟 3. 受諾直後にグループウィンドウを開く
+
+    // 🌟 3. 受諾直後にグループウィンドウを開く
     const groupWindow = document.getElementById("group-window");
     if (groupWindow) {
         groupWindow.style.display = "block";
@@ -7141,7 +7213,7 @@ function acceptGroupInvite() {
     }
 
     console.log(`${inviterName}からのグループ招待を受諾しました`);
-    
+
     // チャット欄などにシステムメッセージとして流す場合
     if (typeof addSystemMessage === 'function') {
         addSystemMessage(`${inviterName}のグループに参加しました。`);
@@ -7187,6 +7259,7 @@ function requestGroupInvite(targetPlayer) {
     const targetName = target.name || "相手";
     const senderName = typeof getMyGroupDisplayName === 'function' ? getMyGroupDisplayName() : "自分";
     const senderId = typeof getCurrentGroupPlayerId === 'function' ? getCurrentGroupPlayerId() : null;
+    const myMeta = typeof getMyGroupMeta === 'function' ? getMyGroupMeta() : { level: null, model_id: '' };
 
     // 招待した相手の名前をあとで表示できるように控えておく
     if (targetId && targetName && typeof setGroupMemberName === 'function') {
@@ -7194,13 +7267,15 @@ function requestGroupInvite(targetPlayer) {
     }
 
     console.log(`${targetName} へグループ申し込み`);
-	console.log('requestGroupInvite 送信 targetId:', targetId);
-	
+    console.log('requestGroupInvite 送信 targetId:', targetId);
+
     if (typeof socket !== 'undefined' && targetId) {
         socket.emit('sendGroupInvite', {
             targetId,
             senderId,
-            senderName
+            senderName,
+            senderLevel: myMeta.level,
+            senderModelId: myMeta.model_id
         });
     }
 
@@ -7399,6 +7474,81 @@ function getMyGroupDisplayName() {
         : 'プレイヤー';
 }
 
+function formatGroupAnimalName(playerObj) {
+    if (!playerObj) return 'なし';
+
+    const rawModelId = (playerObj.model_id !== undefined && playerObj.model_id !== null)
+        ? playerObj.model_id
+        : (playerObj.animal ?? playerObj.avatar ?? playerObj.animalType ?? playerObj.pet ?? '');
+
+    if (typeof ANIMAL_MAP !== 'undefined' && ANIMAL_MAP && ANIMAL_MAP[String(rawModelId)] !== undefined) {
+        return ANIMAL_MAP[String(rawModelId)];
+    }
+
+    if (rawModelId !== '' && rawModelId !== null && rawModelId !== undefined) {
+        return `ID:${rawModelId}`;
+    }
+
+    return 'なし';
+}
+
+function getGroupMemberMeta(memberId, group, myId) {
+    const metaFromCache =
+        (typeof window !== 'undefined' && window.__groupMemberMeta && window.__groupMemberMeta[memberId]) || null;
+
+    const rawObj =
+        (typeof players !== 'undefined' && players && players[memberId]) ||
+        (memberId === myId && typeof hero !== 'undefined' && hero) ||
+        (group && group.memberDetails && group.memberDetails[memberId]) ||
+        metaFromCache ||
+        null;
+
+    const playerObj = rawObj && rawObj.meta && typeof rawObj.meta === 'object'
+        ? { ...rawObj.meta, ...rawObj }
+        : rawObj;
+
+    if (memberId !== myId) {
+        console.log('🔎 [GRP-META] 他メンバー参照:', {
+            memberId,
+            myId,
+            groupMembers: group ? group.members : null,
+            playerObj
+        });
+        if (playerObj) {
+            console.log('🔎 [GRP-META] playerObj詳細:', {
+                level: playerObj.level,
+                lv: playerObj.lv,
+                senderLevel: playerObj.senderLevel,
+                model_id: playerObj.model_id,
+                modelId: playerObj.modelId,
+                senderModelId: playerObj.senderModelId,
+                animal: playerObj.animal,
+                raw: playerObj
+            });
+        }
+    }
+
+    const rawLevel = playerObj
+        ? (playerObj.level ?? playerObj.lv ?? playerObj.senderLevel ?? null)
+        : null;
+
+    const rawModelId = playerObj
+        ? (playerObj.model_id ?? playerObj.modelId ?? playerObj.senderModelId ?? '')
+        : '';
+
+    const normalizedObj = playerObj
+        ? { ...playerObj, level: rawLevel, model_id: rawModelId }
+        : null;
+
+    const levelText = (rawLevel !== undefined && rawLevel !== null && rawLevel !== '')
+        ? `Lv.${rawLevel}`
+        : 'Lv.?';
+
+    const animalText = formatGroupAnimalName(normalizedObj);
+
+    return { levelText, animalText };
+}
+
 function renderGroupWindow() {
     const bodyEl = document.getElementById('group-body');
     if (!bodyEl) return;
@@ -7426,9 +7576,14 @@ function renderGroupWindow() {
         const isLeader = memberId === group.leaderId;
         const badge = isLeader ? `<span class="grp-leader-badge">LEADER</span>` : '';
         const displayName = escapeGroupHtml(getGroupMemberDisplayName(memberId));
+        const { levelText, animalText } = getGroupMemberMeta(memberId, group, myId);
+        const safeLevel = escapeGroupHtml(levelText);
+        const safeAnimal = escapeGroupHtml(animalText);
+
         return `
             <li class="grp-member-item" title="${escapeGroupHtml(memberId)}">
                 <span>${displayName}</span>
+                <span class="grp-member-meta" style="font-size: 11px; color: #cbd5e1; margin-left: 6px;">${safeLevel} / アニマル: ${safeAnimal}</span>
                 ${badge}
             </li>
         `;
@@ -7503,12 +7658,16 @@ function createGroup(leaderId) {
     groups.set(groupId, group);
     playerGroupMap.set(idStr, groupId);
 
-    // 👇 今回足すのはこのブロックだけです
     if (typeof socket !== 'undefined' && socket) {
         socket.emit('groupCreated', {
             groupId: groupId,
             leaderId: idStr
         });
+    }
+
+    // 🌟 グループ作成完了のアラートを表示
+    if (typeof showCustomAlert === 'function') {
+        showCustomAlert('グループを作成しました！', true);
     }
 
     return { ok: true, group };
@@ -7525,13 +7684,21 @@ function leaveGroup(playerId) {
     if (group.members.length === 0) {
         groups.delete(group.id);
 
-        // 👇 抜けたことが確定したあとにサーバーへ知らせる
         if (typeof socket !== 'undefined' && socket) {
             socket.emit('groupLeft', {
                 playerId: idStr,
                 groupId: group.id,
                 disbanded: true
             });
+        }
+
+        // 🌟 0人になって解散・脱退したときの表示
+        if (typeof showCustomAlert === 'function') {
+            showCustomAlert('グループから抜けました', true);
+        }
+
+        if (typeof renderGroupWindow === 'function') {
+            renderGroupWindow();
         }
 
         return { ok: true, disbanded: true };
@@ -7541,7 +7708,6 @@ function leaveGroup(playerId) {
         group.leaderId = group.members[0];
     }
 
-    // 👇 メンバーが残っていても、自分が抜けたことはサーバーへ知らせる
     if (typeof socket !== 'undefined' && socket) {
         socket.emit('groupLeft', {
             playerId: idStr,
@@ -7550,10 +7716,19 @@ function leaveGroup(playerId) {
         });
     }
 
+    // 🌟 メンバーが残った状態で抜けたときの表示
+    if (typeof showCustomAlert === 'function') {
+        showCustomAlert('グループから抜けました', true);
+    }
+
+    if (typeof renderGroupWindow === 'function') {
+        renderGroupWindow();
+    }
+
     return { ok: true, group };
 }
 
-function joinInvitedGroup(inviterId, inviterName) {
+function joinInvitedGroup(inviterId, inviterName, inviterMeta = null) {
     const myId = getCurrentGroupPlayerId();
     const inviterKey = String(inviterId || inviterName || 'inviter');
 
@@ -7565,7 +7740,8 @@ function joinInvitedGroup(inviterId, inviterName) {
             group = {
                 id: groupId,
                 leaderId: inviterKey,
-                members: [inviterKey]
+                members: [inviterKey],
+                memberDetails: {}
             };
             groups.set(groupId, group);
         }
@@ -7573,6 +7749,38 @@ function joinInvitedGroup(inviterId, inviterName) {
             group.members.push(myId);
         }
         playerGroupMap.set(myId, groupId);
+
+        // 招待元のメタ情報（level / model_id / name）を保存・反映
+        const cachedMeta =
+            (typeof window !== 'undefined' && window.__groupMemberMeta && window.__groupMemberMeta[inviterKey]) ||
+            (typeof players !== 'undefined' && players && players[inviterKey]) ||
+            null;
+
+        const mergedInviter = {
+            ...(cachedMeta || {}),
+            ...(inviterMeta || {}),
+            id: inviterKey,
+            name: inviterMeta?.name ?? cachedMeta?.name ?? inviterName,
+            level: inviterMeta?.level ?? cachedMeta?.level,
+            model_id:
+                (inviterMeta?.model_id !== undefined && inviterMeta?.model_id !== '')
+                    ? inviterMeta.model_id
+                    : (inviterMeta?.modelId ?? cachedMeta?.model_id ?? cachedMeta?.modelId)
+        };
+
+        if (typeof window !== 'undefined') {
+            window.__groupMemberMeta = window.__groupMemberMeta || {};
+            window.__groupMemberMeta[inviterKey] = {
+                ...(window.__groupMemberMeta[inviterKey] || {}),
+                ...mergedInviter
+            };
+        }
+
+        group.memberDetails = group.memberDetails || {};
+        group.memberDetails[inviterKey] = {
+            ...(group.memberDetails[inviterKey] || {}),
+            ...mergedInviter
+        };
     }
 
     if (typeof renderGroupWindow === 'function') {
@@ -10583,12 +10791,12 @@ function applyEnemyAuraEffect(auraType, drawFunction) {
 // :::DRAW_ENEMIES::: 👾 敵キャラクターの全軍レンダリング管理
 // ============================================================
 /**
- * 役割：
- * - 生存・消滅状態の管理：フェードイン/アウト処理と死亡演出のトリガー
- * - 状態演出：被ダメージ時の点滅（ノックバック演出）
- * - 座標計算：浮遊系(Floating)と地上系(Grounded)で基準位置を切り替え
- * - デバッグ支援：攻撃判定枠(Hitbox)の可視化とログ出力による描画エラー追跡
- * - UI統合：敵HPバー(drawEnemyHPBar)の同期描画
+- 役割：
+- - 生存・消滅状態の管理：フェードイン/アウト処理と死亡演出のトリガー
+- - 状態演出：被ダメージ時の点滅（ノックバック演出）
+- - 座標計算：浮遊系(Floating)と地上系(Grounded)で基準位置を切り替え
+- - デバッグ支援：攻撃判定枠(Hitbox)の可視化とログ出力による描画エラー追跡
+- - UI統合：敵HPバー(drawEnemyHPBar)の同期描画
  */
 function drawEnemies(enemies, hero, frame) {
 
@@ -10722,16 +10930,40 @@ if (enemies.length !== window.lastEnemyCount) {
 			const centerX = Math.round(baseX);
             const bottomY = Math.round(finalY);
             const topY = bottomY - (footY || drawH);
-            window._enemyHitBoxes.push({
-                name: en.name || en.type || "Monster",
-                left: centerX - drawW / 2,
-                right: centerX + drawW / 2,
-                top: topY,
-                bottom: bottomY
-            });
 
+            // 🌟 反転判定を先に確定させてから余白除外枠を計算する
             let shouldFlip = (en.dir === 1);
             if (isMonsterType) shouldFlip = !shouldFlip;
+			
+			// 🌟 画像の余白を除いた実描画枠を計算
+            const imgLeft = centerX - drawW / 2;
+            const imgTop = bottomY - (footY || drawH);
+            let hitLeft = imgLeft;
+            let hitRight = imgLeft + drawW;
+            let hitTop = topY;
+            let hitBottom = bottomY;
+
+            const boundsRatio = (typeof getSpriteOpaqueBoundsRatio === 'function')
+                ? getSpriteOpaqueBoundsRatio(img)
+                : null;
+            if (boundsRatio) {
+                const rLeft = shouldFlip ? (1 - boundsRatio.right) : boundsRatio.left;
+                const rRight = shouldFlip ? (1 - boundsRatio.left) : boundsRatio.right;
+
+                hitLeft = Math.round(imgLeft + drawW * rLeft);
+                hitRight = Math.round(imgLeft + drawW * rRight);
+                hitTop = Math.round(imgTop + drawH * boundsRatio.top);
+                hitBottom = Math.round(imgTop + drawH * boundsRatio.bottom);
+            }
+			
+            window._enemyHitBoxes.push({
+                name: en.name || en.type || "Monster",
+                left: hitLeft,
+                right: hitRight,
+                top: hitTop,
+                bottom: hitBottom
+            });
+
             if (shouldFlip) ctx.scale(-1, 1);
 
             // 🌟 オーラの決定と、別関数を使った描画のラップ
@@ -10788,9 +11020,31 @@ if (enemies.length !== window.lastEnemyCount) {
         drawEnemyHPBar(en, frame);
     });
 	
-	// 👇 ここからステップ3の名前枠描画を追加
+	// 🔍 オンマウス中のモンスターの当たり判定枠だけを薄く表示（デバッグ用）
+    if (window._hoveredEnemyInfo && Array.isArray(window._enemyHitBoxes)) {
+        const hoveredBox = window._enemyHitBoxes.find(
+            (box) =>
+                box.name === window._hoveredEnemyInfo.name &&
+                Math.abs(box.left - window._hoveredEnemyInfo.left) < 2 &&
+                Math.abs(box.top - window._hoveredEnemyInfo.top) < 2
+        );
+        if (hoveredBox) {
+            ctx.save();
+            ctx.strokeStyle = "rgba(0, 255, 180, 0.5)";
+            ctx.lineWidth = 1;
+            ctx.strokeRect(
+                hoveredBox.left,
+                hoveredBox.top,
+                hoveredBox.right - hoveredBox.left,
+                hoveredBox.bottom - hoveredBox.top
+            );
+            ctx.restore();
+        }
+    }
+
+    // 👇 ここからステップ3の名前枠描画を追加
     if (window._hoveredEnemyInfo && typeof mouseX === 'number' && typeof mouseY === 'number') {
-        const label = window._hoveredEnemyInfo.name;
+        const label = `👾 ${window._hoveredEnemyInfo.name}`;
 
         ctx.save();
         ctx.font = "bold 13px sans-serif";
@@ -10826,6 +11080,70 @@ if (enemies.length !== window.lastEnemyCount) {
         ctx.textBaseline = "middle";
         ctx.fillText(label, boxX + padX, boxY + boxH / 2 + 0.5);
         ctx.restore();
+    }
+}
+
+// 🌟 スプライト画像の透明余白を除いた実描画領域（比率）を取得・キャッシュする関数
+function getSpriteOpaqueBoundsRatio(img) {
+    if (!img || !img.complete || img.naturalWidth === 0 || img.naturalHeight === 0) {
+        return null;
+    }
+
+    if (!window._spriteOpaqueBoundsCache) {
+        window._spriteOpaqueBoundsCache = new WeakMap();
+    }
+    if (window._spriteOpaqueBoundsCache.has(img)) {
+        return window._spriteOpaqueBoundsCache.get(img);
+    }
+
+    const w = img.naturalWidth;
+    const h = img.naturalHeight;
+
+    try {
+        const offCanvas = document.createElement('canvas');
+        offCanvas.width = w;
+        offCanvas.height = h;
+        const offCtx = offCanvas.getContext('2d', { willReadFrequently: true });
+        if (!offCtx) return null;
+
+        offCtx.clearRect(0, 0, w, h);
+        offCtx.drawImage(img, 0, 0, w, h);
+
+        const data = offCtx.getImageData(0, 0, w, h).data;
+        let minX = w, minY = h, maxX = -1, maxY = -1;
+        const alphaThreshold = 16; // ほぼ透明なノイズを除外
+
+        for (let y = 0; y < h; y++) {
+            const rowOffset = y * w * 4;
+            for (let x = 0; x < w; x++) {
+                const alpha = data[rowOffset + x * 4 + 3];
+                if (alpha > alphaThreshold) {
+                    if (x < minX) minX = x;
+                    if (x > maxX) maxX = x;
+                    if (y < minY) minY = y;
+                    if (y > maxY) maxY = y;
+                }
+            }
+        }
+
+        // 完全透明画像の場合はフォールバック
+        if (maxX < minX || maxY < minY) {
+            const fallback = { left: 0, right: 1, top: 0, bottom: 1 };
+            window._spriteOpaqueBoundsCache.set(img, fallback);
+            return fallback;
+        }
+
+        const ratios = {
+            left: minX / w,
+            right: (maxX + 1) / w,
+            top: minY / h,
+            bottom: (maxY + 1) / h
+        };
+        window._spriteOpaqueBoundsCache.set(img, ratios);
+        return ratios;
+    } catch (err) {
+        // セキュリティ制限（CORS等）でピクセル読取不可の場合は全体枠を返す
+        return null;
     }
 }
 
@@ -11270,7 +11588,14 @@ function drawPickupEffects(hero, others) {
             eff.category === 'card' ||
             (eff.type && String(eff.type).toLowerCase().startsWith('monster'))
         );
-        const isAvatarEffect = !isMonsterCard && Boolean(
+        const isPhotoEffect = !isMonsterCard && Boolean(
+            eff.isPhoto ||
+            eff.type === 'photo_drop' ||
+            eff.category === 'photo' ||
+            eff.photo_src ||
+            eff.photoSrc
+        );
+        const isAvatarEffect = !isMonsterCard && !isPhotoEffect && Boolean(
             eff.isCircleIcon ||
             eff.iconUrl ||
             eff.icon_url ||
@@ -11298,6 +11623,29 @@ function drawPickupEffects(hero, others) {
                 }
                 img = window.itemImageCache[resolvedSrc];
             }
+        } else if (isPhotoEffect) {
+            const rawPhotoSrc = eff.photo_src || eff.photoSrc || '';
+            const resolvedPhotoSrc = rawPhotoSrc
+                ? (typeof normalizePhotoSrc === 'function' ? normalizePhotoSrc(rawPhotoSrc) : String(rawPhotoSrc))
+                : '';
+
+            if (resolvedPhotoSrc) {
+                window.photoDropImageCache = window.photoDropImageCache || {};
+                if (!window.photoDropImageCache[resolvedPhotoSrc]) {
+                    const pImg = new Image();
+                    if (!resolvedPhotoSrc.startsWith('data:') && resolvedPhotoSrc.startsWith('http')) {
+                        try {
+                            const urlObj = new URL(resolvedPhotoSrc);
+                            if (urlObj.origin === window.location.origin) {
+                                pImg.crossOrigin = 'anonymous';
+                            }
+                        } catch (_) {}
+                    }
+                    pImg.src = resolvedPhotoSrc;
+                    window.photoDropImageCache[resolvedPhotoSrc] = pImg;
+                }
+                img = window.photoDropImageCache[resolvedPhotoSrc];
+            }
         } else if (isAvatarEffect) {
             const rawIconUrl = eff.iconUrl || eff.icon_url || (
                 numericEffId === 50001
@@ -11320,7 +11668,7 @@ function drawPickupEffects(hero, others) {
         }
 
         const spriteName = config.name || eff.type;
-        if (!img && typeof sprites !== 'undefined' && sprites.items && sprites.items[spriteName]) {
+        if (!img && !isPhotoEffect && typeof sprites !== 'undefined' && sprites.items && sprites.items[spriteName]) {
             const itemSprite = sprites.items[spriteName];
             img = config.isAnimated && Array.isArray(itemSprite) ? itemSprite[0] : itemSprite;
         }
@@ -11331,7 +11679,43 @@ function drawPickupEffects(hero, others) {
                             img.naturalWidth > 0 && 
                             img.naturalHeight > 0;
 
-        if (isImageSafe) {
+        if (isPhotoEffect) {
+            // --- 📷 吸い込み中の写真ドロップ（丸枠＋写真サムネイル） ---
+            const circleSize = Number(eff.dropSize || eff.iconSize || Math.max(VIEW_CONFIG.pickupEffect.size || 24, 34));
+            const radius = circleSize / 2;
+
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(0, 0, radius, 0, Math.PI * 2);
+            ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
+            ctx.fill();
+            ctx.closePath();
+            ctx.clip();
+
+            if (isImageSafe) {
+                const natW = img.naturalWidth;
+                const natH = img.naturalHeight;
+                const coverScale = Math.max(circleSize / natW, circleSize / natH);
+                const imgDrawW = natW * coverScale;
+                const imgDrawH = natH * coverScale;
+                ctx.drawImage(img, -imgDrawW / 2, -imgDrawH / 2, imgDrawW, imgDrawH);
+            } else {
+                ctx.font = `${Math.max(12, Math.round(circleSize * 0.42))}px sans-serif`;
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillStyle = '#ffffff';
+                ctx.fillText('📷', 0, 0.5);
+            }
+            ctx.restore();
+
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(0, 0, radius, 0, Math.PI * 2);
+            ctx.strokeStyle = "#38bdf8";
+            ctx.lineWidth = 2;
+            ctx.stroke();
+            ctx.restore();
+        } else if (isImageSafe) {
             if (isMonsterCard) {
                 // --- 🃏 吸い込み中のモンスターカード（図鑑＆フィールドと完全同一のランク別プレミアムデザイン） ---
                 ctx.imageSmoothingEnabled = false; // ドット絵をシャープに保つ
@@ -12193,23 +12577,28 @@ function drawExpAndDebug(hero) {
 */
 
 // ============================================================
-// :::DRAW_CHAT_BUBBLE::: 💬 キャラクター頭上の吹き出しレンダリング（全角コロン版）
+// :::DRAW_CHAT_BUBBLE::: 💬 キャラクター頭上の吹き出しレンダリング（猫魅力強化版）
 // ============================================================
+// 👇 ここを 'cat' または 'default' に書き換えてスキンを切り替えます
+const CHAT_BUBBLE_SKIN = 'cat'; // 'default' | 'cat'
+
 function drawChatBubble(p, text) {
     ctx.save();
-    
+
+    const isCat = (CHAT_BUBBLE_SKIN === 'cat');
+
     // 1. プレイヤー名と全角コロンを含めた表示テキストを構築
     const playerName = p.name || "名無し";
-    const fullText = `${playerName}：${text}`; // 🌟 半角から全角コロンに変更
+    const fullText = `${playerName}：${text}`;
 
     // 2. フォント設定とメトリクス取得
     const fontSize = VIEW_CONFIG.chat.fontSize || 12;
     ctx.font = `500 ${fontSize}px 'Segoe UI', sans-serif`;
     const textWidth = ctx.measureText(fullText).width;
 
-    const paddingX = 14;
+    const paddingX = isCat ? 18 : 14;
     const bw = textWidth + (paddingX * 2);
-    const bh = 26;
+    const bh = isCat ? 28 : 26;
 
     // 3. キャラクターの正確な足元・描画Y座標を計算
     const g = p.model_id !== undefined ? p.model_id : (p.group || 0);
@@ -12219,49 +12608,153 @@ function drawChatBubble(p, text) {
     }
     const spriteDrawY = p.y + VIEW_CONFIG.player.hitboxH - VIEW_CONFIG.player.drawH + footOffset;
 
-    // 4. 吹き出しの位置決定
+    // 4. 吹き出しの位置決定（猫耳とくるんしっぽの余白を確保）
+    const earExtraY = isCat ? 10 : 0;
     const bx = p.x + 20 - bw / 2;
-    const by = spriteDrawY + 70 - bh;
+    const by = spriteDrawY + 70 - bh - earExtraY;
 
     // 5. 視覚的レイヤー（ドロップシャドウ）
-    ctx.shadowColor = "rgba(0, 0, 0, 0.25)";
-    ctx.shadowBlur = 8;
+    ctx.shadowColor = isCat ? "rgba(120, 65, 45, 0.22)" : "rgba(0, 0, 0, 0.25)";
+    ctx.shadowBlur = 9;
     ctx.shadowOffsetX = 0;
     ctx.shadowOffsetY = 3;
 
     // 6. 背景パネルと枠線
-    ctx.fillStyle = "rgba(255, 255, 255, 0.96)";
-    ctx.strokeStyle = "rgba(0, 0, 0, 0.15)";
-    ctx.lineWidth = 1;
+    if (isCat) {
+        const bgGrad = ctx.createLinearGradient(bx, by, bx, by + bh);
+        bgGrad.addColorStop(0, "#fffdf7");
+        bgGrad.addColorStop(1, "#fff2e2");
+        ctx.fillStyle = bgGrad;
+        ctx.strokeStyle = "#c97b5d";
+        ctx.lineWidth = 1.8;
+    } else {
+        ctx.fillStyle = "rgba(255, 255, 255, 0.96)";
+        ctx.strokeStyle = "rgba(0, 0, 0, 0.15)";
+        ctx.lineWidth = 1;
+    }
 
+    const radius = isCat ? 11 : 6;
     ctx.beginPath();
-    ctx.roundRect(bx, by, bw, bh, 6);
+    ctx.roundRect(bx, by, bw, bh, radius);
     ctx.fill();
     ctx.stroke();
 
-    // 7. 以降の描画にはシャドウを継承させない
+    // 7. 以降の装飾・文字にはドロップシャドウを継承させない
     ctx.shadowColor = "transparent";
     ctx.shadowBlur = 0;
+    ctx.shadowOffsetX = 0;
     ctx.shadowOffsetY = 0;
 
-    // 8. しっぽの描画
-    const tailWidth = 8;
-    const tailHeight = 5;
     const centerX = bx + bw / 2;
-    
-    ctx.fillStyle = "rgba(255, 255, 255, 0.96)";
-    ctx.beginPath();
-    ctx.moveTo(centerX - tailWidth / 2, by + bh);
-    ctx.lineTo(centerX + tailWidth / 2, by + bh);
-    ctx.lineTo(centerX, by + bh + tailHeight);
-    ctx.closePath();
-    ctx.fill();
 
-    // 9. テキスト描画（全体を同じフォント・同じ色で描画）
-    ctx.fillStyle = "#222222";
+    if (isCat) {
+        // 🐱 猫耳（左右2つ＋ピンクの内耳＋小さなハイライト）
+        const drawCatEar = (earCenterX, dirSign) => {
+            ctx.save();
+            ctx.translate(earCenterX, by + 2);
+            ctx.rotate(dirSign * 0.14);
+
+            // 外側の耳
+            ctx.fillStyle = "#fff9ef";
+            ctx.strokeStyle = "#c97b5d";
+            ctx.lineWidth = 1.8;
+            ctx.lineJoin = "round";
+            ctx.beginPath();
+            ctx.moveTo(-7.5, 2);
+            ctx.quadraticCurveTo(-5.5, -10.5, 0, -12.5);
+            ctx.quadraticCurveTo(5.5, -10.5, 7.5, 2);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+
+            // 内側のピンク耳
+            ctx.fillStyle = "#f9a8b8";
+            ctx.beginPath();
+            ctx.moveTo(-4, 0.5);
+            ctx.quadraticCurveTo(-2.5, -6.8, 0, -8.2);
+            ctx.quadraticCurveTo(2.5, -6.8, 4, 0.5);
+            ctx.closePath();
+            ctx.fill();
+
+            ctx.restore();
+        };
+
+        const earOffset = Math.min(22, Math.max(12, bw * 0.24));
+        drawCatEar(bx + earOffset, -1);
+        drawCatEar(bx + bw - earOffset, 1);
+
+        // 🌸 ほっぺのチーク（左右）
+        ctx.fillStyle = "rgba(251, 146, 172, 0.35)";
+        ctx.beginPath();
+        ctx.ellipse(bx + 10, by + bh * 0.65, 5.5, 3.2, 0, 0, Math.PI * 2);
+        ctx.ellipse(bx + bw - 10, by + bh * 0.65, 5.5, 3.2, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 🐾 ちょこんと猫ひげ（左右1本ずつ、文字と被らない端っこに控えめに）
+        ctx.strokeStyle = "rgba(156, 95, 72, 0.45)";
+        ctx.lineWidth = 1.1;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        // 左ひげ
+        ctx.moveTo(bx + 3, by + bh * 0.46);
+        ctx.quadraticCurveTo(bx + 7, by + bh * 0.42, bx + 11, by + bh * 0.47);
+        // 右ひげ
+        ctx.moveTo(bx + bw - 3, by + bh * 0.46);
+        ctx.quadraticCurveTo(bx + bw - 7, by + bh * 0.42, bx + bw - 11, by + bh * 0.47);
+        ctx.stroke();
+
+        // ➰ 下辺の「くるん」とした猫しっぽ
+        ctx.save();
+        ctx.strokeStyle = "#c97b5d";
+        ctx.fillStyle = "#fff4e6";
+        ctx.lineWidth = 1.8;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+
+        // 根元から少し下へ出て、くるっと丸まるしっぽ
+        ctx.beginPath();
+        ctx.moveTo(centerX - 3, by + bh - 0.5);
+        ctx.quadraticCurveTo(centerX - 2, by + bh + 6, centerX + 4, by + bh + 6.5);
+        ctx.arc(centerX + 5.5, by + bh + 4.5, 2.8, Math.PI * 0.5, Math.PI * 2.15, false);
+        ctx.stroke();
+
+        // しっぽ先の小さな肉球/クリーム点
+        ctx.fillStyle = "#f9a8b8";
+        ctx.beginPath();
+        ctx.arc(centerX + 5.5, by + bh + 4.5, 1.4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        // 😺 下中央に小さな「ω」マークをさりげなく添える
+        ctx.save();
+        ctx.strokeStyle = "rgba(185, 106, 78, 0.55)";
+        ctx.lineWidth = 1.2;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(centerX - 4.5, by + bh - 2.5);
+        ctx.quadraticCurveTo(centerX - 2.2, by + bh - 0.3, centerX, by + bh - 2.5);
+        ctx.quadraticCurveTo(centerX + 2.2, by + bh - 0.3, centerX + 4.5, by + bh - 2.5);
+        ctx.stroke();
+        ctx.restore();
+    } else {
+        // 8. 通常のしっぽ描画
+        const tailWidth = 8;
+        const tailHeight = 5;
+
+        ctx.fillStyle = "rgba(255, 255, 255, 0.96)";
+        ctx.beginPath();
+        ctx.moveTo(centerX - tailWidth / 2, by + bh);
+        ctx.lineTo(centerX + tailWidth / 2, by + bh);
+        ctx.lineTo(centerX, by + bh + tailHeight);
+        ctx.closePath();
+        ctx.fill();
+    }
+
+    // 9. テキスト描画
+    ctx.fillStyle = isCat ? "#4a2c2a" : "#222222";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    
+
     ctx.fillText(fullText, centerX, by + bh / 2);
 
     ctx.restore();
@@ -12500,7 +12993,7 @@ function drawItems(items, frame) {
         const pulse = 0.5 + 0.5 * Math.sin((frame || 0) * 0.08 + offset);
         const floatY = item.landed ? -Math.abs(Math.sin(frame * VIEW_CONFIG.item.floatSpeed + offset) * VIEW_CONFIG.item.floatAmplitude) : 0;
 
-        // 🌟 カード＆アバターアイテム判定
+        // 🌟 カード＆写真＆アバターアイテム判定
         const numericItemId = Number(item.item_id || item.itemId || 0);
         const isMonsterCard = Boolean(
             item.cardId ||
@@ -12508,7 +13001,12 @@ function drawItems(items, frame) {
             item.category === 'card' ||
             (item.type && item.type.toLowerCase().startsWith('monster'))
         );
-        const isAvatarItem = !isMonsterCard && Boolean(
+        const isPhotoDrop = !isMonsterCard && Boolean(
+            item.isPhoto ||
+            item.type === 'photo_drop' ||
+            item.category === 'photo'
+        );
+        const isAvatarItem = !isMonsterCard && !isPhotoDrop && Boolean(
             item.isCircleIcon ||
             item.iconUrl ||
             item.icon_url ||
@@ -12516,9 +13014,11 @@ function drawItems(items, frame) {
             String(item.type || '').startsWith('avatar_')
         );
 
-        // 2. 座標とサイズの準備（アバターアイテムは地面でも大きめに表示）
+        // 2. 座標とサイズの準備（アバター＆写真アイテムは地面でも大きめに表示）
         const baseDrawSize = VIEW_CONFIG.item.drawSize || 32; // 32
-        const drawSize = isAvatarItem ? Number(item.dropSize || item.iconSize || 44) : baseDrawSize;
+        const drawSize = (isAvatarItem || isPhotoDrop)
+            ? Number(item.dropSize || item.iconSize || (isPhotoDrop ? 42 : 44))
+            : baseDrawSize;
         const halfSize = drawSize / 2;
 
         const centerX = item.x + halfSize;
@@ -12579,24 +13079,59 @@ function drawItems(items, frame) {
                 }
                 img = window.itemImageCache[resolvedSrc];
             }
-        } else if (isAvatarItem) {
-            const rawIconUrl = item.iconUrl || item.icon_url || (
-                numericItemId === 50001
-                    ? '/char_assets/11/11/Idle/Characters-Character11-Idle_00.png'
-                    : null
-            );
-            if (rawIconUrl) {
-                const resolvedSrc = (String(rawIconUrl).startsWith('/') || String(rawIconUrl).startsWith('http'))
-                    ? String(rawIconUrl)
-                    : `/${rawIconUrl}`;
-                if (!window.itemImageCache) window.itemImageCache = {};
-                if (!window.itemImageCache[resolvedSrc]) {
-                    const avatarImg = new Image();
-                    avatarImg.crossOrigin = "anonymous";
-                    avatarImg.src = resolvedSrc;
-                    window.itemImageCache[resolvedSrc] = avatarImg;
+        } else if (isPhotoDrop) {
+            // 1. item に photo_src が無ければ、クライアント側で持っている写真一覧から補完する
+            let rawPhotoSrc = item.photo_src || item.photoSrc || '';
+            if (!rawPhotoSrc && Array.isArray(window.clientPhotoPool) && window.clientPhotoPool.length > 0) {
+                const validPool = window.clientPhotoPool.filter(p => p && p.photo_src);
+                if (validPool.length > 0) {
+                    const picked = validPool[Math.floor(Math.random() * validPool.length)];
+                    rawPhotoSrc = picked.photo_src;
+                    item.photo_src = picked.photo_src;
+                    if (picked.photo_name) item.name = picked.photo_name;
+                    if (picked.photo_id) item.photo_id = picked.photo_id;
+
+                    // 🌟 地面に描いた写真と拾うときの写真を一致させるため、サーバー側アイテムへ同期
+                    if (!item._syncedPhotoSrc && typeof socket !== 'undefined' && socket && item.id) {
+                        item._syncedPhotoSrc = true;
+                        socket.emit('sync_photo_drop_src', {
+                            itemId: item.id,
+                            photo_src: item.photo_src,
+                            photo_name: item.name || '拾った写真',
+                            photo_id: item.photo_id || null
+                        });
+                    }
                 }
-                img = window.itemImageCache[resolvedSrc];
+            }
+
+            // まだ写真一覧が1件もない場合は、一度だけサーバーへ写真データを要求する
+            if (!rawPhotoSrc && !window._photoPoolRequested && typeof socket !== 'undefined' && socket) {
+                window._photoPoolRequested = true;
+                socket.emit('request_photo_data');
+            }
+
+            const normalizedPhotoSrc = rawPhotoSrc
+                ? (typeof normalizePhotoSrc === 'function' ? normalizePhotoSrc(rawPhotoSrc) : String(rawPhotoSrc))
+                : '';
+
+            let photoImg = null;
+            if (normalizedPhotoSrc) {
+                if (!window.itemImageCache) window.itemImageCache = {};
+                if (!window.itemImageCache[normalizedPhotoSrc]) {
+                    const newPhotoImg = new Image();
+                    newPhotoImg.crossOrigin = "anonymous";
+                    newPhotoImg._photoLoadStatus = 'loading';
+                    newPhotoImg.onload = () => {
+                        newPhotoImg._photoLoadStatus = 'loaded';
+                    };
+                    newPhotoImg.onerror = () => {
+                        newPhotoImg._photoLoadStatus = 'error';
+                    };
+                    newPhotoImg.src = normalizedPhotoSrc;
+                    window.itemImageCache[normalizedPhotoSrc] = newPhotoImg;
+                }
+                photoImg = window.itemImageCache[normalizedPhotoSrc];
+                img = photoImg;
             }
         }
 
@@ -12910,6 +13445,141 @@ function drawItems(items, frame) {
                 ctx.fillText(badgeText, bx + bw / 2, by + bh / 2 + 0.5);
                 ctx.restore();
             }
+        } else if (isPhotoDrop) {
+            // --- 📷 フィールド上の写真ドロップ（丸枠＋写真サムネイル描画） ---
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = 'high';
+
+            const circleSize = drawSize;
+            const radius = circleSize / 2;
+
+            const rawPhotoSrc = item.photo_src || item.photoSrc || '';
+            const resolvedPhotoSrc = rawPhotoSrc
+                ? (typeof normalizePhotoSrc === 'function' ? normalizePhotoSrc(rawPhotoSrc) : String(rawPhotoSrc))
+                : '';
+
+            let photoImg = null;
+            if (resolvedPhotoSrc) {
+                if (!window.photoDropImageCache) window.photoDropImageCache = {};
+                if (!window.photoDropImageCache[resolvedPhotoSrc]) {
+                    const pImg = new Image();
+                    if (!resolvedPhotoSrc.startsWith('data:') && resolvedPhotoSrc.startsWith('http')) {
+                        try {
+                            const urlObj = new URL(resolvedPhotoSrc);
+                            if (urlObj.origin === window.location.origin) {
+                                pImg.crossOrigin = 'anonymous';
+                            }
+                        } catch (_) {}
+                    }
+                    pImg.onload = () => {
+                        pImg._photoReady = true;
+                    };
+                    pImg.onerror = () => {
+                        pImg._photoError = true;
+                    };
+                    pImg.src = resolvedPhotoSrc;
+                    window.photoDropImageCache[resolvedPhotoSrc] = pImg;
+                }
+                photoImg = window.photoDropImageCache[resolvedPhotoSrc];
+            }
+
+            const hasPhotoImg = Boolean(
+                photoImg &&
+                !photoImg._photoError &&
+                photoImg.complete &&
+                typeof photoImg.naturalWidth === 'number' &&
+                photoImg.naturalWidth > 0 &&
+                typeof photoImg.naturalHeight === 'number' &&
+                photoImg.naturalHeight > 0
+            );
+
+            // ✨ 脈動する外周オーラ
+            ctx.save();
+            const outerGlow = ctx.createRadialGradient(0, 0, radius * 0.65, 0, 0, radius + 9 + pulse * 3);
+            outerGlow.addColorStop(0, `rgba(125, 211, 252, ${0.28 + pulse * 0.14})`);
+            outerGlow.addColorStop(0.65, `rgba(167, 243, 208, ${0.16 + pulse * 0.10})`);
+            outerGlow.addColorStop(1, "rgba(125, 211, 252, 0)");
+            ctx.fillStyle = outerGlow;
+            ctx.beginPath();
+            ctx.arc(0, 0, radius + 12, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+
+            // 🪄 丸枠クリップ＋写真画像（または読込中の小さな 📷）を描画
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(0, 0, radius, 0, Math.PI * 2);
+            ctx.fillStyle = "rgba(15, 23, 42, 0.82)";
+            ctx.fill();
+            ctx.closePath();
+            ctx.clip();
+
+            if (hasPhotoImg) {
+                const natW = photoImg.naturalWidth;
+                const natH = photoImg.naturalHeight;
+                const coverScale = Math.max(circleSize / natW, circleSize / natH);
+                const imgDrawW = natW * coverScale;
+                const imgDrawH = natH * coverScale;
+                ctx.drawImage(photoImg, -imgDrawW / 2, -imgDrawH / 2, imgDrawW, imgDrawH);
+            } else {
+                // 画像読込中は丸枠の中に小さな 📷 だけを表示
+                ctx.font = `${Math.max(12, Math.round(circleSize * 0.42))}px sans-serif`;
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillStyle = '#ffffff';
+                ctx.fillText('📷', 0, 0.5);
+            }
+
+            // 💎 光沢ハイライト
+            const glossGrad = ctx.createLinearGradient(0, -radius, 0, radius * 0.55);
+            glossGrad.addColorStop(0, "rgba(255, 255, 255, 0.30)");
+            glossGrad.addColorStop(0.45, "rgba(255, 255, 255, 0.06)");
+            glossGrad.addColorStop(1, "rgba(255, 255, 255, 0)");
+            ctx.fillStyle = glossGrad;
+            ctx.fillRect(-radius, -radius, circleSize, circleSize);
+            ctx.restore();
+
+            // 🩵 丸枠リング
+            const ringGrad = ctx.createLinearGradient(-radius, -radius, radius, radius);
+            ringGrad.addColorStop(0, "#e0f2fe");
+            ringGrad.addColorStop(0.5, "#38bdf8");
+            ringGrad.addColorStop(1, "#bae6fd");
+
+            ctx.save();
+            ctx.shadowColor = `rgba(56, 189, 248, ${0.45 + pulse * 0.25})`;
+            ctx.shadowBlur = 7 + pulse * 3;
+            ctx.beginPath();
+            ctx.arc(0, 0, radius, 0, Math.PI * 2);
+            ctx.strokeStyle = ringGrad;
+            ctx.lineWidth = 2.2;
+            ctx.stroke();
+
+            ctx.shadowBlur = 0;
+            ctx.beginPath();
+            ctx.arc(0, 0, Math.max(1, radius - 2.2), 0, Math.PI * 2);
+            ctx.strokeStyle = "rgba(255, 255, 255, 0.35)";
+            ctx.lineWidth = 0.8;
+            ctx.stroke();
+            ctx.restore();
+
+            // ✨ 左上の小さなキラキラ星マーク
+            const sparkleAlpha = 0.45 + 0.55 * Math.sin((frame || 0) * 0.14 + offset);
+            const sx = -radius * 0.62;
+            const sy = -radius * 0.62;
+            const sr = 3.0 + pulse * 0.8;
+            ctx.save();
+            ctx.globalAlpha = sparkleAlpha;
+            ctx.fillStyle = "#ffffff";
+            ctx.beginPath();
+            ctx.moveTo(sx, sy - sr);
+            ctx.quadraticCurveTo(sx, sy, sx + sr, sy);
+            ctx.quadraticCurveTo(sx, sy, sx, sy + sr);
+            ctx.quadraticCurveTo(sx, sy, sx - sr, sy);
+            ctx.quadraticCurveTo(sx, sy, sx, sy - sr);
+            ctx.fill();
+            ctx.restore();
+
+            ctx.imageSmoothingEnabled = false;
         } else if (isImageSafe) {
             if (isAvatarItem) {
                 // --- 🟢 フィールド上のアバターアイコン（丸枠＋円弧エフェクト＋メダリオン演出） ---
@@ -12923,7 +13593,7 @@ function drawItems(items, frame) {
                 const cropScale = Number(item.cropScale ?? item.crop_scale ?? 3);
 
                 // ✨ 5x5 円弧エフェクト（Circle1_Sheet_Yellow.png）
-                const circleSheetSrc = '/item_assets/Circle1_Sheet_Yellow.png';
+                const circleSheetSrc = '//imglive.net/item_assets/Circle1_Sheet_Yellow.png';
                 if (!window.itemImageCache) window.itemImageCache = {};
                 if (!window.itemImageCache[circleSheetSrc]) {
                     const sheetImg = new Image();
@@ -15957,16 +16627,46 @@ function getEquipGlowColor(item) {
 
 function drawEquipmentWindow() {
     const win = gameWindows.equipment;
-    if (!win.isOpen) return;
+    if (!win || !win.isOpen) return;
 
     const targetCtx = typeof ctx !== 'undefined' ? ctx : (window.ctx || null);
     if (!targetCtx) return;
 
-    const slotSize = 42;
+    if (typeof win.x !== 'number') win.x = 100;
+    if (typeof win.y !== 'number') win.y = 100;
 
-    // ウィンドウサイズ（幅 166px、高さ 148px）
-    if (!win.w) win.w = 166;
-    if (!win.h) win.h = 148;
+    const slotSize = 42;
+    const headerH = 28;
+    const panelPadX = 10;      // ウィンドウ左右端からインナーパネルまでの余白
+    const panelTopY = 38;       // インナーパネルの上端位置
+    const innerPad = 8;         // インナーパネル内側の余白（スロット群の周囲）
+    const bottomMargin = 14;    // インナーパネル下端からウィンドウ下端までの余白
+
+    const slotsList = (typeof EQUIPMENT_SLOTS !== 'undefined' && Array.isArray(EQUIPMENT_SLOTS))
+        ? EQUIPMENT_SLOTS
+        : [];
+
+    // スロット群の最大右端・最大下端を求める
+    let maxSlotRight = 0;
+    let maxSlotBottom = 0;
+    slotsList.forEach(slot => {
+        const right = (slot.x || 0) + slotSize;
+        const bottom = (slot.y || 0) + slotSize;
+        if (right > maxSlotRight) maxSlotRight = right;
+        if (bottom > maxSlotBottom) maxSlotBottom = bottom;
+    });
+
+    // スロットが空でも最低限の枠サイズを確保しつつ、全スロットが収まるサイズに調整
+    const panelX = panelPadX;
+    const panelY = panelTopY;
+    const minContentW = 126;
+    const minContentH = 82;
+
+    const contentW = Math.max(minContentW, (maxSlotRight > 0 ? maxSlotRight + innerPad : minContentW) - panelX);
+    const contentH = Math.max(minContentH, (maxSlotBottom > 0 ? maxSlotBottom + innerPad : minContentH) - panelY);
+
+    win.w = panelX + contentW + panelPadX;
+    win.h = panelY + contentH + bottomMargin;
 
     // 1. メインウィンドウ背景
     targetCtx.save();
@@ -15974,7 +16674,7 @@ function drawEquipmentWindow() {
     winGrad.addColorStop(0, "rgba(18, 24, 38, 0.95)");
     winGrad.addColorStop(1, "rgba(10, 13, 20, 0.95)");
     targetCtx.fillStyle = winGrad;
-    
+
     if (targetCtx.roundRect) {
         targetCtx.beginPath();
         targetCtx.roundRect(win.x, win.y, win.w, win.h, 8);
@@ -15995,7 +16695,6 @@ function drawEquipmentWindow() {
     targetCtx.restore();
 
     // ヘッダー部
-    const headerH = 28;
     targetCtx.fillStyle = "rgba(30, 40, 60, 0.6)";
     targetCtx.fillRect(win.x + 1, win.y + 1, win.w - 2, headerH);
 
@@ -16010,7 +16709,7 @@ function drawEquipmentWindow() {
     const closeBtnY = win.y + 5;
     const closeBtnW = 18;
     const closeBtnH = 18;
-    
+
     targetCtx.fillStyle = win.isMouseOverClose(mouseX, mouseY) ? "#ef4444" : "rgba(255,255,255,0.1)";
     if (targetCtx.roundRect) {
         targetCtx.beginPath();
@@ -16024,7 +16723,7 @@ function drawEquipmentWindow() {
     targetCtx.font = "bold 10px sans-serif";
     targetCtx.textAlign = "center";
     targetCtx.textBaseline = "middle";
-    targetCtx.fillText("✕", closeBtnX + closeBtnW/2, closeBtnY + closeBtnH/2);
+    targetCtx.fillText("✕", closeBtnX + closeBtnW / 2, closeBtnY + closeBtnH / 2);
 
     win.closeButtonArea = { x: closeBtnX, y: closeBtnY, w: closeBtnW, h: closeBtnH };
 
@@ -16039,19 +16738,23 @@ function drawEquipmentWindow() {
     targetCtx.lineWidth = 1;
     if (targetCtx.roundRect) {
         targetCtx.beginPath();
-        targetCtx.roundRect(10, 38, win.w - 20, 98, 6);
+        targetCtx.roundRect(panelX, panelY, contentW, contentH, 6);
         targetCtx.fill();
         targetCtx.stroke();
+    } else {
+        targetCtx.fillRect(panelX, panelY, contentW, contentH);
+        targetCtx.strokeRect(panelX, panelY, contentW, contentH);
     }
 
-    const heroEquips = (hero && hero.equipment) ? hero.equipment : {};
+    const heroEquips = (typeof hero !== 'undefined' && hero && hero.equipment) ? hero.equipment : {};
     const hitAreas = [];
 
     // ホバーされた未装備スロットのテキストを保持
     let hoveredSlotName = null;
+	let hoveredTooltipSlot = null;
 
     // 現在装備中のアバターアイテムをインベントリから探すヘルパー
-    const equippedAvatarInv = (hero && Array.isArray(hero.inventory))
+    const equippedAvatarInv = (typeof hero !== 'undefined' && hero && Array.isArray(hero.inventory))
         ? hero.inventory.find(inv => {
             if (!inv || !inv.isEquipped) return false;
             const k = String(inv.name || inv.type || inv.avatar_key || '').toLowerCase();
@@ -16061,25 +16764,40 @@ function drawEquipmentWindow() {
 
     const equippedAvatarKey = equippedAvatarInv
         ? (equippedAvatarInv.name || equippedAvatarInv.type || equippedAvatarInv.avatar_key)
-        : (hero && (hero.equippedAvatar || hero.avatarKey) ? (hero.equippedAvatar || hero.avatarKey) : null);
+        : (typeof hero !== 'undefined' && hero && (hero.equippedAvatar || hero.avatarKey) ? (hero.equippedAvatar || hero.avatarKey) : null);
 
-    EQUIPMENT_SLOTS.forEach(slot => {
+    slotsList.forEach(slot => {
         const { x, y, type, label, name } = slot;
         const isAvatarSlot = (type === 'avatar') || (label === 'あ');
 
         targetCtx.fillStyle = "rgba(20, 27, 40, 0.7)";
         targetCtx.strokeStyle = "rgba(255, 255, 255, 0.2)";
         targetCtx.lineWidth = 1;
-        
-        const isHover = mouseX >= win.x + x && mouseX <= win.x + x + slotSize &&
+
+        const isHover = typeof mouseX !== 'undefined' && typeof mouseY !== 'undefined' &&
+                        mouseX >= win.x + x && mouseX <= win.x + x + slotSize &&
                         mouseY >= win.y + y && mouseY <= win.y + y + slotSize;
 
         const displayTarget = isAvatarSlot ? equippedAvatarKey : heroEquips[type];
-        
+
         if (isHover) {
             targetCtx.fillStyle = "rgba(255, 255, 255, 0.15)";
             targetCtx.strokeStyle = "#fbbf24";
-            if (!displayTarget) {
+
+            if (isAvatarSlot && displayTarget) {
+                // アバター装備中：drawItemTooltip 用のデータを作る
+                const invData = equippedAvatarInv || {};
+                hoveredTooltipSlot = {
+                    ...invData,
+                    type: invData.type || displayTarget,
+                    item_id: invData.item_id || invData.itemId || invData.id || displayTarget,
+                    name: invData.displayName || invData.display_name || invData.name || invData.label || displayTarget,
+                    displayName: invData.displayName || invData.display_name || invData.name || displayTarget,
+                    description: invData.description || (typeof itemDescriptions !== 'undefined' && (itemDescriptions[displayTarget] || itemDescriptions[invData.type])) || "アバター",
+                    isCircleIcon: true
+                };
+            } else if (!displayTarget) {
+                // 未装備スロット：スロット名を表示
                 hoveredSlotName = name;
             }
         }
@@ -16099,13 +16817,13 @@ function drawEquipmentWindow() {
             targetCtx.font = "10px 'Segoe UI', sans-serif";
             targetCtx.textAlign = "center";
             targetCtx.textBaseline = "middle";
-            targetCtx.fillText(label, x + slotSize/2, y + slotSize/2);
+            targetCtx.fillText(label, x + slotSize / 2, y + slotSize / 2);
         } else {
             let equippedItemData = null;
             if (isAvatarSlot) {
                 equippedItemData = equippedAvatarInv || null;
             } else if (hero.inventory && Array.isArray(hero.inventory)) {
-                equippedItemData = hero.inventory.find(inv => 
+                equippedItemData = hero.inventory.find(inv =>
                     inv && inv.isEquipped && (inv.type === displayTarget || inv.slotType === type)
                 );
             }
@@ -16119,7 +16837,7 @@ function drawEquipmentWindow() {
                 const padding = 4;
                 const imgW = slotSize - padding * 2;
                 const imgH = slotSize - padding * 2;
-                
+
                 const glowCol = (typeof getEquipGlowColor === 'function') ? getEquipGlowColor(equippedItemData) : null;
 
                 targetCtx.save();
@@ -16139,22 +16857,42 @@ function drawEquipmentWindow() {
                 }
 
                 if (isAvatarSlot) {
-                    // アバターアイコンは丸型クロップ（cropX / cropY / cropScale があれば反映）
                     const cx = x + slotSize / 2;
                     const cy = y + slotSize / 2;
-                    const radius = imgW / 2;
-                    const cropX = (equippedItemData && equippedItemData.cropX !== undefined) ? equippedItemData.cropX : 0.5;
-                    const cropY = (equippedItemData && equippedItemData.cropY !== undefined) ? equippedItemData.cropY : 0.25;
-                    const cropScale = (equippedItemData && equippedItemData.cropScale !== undefined) ? equippedItemData.cropScale : 1.5;
+                    const radius = Math.min(imgW, imgH) / 2;
 
                     targetCtx.beginPath();
                     targetCtx.arc(cx, cy, radius, 0, Math.PI * 2);
                     targetCtx.clip();
 
-                    const drawW = imgW * cropScale;
-                    const drawH = imgH * cropScale;
-                    const drawX = (x + padding) + imgW * 0.5 - drawW * cropX;
-                    const drawY = (y + padding) + imgH * 0.5 - drawH * cropY;
+                    const natW = img.naturalWidth || imgW;
+                    const natH = img.naturalHeight || imgH;
+                    const aspect = natW / natH;
+
+                    const cropX = (equippedItemData && equippedItemData.cropX !== undefined) ? equippedItemData.cropX : 0.5;
+                    const cropY = (equippedItemData && equippedItemData.cropY !== undefined) ? equippedItemData.cropY : 0.25;
+                    const cropScale = (equippedItemData && equippedItemData.cropScale !== undefined) ? equippedItemData.cropScale : 1.2;
+
+                    // 縦横比を保ったままスロット枠（imgW x imgH）にフィットさせる
+                    let baseW = imgW;
+                    let baseH = imgH;
+                    if (aspect > 1) {
+                        // 横長画像：高さを基準にして幅を合わせる
+                        baseH = imgH;
+                        baseW = imgH * aspect;
+                    } else if (aspect < 1) {
+                        // 縦長画像：幅を基準にして高さを合わせる
+                        baseW = imgW;
+                        baseH = imgW / aspect;
+                    }
+
+                    const drawW = baseW * cropScale;
+                    const drawH = baseH * cropScale;
+
+                    // 中心基準でクロップ位置を調整（縦伸びを防ぐため縦横比は固定）
+                    const drawX = cx - drawW * cropX;
+                    const drawY = cy - drawH * cropY;
+
                     targetCtx.drawImage(img, drawX, drawY, drawW, drawH);
                 } else {
                     targetCtx.drawImage(img, x + padding, y + padding, imgW, imgH);
@@ -16175,22 +16913,23 @@ function drawEquipmentWindow() {
 
     targetCtx.restore(); // 一度ウィンドウ内の平行移動を解除
 
-    // 3. マウスカーソル追尾型ポップアップの描画（ウィンドウ外にもはみ出せるよう全体座標で計算）
-    if (hoveredSlotName && typeof mouseX !== 'undefined' && typeof mouseY !== 'undefined') {
+    // 3. マウスカーソル追尾型ポップアップの描画
+    if (hoveredTooltipSlot && typeof drawItemTooltip === 'function' && typeof mouseX !== 'undefined' && typeof mouseY !== 'undefined') {
+        drawItemTooltip(targetCtx, hoveredTooltipSlot, mouseX, mouseY, (typeof hero !== 'undefined' ? hero : null));
+    } else if (hoveredSlotName && typeof mouseX !== 'undefined' && typeof mouseY !== 'undefined') {
         targetCtx.save();
         targetCtx.font = "11px 'Segoe UI', sans-serif";
         const textMetrics = targetCtx.measureText(hoveredSlotName);
         const boxW = textMetrics.width + 12;
         const boxH = 20;
-        
-        // カーソルの右下（少しオフセットした位置）に追尾
+
         const boxX = mouseX + 12;
         const boxY = mouseY + 12;
 
         targetCtx.fillStyle = "rgba(12, 17, 28, 0.92)";
         targetCtx.strokeStyle = "rgba(255, 255, 255, 0.25)";
         targetCtx.lineWidth = 1;
-        
+
         if (targetCtx.roundRect) {
             targetCtx.beginPath();
             targetCtx.roundRect(boxX, boxY, boxW, boxH, 4);
@@ -18395,14 +19134,23 @@ function drawFriendRow(friend, x, y, width, isOnline) {
         ctx.fillText(`CH.${channelNum}`, x + 26, centerY);
     }
 
-    // 3. レベル表記（存在する場合）
-    const playerLevel = friend.level !== undefined ? friend.level : (friend.lv !== undefined ? friend.lv : null);
-    if (playerLevel !== null && isOnline) {
+    // 3. レベル表記（存在する場合：オンライン・オフライン両方で表示）
+    const rawLevel =
+        friend.level !== undefined
+            ? friend.level
+            : (friend.lv !== undefined
+                ? friend.lv
+                : (friend.player_level !== undefined
+                    ? friend.player_level
+                    : (friend.stats && friend.stats.level !== undefined ? friend.stats.level : null)));
+    const playerLevel = (rawLevel !== null && rawLevel !== undefined && String(rawLevel).trim() !== '') ? rawLevel : null;
+
+    if (playerLevel !== null) {
         ctx.font = '10px Arial';
-        ctx.fillStyle = '#fde047';
+        ctx.fillStyle = isOnline ? '#fde047' : '#94a3b8';
         ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
-        ctx.fillText(`Lv.${playerLevel}`, x + 68, centerY);
+        ctx.fillText(`Lv.${playerLevel}`, x + (isOnline ? 68 : 26), centerY);
     }
 
     // 🐾 アニマル名の解決
@@ -18431,7 +19179,12 @@ function drawFriendRow(friend, x, y, width, isOnline) {
 
     // 4. ユーザー名（＋右横にアニマル種別）
     const userName = friend.username || friend.name || "Player";
-    const nameX = (isOnline && playerLevel !== null) ? x + 105 : (isOnline ? x + 75 : x + 26);
+    let nameX = x + 26;
+    if (isOnline && playerLevel !== null) {
+        nameX = x + 105;
+    } else if (isOnline || playerLevel !== null) {
+        nameX = x + 72;
+    }
     const maxTextAreaWidth = Math.max(40, btnX - nameX - 8);
 
     ctx.save();
@@ -20794,6 +21547,29 @@ canvas.addEventListener('click', (event) => {
             drawnIndex++;
         }
     }
+	
+	// ------------------------------------------------------------
+    // 2.5. 装備ウィンドウが開いている場合の判定
+    // ------------------------------------------------------------
+    const equipWin = (typeof gameWindows !== 'undefined') ? gameWindows["equipment"] : null;
+    let equipSlotType = '';
+
+    if (targetIndex === -1 && equipWin && equipWin.isOpen && Array.isArray(equipWin.slotHitAreas)) {
+        const hitArea = equipWin.slotHitAreas.find(area =>
+            clickX >= area.x &&
+            clickX <= area.x + area.w &&
+            clickY >= area.y &&
+            clickY <= area.y + area.h
+        );
+
+        if (hitArea && hitArea.slotType) {
+            equipSlotType = String(hitArea.slotType);
+            clickedWindowType = 'equipment_window';
+            const slotIndexMap = { weapon: 100, sword: 100, shield: 101, cape: 102, avatar: 103 };
+            targetIndex = slotIndexMap[equipSlotType] !== undefined ? slotIndexMap[equipSlotType] : 200;
+            console.log('🖱️ [EQ-HIT] スロットヒット:', { clickX, clickY, hitArea, targetIndex });
+        }
+    }
 
     // ------------------------------------------------------------
     // 3. ダブルクリックの実行判定 (共通ロジック)
@@ -20806,6 +21582,98 @@ canvas.addEventListener('click', (event) => {
         if (lastClickIndex === targetIndex && lastClickWindow === clickedWindowType && timeDiff < 400 && timeDiff > 50) {
             console.log(`[Doubleclick] (${clickedWindowType}) スロット ${targetIndex} のダブルクリックを検知！`);
 
+			if (clickedWindowType === 'equipment_window') {
+                console.log('🔍 [EQ-DEBUG] equipSlotType:', equipSlotType);
+                console.log('🔍 [EQ-DEBUG] hero.equipment:', typeof hero !== 'undefined' ? hero?.equipment : 'hero undefined');
+
+                const invList = (typeof hero !== 'undefined' && hero && Array.isArray(hero.inventory))
+                    ? hero.inventory
+                    : [];
+
+                console.log(
+                    '🔍 [EQ-DEBUG] inventory 一覧:',
+                    invList.map((inv, idx) => ({
+                        idx,
+                        name: inv?.name,
+                        type: inv?.type,
+                        slotType: inv?.slotType,
+                        isEquipped: inv?.isEquipped
+                    }))
+                );
+
+                const equippedRef = (typeof hero !== 'undefined' && hero && hero.equipment)
+                    ? hero.equipment[equipSlotType]
+                    : null;
+
+                const invIndex = invList.findIndex(inv => {
+                    if (!inv) return false;
+                    const target = String(equipSlotType || '').toLowerCase();
+                    const invSlotType = String(inv.slotType || '').toLowerCase();
+                    const invType = String(inv.type || '').toLowerCase();
+                    const invName = String(inv.name || '').toLowerCase();
+                    const invId = String(inv.id || inv.item_id || '').toLowerCase();
+
+                    const isWeaponSlot = (target === 'weapon' || target === 'sword');
+                    const matchedType = (
+                        invSlotType === target ||
+                        invType === target ||
+                        (isWeaponSlot && (
+                            invSlotType === 'sword' ||
+                            invSlotType === 'weapon' ||
+                            invType.includes('sword') ||
+                            invType.includes('weapon') ||
+                            invName.includes('剣') ||
+                            invName.includes('ソード')
+                        ))
+                    );
+
+                    const refStr = (typeof equippedRef === 'string')
+                        ? equippedRef.toLowerCase()
+                        : (equippedRef ? String(equippedRef.name || equippedRef.type || equippedRef.id || '').toLowerCase() : '');
+
+                    const matchedRef = Boolean(refStr) && (
+                        invType === refStr ||
+                        invName === refStr ||
+                        invId === refStr ||
+                        (refStr === 'sword' && isWeaponSlot && (
+                            invType.includes('sword') ||
+                            invType.includes('weapon') ||
+                            invName.includes('剣') ||
+                            invName.includes('ソード')
+                        ))
+                    );
+
+                    if (matchedType || matchedRef) {
+                        console.log('🎯 [EQ-DEBUG] 候補アイテム発見:', {
+                            matchedType,
+                            matchedRef,
+                            isEquipped: inv.isEquipped,
+                            inv
+                        });
+                    }
+
+                    return Boolean(inv.isEquipped) && (matchedType || matchedRef);
+                });
+
+                console.log('🔍 [EQ-DEBUG] 最終 invIndex:', invIndex);
+
+                if (invIndex !== -1 && typeof socket !== 'undefined' && socket) {
+                    console.log(`🚀 [EQ-DEBUG] socket.emit("equipItem") 送信 -> slotIndex: ${invIndex}`);
+                    socket.emit('equipItem', { slotIndex: invIndex });
+                    if (typeof playEquipSound === 'function') playEquipSound();
+                } else {
+                    console.warn('⚠️ [EQ-DEBUG] 送信スキップ:', {
+                        invIndex,
+                        hasSocket: typeof socket !== 'undefined' && Boolean(socket)
+                    });
+                }
+
+                lastClickTime = 0;
+                lastClickIndex = -1;
+                lastClickWindow = '';
+                return;
+            }
+			
             // ヒーローのインベントリ配列からアイテムを取得（10枠・50枠どちらも hero.inventory を参照）
             const item = (hero && hero.inventory) ? hero.inventory[targetIndex] : (typeof inventoryVisualBuffer !== 'undefined' ? inventoryVisualBuffer[targetIndex] : null);
             

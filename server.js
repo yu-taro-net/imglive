@@ -1214,194 +1214,212 @@ socket.on('request_table_data', async () => {
     }
 });
 
+// ============================================================
+// 🖼️ 写真データキャッシュ＆取得ヘルパー（サーバー側トップレベル）
+// ============================================================
+let cachedMergedPhotos = [];
+
+async function fetchMergedPhotos() {
+    const response = await fetch('https://imgv.jp/get_img_list.php');
+    const data = await response.json();
+
+    if (!(data && data.status === 'success' && data.tables)) {
+        return [];
+    }
+
+    const namesTable = data.tables['mysql_new_photo_name'] || [];
+    const srcsTable = data.tables['mysql_new_photo_src'] || [];
+    const copyrightTable = data.tables['mysql_new_photo_copyright_user'] || [];
+    const evaluationTable = data.tables['mysql_new_photo_evaluation'] || [];
+    const lastUpdateTable = data.tables['mysql_new_photo_last_update_day'] || [];
+    const levelTable = data.tables['mysql_new_photo_level'] || [];
+    const niceTable = data.tables['mysql_new_photo_nice'] || [];
+    const noteTable = data.tables['mysql_new_photo_note'] || [];
+    const rankTable = data.tables['mysql_new_photo_rank'] || [];
+    const rarityTable = data.tables['mysql_new_photo_rarity'] || [];
+    const registDayTable = data.tables['mysql_new_photo_regist_day'] || [];
+    const sizeTable = data.tables['mysql_new_photo_size'] || [];
+
+    // 🌟 フォトテーブル
+    const tipTable = data.tables['mysql_new_photo_tip'] || [];                 // チップ
+    const toievaPointTable = data.tables['mysql_new_photo_toieva_point'] || []; // Toievaポイント
+    const totalViewerTable = data.tables['mysql_new_photo_total_viewer'] || []; // 閲覧数
+    const uploadUserTable = data.tables['mysql_new_photo_upload_user'] || [];   // アップロードユーザー
+
+    // 🌟 各種マップの作成（photo_id または id をキーにする）
+    const srcMap = {};
+    srcsTable.forEach(s => {
+        const key = s.photo_id || s.id;
+        if (key) srcMap[key] = s.photo_src || s.src;
+    });
+
+    const copyrightMap = {};
+    copyrightTable.forEach(row => {
+        const key = row.photo_id || row.id;
+        if (key) {
+            copyrightMap[key] = {
+                page_id: row.page_id || null,
+                photo_copyright_user_id: row.photo_copyright_user_id || '不明'
+            };
+        }
+    });
+
+    const evaluationMap = {};
+    evaluationTable.forEach(row => {
+        const key = row.photo_id || row.id;
+        if (key) {
+            evaluationMap[key] = {
+                eval1: row.photo_evaluation1 || 0,
+                eval2: row.photo_evaluation2 || 0,
+                eval3: row.photo_evaluation3 || 0,
+                eval4: row.photo_evaluation4 || 0,
+                eval5: row.photo_evaluation5 || 0
+            };
+        }
+    });
+
+    const lastUpdateMap = {};
+    lastUpdateTable.forEach(row => {
+        const key = row.photo_id || row.id;
+        if (key) lastUpdateMap[key] = row.photo_last_update_day || '未記録';
+    });
+
+    const levelMap = {};
+    levelTable.forEach(row => {
+        const key = row.photo_id || row.id;
+        if (key) levelMap[key] = row.photo_level || 1;
+    });
+
+    const niceMap = {};
+    niceTable.forEach(row => {
+        const key = row.photo_id || row.id;
+        if (key) niceMap[key] = row.photo_nice !== undefined ? row.photo_nice : 0;
+    });
+
+    const noteMap = {};
+    noteTable.forEach(row => {
+        const key = row.photo_id || row.id;
+        if (key) noteMap[key] = row.photo_note || '';
+    });
+
+    const rankMap = {};
+    rankTable.forEach(row => {
+        const key = row.photo_id || row.id;
+        if (key) rankMap[key] = row.photo_rank || 'sky';
+    });
+
+    const rarityMap = {};
+    rarityTable.forEach(row => {
+        const key = row.photo_id || row.id;
+        if (key) rarityMap[key] = row.photo_rarity || 'C';
+    });
+
+    const registDayMap = {};
+    registDayTable.forEach(row => {
+        const key = row.photo_id || row.id;
+        if (key) registDayMap[key] = row.regist_day || '未記録';
+    });
+
+    const sizeMap = {};
+    sizeTable.forEach(row => {
+        const key = row.photo_id || row.id;
+        if (key) {
+            sizeMap[key] = {
+                width: row.photo_width || 200,
+                height: row.photo_height || 200
+            };
+        }
+    });
+
+    // 🌟 新規追加分のマップ作成
+    const tipMap = {};
+    tipTable.forEach(row => {
+        const key = row.photo_id || row.id;
+        if (key) tipMap[key] = row.photo_tip !== undefined ? row.photo_tip : 0;
+    });
+
+    const toievaPointMap = {};
+    toievaPointTable.forEach(row => {
+        const key = row.photo_id || row.id;
+        if (key) {
+            toievaPointMap[key] = {
+                point: row.photo_toieva_point !== undefined ? row.photo_toieva_point : 0,
+                last_click: row.last_click_date || '未記録'
+            };
+        }
+    });
+
+    const totalViewerMap = {};
+    totalViewerTable.forEach(row => {
+        const key = row.photo_id || row.id;
+        if (key) totalViewerMap[key] = row.photo_total_viewer !== undefined ? row.photo_total_viewer : 0;
+    });
+
+    const uploadUserMap = {};
+    uploadUserTable.forEach(row => {
+        const key = row.photo_id || row.id;
+        if (key) {
+            uploadUserMap[key] = {
+                user_id: row.photo_upload_user_id || '不明',
+                upload_date: row.upload_date || '未記録'
+            };
+        }
+    });
+
+    // 🌟 各写真アイテムに情報を合体（マージ）させる
+    const mergedPhotos = namesTable.map((item, index) => {
+        const pId = item.photo_id || item.id || ('photo_' + index);
+        const cp = copyrightMap[pId] || { page_id: item.page_id || null, photo_copyright_user_id: '不明' };
+        const ev = evaluationMap[pId] || { eval1: 0, eval2: 0, eval3: 0, eval4: 0, eval5: 0 };
+        const sz = sizeMap[pId] || { width: 200, height: 200 };
+        const tv = toievaPointMap[pId] || { point: 0, last_click: '未記録' };
+        const uu = uploadUserMap[pId] || { user_id: '不明', upload_date: '未記録' };
+
+        return {
+            ...item,
+            photo_id: pId,
+            photo_no: item.photo_no || (index + 1),
+            page_id: cp.page_id,
+            photo_src: srcMap[pId] || item.photo_src || '',
+            photo_name: item.photo_name || ('フォト：' + pId),
+            photo_copyright_user_id: cp.photo_copyright_user_id,
+            photo_evaluation1: ev.eval1,
+            photo_evaluation2: ev.eval2,
+            photo_evaluation3: ev.eval3,
+            photo_evaluation4: ev.eval4,
+            photo_evaluation5: ev.eval5,
+            photo_last_update_day: lastUpdateMap[pId] || '未記録',
+            photo_level: levelMap[pId] || 1,
+            photo_nice: niceMap[pId] !== undefined ? niceMap[pId] : 0,
+            photo_note: noteMap[pId] || '',
+            photo_rank: rankMap[pId] || 'sky',
+            photo_rarity: rarityMap[pId] || 'C',
+            regist_day: registDayMap[pId] || '未記録',
+            photo_width: sz.width,
+            photo_height: sz.height,
+            // 🌟 新規追加フィールド
+            photo_tip: tipMap[pId] !== undefined ? tipMap[pId] : 0,
+            photo_toieva_point: tv.point,
+            toieva_last_click_date: tv.last_click,
+            photo_total_viewer: totalViewerMap[pId] !== undefined ? totalViewerMap[pId] : 0,
+            photo_upload_user_id: uu.user_id,
+            upload_date: uu.upload_date
+        };
+    });
+
+    if (mergedPhotos.length > 0) {
+        cachedMergedPhotos = mergedPhotos;
+    }
+
+    return mergedPhotos;
+}
+
 // 📖 クライアントからの写真データ要求を受けて、PHP経由でロリポップのDBから取得する（フォトテーブル追加版）
 socket.on('request_photo_data', async () => {
     console.log("📡 [DEBUG] クライアントから写真データの要求を受信しました");
     try {
-        const response = await fetch('https://imgv.jp/get_img_list.php'); // ファイル名要確認
-        const data = await response.json();
-
-        if (data.status === 'success' && data.tables) {
-            const namesTable = data.tables['mysql_new_photo_name'] || [];
-            const srcsTable = data.tables['mysql_new_photo_src'] || [];
-            const copyrightTable = data.tables['mysql_new_photo_copyright_user'] || [];
-            const evaluationTable = data.tables['mysql_new_photo_evaluation'] || [];
-            const lastUpdateTable = data.tables['mysql_new_photo_last_update_day'] || [];
-            const levelTable = data.tables['mysql_new_photo_level'] || [];
-            const niceTable = data.tables['mysql_new_photo_nice'] || [];
-            const noteTable = data.tables['mysql_new_photo_note'] || [];
-            const rankTable = data.tables['mysql_new_photo_rank'] || [];
-            const rarityTable = data.tables['mysql_new_photo_rarity'] || [];
-            const registDayTable = data.tables['mysql_new_photo_regist_day'] || [];
-            const sizeTable = data.tables['mysql_new_photo_size'] || [];
-
-            // 🌟 今回新規追加する4つのテーブル
-            const tipTable = data.tables['mysql_new_photo_tip'] || [];                 // チップ
-            const toievaPointTable = data.tables['mysql_new_photo_toieva_point'] || []; // Toievaポイント
-            const totalViewerTable = data.tables['mysql_new_photo_total_viewer'] || []; // 閲覧数
-            const uploadUserTable = data.tables['mysql_new_photo_upload_user'] || [];   // アップロードユーザー
-
-            // 🌟 各種マップの作成（photo_id または id をキーにする）
-            const srcMap = {};
-            srcsTable.forEach(s => {
-                const key = s.photo_id || s.id;
-                if (key) srcMap[key] = s.photo_src || s.src;
-            });
-
-            const copyrightMap = {};
-            copyrightTable.forEach(row => {
-                const key = row.photo_id || row.id;
-                if (key) {
-                    copyrightMap[key] = {
-                        page_id: row.page_id || null,
-                        photo_copyright_user_id: row.photo_copyright_user_id || '不明'
-                    };
-                }
-            });
-
-            const evaluationMap = {};
-            evaluationTable.forEach(row => {
-                const key = row.photo_id || row.id;
-                if (key) {
-                    evaluationMap[key] = {
-                        eval1: row.photo_evaluation1 || 0,
-                        eval2: row.photo_evaluation2 || 0,
-                        eval3: row.photo_evaluation3 || 0,
-                        eval4: row.photo_evaluation4 || 0,
-                        eval5: row.photo_evaluation5 || 0
-                    };
-                }
-            });
-
-            const lastUpdateMap = {};
-            lastUpdateTable.forEach(row => {
-                const key = row.photo_id || row.id;
-                if (key) lastUpdateMap[key] = row.photo_last_update_day || '未記録';
-            });
-
-            const levelMap = {};
-            levelTable.forEach(row => {
-                const key = row.photo_id || row.id;
-                if (key) levelMap[key] = row.photo_level || 1;
-            });
-
-            const niceMap = {};
-            niceTable.forEach(row => {
-                const key = row.photo_id || row.id;
-                if (key) niceMap[key] = row.photo_nice !== undefined ? row.photo_nice : 0;
-            });
-
-            const noteMap = {};
-            noteTable.forEach(row => {
-                const key = row.photo_id || row.id;
-                if (key) noteMap[key] = row.photo_note || '';
-            });
-
-            const rankMap = {};
-            rankTable.forEach(row => {
-                const key = row.photo_id || row.id;
-                if (key) rankMap[key] = row.photo_rank || 'sky';
-            });
-
-            const rarityMap = {};
-            rarityTable.forEach(row => {
-                const key = row.photo_id || row.id;
-                if (key) rarityMap[key] = row.photo_rarity || 'C';
-            });
-
-            const registDayMap = {};
-            registDayTable.forEach(row => {
-                const key = row.photo_id || row.id;
-                if (key) registDayMap[key] = row.regist_day || '未記録';
-            });
-
-            const sizeMap = {};
-            sizeTable.forEach(row => {
-                const key = row.photo_id || row.id;
-                if (key) {
-                    sizeMap[key] = {
-                        width: row.photo_width || 200,
-                        height: row.photo_height || 200
-                    };
-                }
-            });
-
-            // 🌟 新規追加分のマップ作成
-            const tipMap = {};
-            tipTable.forEach(row => {
-                const key = row.photo_id || row.id;
-                if (key) tipMap[key] = row.photo_tip !== undefined ? row.photo_tip : 0;
-            });
-
-            const toievaPointMap = {};
-            toievaPointTable.forEach(row => {
-                const key = row.photo_id || row.id;
-                if (key) {
-                    toievaPointMap[key] = {
-                        point: row.photo_toieva_point !== undefined ? row.photo_toieva_point : 0,
-                        last_click: row.last_click_date || '未記録'
-                    };
-                }
-            });
-
-            const totalViewerMap = {};
-            totalViewerTable.forEach(row => {
-                const key = row.photo_id || row.id;
-                if (key) totalViewerMap[key] = row.photo_total_viewer !== undefined ? row.photo_total_viewer : 0;
-            });
-
-            const uploadUserMap = {};
-            uploadUserTable.forEach(row => {
-                const key = row.photo_id || row.id;
-                if (key) {
-                    uploadUserMap[key] = {
-                        user_id: row.photo_upload_user_id || '不明',
-                        upload_date: row.upload_date || '未記録'
-                    };
-                }
-            });
-
-            // 🌟 各写真アイテムに情報を合体（マージ）させる
-            const mergedPhotos = namesTable.map((item, index) => {
-                const pId = item.photo_id || item.id || ('photo_' + index);
-                const cp = copyrightMap[pId] || { page_id: item.page_id || null, photo_copyright_user_id: '不明' };
-                const ev = evaluationMap[pId] || { eval1: 0, eval2: 0, eval3: 0, eval4: 0, eval5: 0 };
-                const sz = sizeMap[pId] || { width: 200, height: 200 };
-                const tv = toievaPointMap[pId] || { point: 0, last_click: '未記録' };
-                const uu = uploadUserMap[pId] || { user_id: '不明', upload_date: '未記録' };
-
-                return {
-                    ...item,
-                    photo_id: pId,
-                    photo_no: item.photo_no || (index + 1),
-                    page_id: cp.page_id,
-                    photo_src: srcMap[pId] || item.photo_src || '',
-                    photo_name: item.photo_name || ('フォト：' + pId),
-                    photo_copyright_user_id: cp.photo_copyright_user_id,
-                    photo_evaluation1: ev.eval1,
-                    photo_evaluation2: ev.eval2,
-                    photo_evaluation3: ev.eval3,
-                    photo_evaluation4: ev.eval4,
-                    photo_evaluation5: ev.eval5,
-                    photo_last_update_day: lastUpdateMap[pId] || '未記録',
-                    photo_level: levelMap[pId] || 1,
-                    photo_nice: niceMap[pId] !== undefined ? niceMap[pId] : 0,
-                    photo_note: noteMap[pId] || '',
-                    photo_rank: rankMap[pId] || 'sky',
-                    photo_rarity: rarityMap[pId] || 'C',
-                    regist_day: registDayMap[pId] || '未記録',
-                    photo_width: sz.width,
-                    photo_height: sz.height,
-                    // 🌟 新規追加フィールド
-                    photo_tip: tipMap[pId] !== undefined ? tipMap[pId] : 0,
-                    photo_toieva_point: tv.point,
-                    toieva_last_click_date: tv.last_click,
-                    photo_total_viewer: totalViewerMap[pId] !== undefined ? totalViewerMap[pId] : 0,
-                    photo_upload_user_id: uu.user_id,
-                    upload_date: uu.upload_date
-                };
-            });
-
+        const mergedPhotos = await fetchMergedPhotos();
+        if (mergedPhotos.length > 0) {
             console.log("📡 [DEBUG] 写真データを " + mergedPhotos.length + " 件構築しました！");
             socket.emit('receive_photo_data', { photos: mergedPhotos });
         } else {
@@ -5787,7 +5805,10 @@ socket.on('remove_active_item', (data) => {
 
 // 👥 グループ招待をクライアントから受け取ったとき
 socket.on('sendGroupInvite', (data) => {
-	console.log('[サーバー受信 sendGroupInvite]', { targetId: data && data.targetId, has: createdGroupPlayers.has(String(data && data.targetId ? data.targetId : '')) });
+    console.log('[サーバー受信 sendGroupInvite]', {
+        targetId: data && data.targetId,
+        has: createdGroupPlayers.has(String(data && data.targetId ? data.targetId : ''))
+    });
     const targetId = (data && data.targetId) ? String(data.targetId) : '';
     if (!targetId) return;
 
@@ -5800,10 +5821,21 @@ socket.on('sendGroupInvite', (data) => {
         return;
     }
 
+    const senderPlayer = (typeof players !== 'undefined' && players && players[socket.id]) || null;
+    const senderLevel = (data && (data.senderLevel ?? data.level)) ?? (senderPlayer && senderPlayer.level) ?? null;
+    const senderModelId =
+        (data && data.senderModelId !== undefined && data.senderModelId !== '')
+            ? data.senderModelId
+            : ((data && data.model_id !== undefined && data.model_id !== '')
+                ? data.model_id
+                : ((senderPlayer && senderPlayer.model_id) ?? ''));
+
     // 相手に「グループ招待が来たよ」というイベント（receiveGroupInvite）を転送する
     io.to(targetId).emit('receiveGroupInvite', {
         senderId: socket.id, // 招待を送った人のIDを添えてあげる
-        senderName: data.senderName
+        senderName: data && data.senderName ? data.senderName : ((senderPlayer && senderPlayer.name) || '誰か'),
+        senderLevel: senderLevel,
+        senderModelId: senderModelId
     });
 });
 
@@ -5825,6 +5857,7 @@ socket.on('groupCreated', (data) => {
 socket.on('groupLeft', (data) => {
     const playerId = (data && data.playerId) ? String(data.playerId) : '';
     const socketId = socket.id ? String(socket.id) : '';
+    const groupId = (data && data.groupId) ? String(data.groupId) : null;
 
     if (playerId) {
         createdGroupPlayers.delete(playerId);
@@ -5832,6 +5865,12 @@ socket.on('groupLeft', (data) => {
     if (socketId) {
         createdGroupPlayers.delete(socketId);
     }
+
+    socket.broadcast.emit('groupMemberLeft', {
+        playerId: playerId || socketId,
+        groupId: groupId,
+        disbanded: Boolean(data && data.disbanded)
+    });
 
     console.log('グループ離脱を記録:', {
         playerId,
@@ -6457,6 +6496,21 @@ socket.on('increase_fame', async (data) => {
     } catch (err) {
         console.error('❌ 人気度アップエラー:', err);
         socket.emit('fame_response', { success: false, message: '人気度の変更に失敗しました。' });
+    }
+});
+
+socket.on('sync_photo_drop_src', (payload) => {
+    if (!payload || !payload.itemId || !payload.photo_src) return;
+    const player = players[socket.id];
+    const chId = (player && player.channel) ? player.channel : 1;
+    const list = droppedItems[chId];
+    if (!Array.isArray(list)) return;
+
+    const target = list.find(it => it && String(it.id) === String(payload.itemId) && !it.isPickedUp);
+    if (target) {
+        target.photo_src = payload.photo_src;
+        if (payload.photo_name) target.name = payload.photo_name;
+        if (payload.photo_id) target.photo_id = payload.photo_id;
     }
 });
 
@@ -8971,11 +9025,16 @@ function spawnDropItems(enemy, chId) {
             }
         }
 
-        if (itemsToDrop.length === 0) return;
-
         // --- 4. アイテムの生成と配置 ---
         const fixedSpawnY = enemy.y + (enemy.h || 32) - 50;
         const centerX = enemy.x + (enemy.w || 32) / 2;
+		
+		// ★テスト用：敵を倒したら100%で写真ドロップを1つ追加（あとで 0.2 などに変更可能）
+        if (Math.random() < 1.0) {
+            itemsToDrop.push('photo_drop');
+        }
+
+        if (itemsToDrop.length === 0) return;
 
         itemsToDrop.forEach((type, i) => {
             // 配置計算
@@ -9050,13 +9109,60 @@ function spawnDropItems(enemy, chId) {
                 )
             };
 
-            // 特殊処理（メダル・金塊）
+            // 特殊処理（メダル・金塊・写真ドロップ）
             if (type === 'medal1') {
                 newItem.goldValue = enemy.money;
             } else if (type === 'normal_gold') {
                 newItem.goldValue = Math.floor(enemy.money * 1.5);
             } else if (type === 'gold_heart') {
                 newItem.goldValue = enemy.money * 3;
+            } else if (type === 'photo_drop') {
+                newItem.isPhoto = true;
+                newItem.category = 'photo';
+                newItem.name = '拾った写真';
+                newItem.photo_id = null;
+                newItem.photo_src = '';
+
+                const sourceList = (typeof global !== 'undefined' && Array.isArray(global.cachedMergedPhotos) && global.cachedMergedPhotos.length > 0)
+                    ? global.cachedMergedPhotos
+                    : ((typeof cachedMergedPhotos !== 'undefined' && Array.isArray(cachedMergedPhotos)) ? cachedMergedPhotos : []);
+
+                const validPhotos = sourceList.filter(p => p && p.photo_src);
+
+                if (validPhotos.length > 0) {
+                    const pickedPhoto = validPhotos[Math.floor(Math.random() * validPhotos.length)];
+                    newItem.photo_id = pickedPhoto.photo_id || null;
+                    newItem.name = pickedPhoto.photo_name || '拾った写真';
+                    newItem.photo_src = pickedPhoto.photo_src;
+                } else if (typeof fetchMergedPhotos === 'function') {
+                    fetchMergedPhotos()
+                        .then(list => {
+                            const fetchedValid = Array.isArray(list) ? list.filter(p => p && p.photo_src) : [];
+                            if (fetchedValid.length === 0) return;
+                            const pickedPhoto = fetchedValid[Math.floor(Math.random() * fetchedValid.length)];
+                            const chList = droppedItems[chId];
+                            const targetItem = Array.isArray(chList)
+                                ? chList.find(d => d && d.id === newItem.id && !d.isPickedUp)
+                                : null;
+                            if (targetItem) {
+                                targetItem.photo_id = pickedPhoto.photo_id || null;
+                                targetItem.name = pickedPhoto.photo_name || '拾った写真';
+                                targetItem.photo_src = pickedPhoto.photo_src;
+                                if (typeof sendState === 'function') sendState();
+                            }
+                        })
+                        .catch(err => {
+                            console.error('❌ [PHOTO_DROP_FETCH_ERROR]:', err);
+                        });
+                }
+
+                console.log('🔍 [PHOTO_DROP_SERVER]', {
+                    itemId: newItem.id,
+                    validPhotosCount: validPhotos.length,
+                    hasPhotoSrc: Boolean(newItem.photo_src),
+                    pickedId: newItem.photo_id,
+                    srcHead: String(newItem.photo_src || '').slice(0, 80)
+                });
             }
 
             // 🌟 修正：そのチャンネル専用のドロップリストに追加
@@ -10350,7 +10456,9 @@ async function handlePickup(socket) {
                 item.isCard === true
             );
 
-            if (isMonsterCard) {
+            const isPhotoDrop = item.type === 'photo_drop' || item.isPhoto === true;
+
+            if (isMonsterCard || isPhotoDrop) {
                 targetItem = item;
                 break;
             }
@@ -10414,6 +10522,40 @@ async function handlePickup(socket) {
         if (idx !== -1) {
             const removedItem = currentItems.splice(idx, 1)[0];
             if (!removedItem) return;
+			
+			// ============================================================
+            // 🌟 写真ドロップ専用の処理
+            // ============================================================
+            const isPhotoDrop = removedItem.type === 'photo_drop' || removedItem.isPhoto === true;
+            if (isPhotoDrop) {
+                if (typeof lastPickedItems !== 'undefined') {
+                    lastPickedItems.push({
+                        type: removedItem.type,
+                        name: removedItem.name || '拾った写真',
+                        iconUrl: removedItem.iconUrl || removedItem.icon_url || null,
+                        icon_url: removedItem.iconUrl || removedItem.icon_url || null,
+                        x: (removedItem.x && removedItem.x !== 0) ? removedItem.x : player.x,
+                        y: (removedItem.y && removedItem.y !== 0) ? removedItem.y : player.y,
+                        pickerId: socket.id,
+                        ch: chId
+                    });
+                }
+
+                socket.emit('play_item_sound');
+                socket.emit('pickup_photo', {
+                    photo_id: removedItem.photo_id || null,
+                    photo_name: removedItem.name || '拾った写真',
+                    photo_src: removedItem.photo_src || ''
+                });
+                socket.emit('chat', {
+                    id: 'SYSTEM_LOG',
+                    name: '📷 写真',
+                    text: `${removedItem.name || '写真'} を拾いました！`
+                });
+
+                if (typeof sendState === 'function') sendState();
+                return;
+            }
 
             // ============================================================
             // 🌟 モンスターカード専用の処理（完全防御型セーフガード）
