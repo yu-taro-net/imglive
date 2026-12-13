@@ -14,6 +14,26 @@
     </div>
 </div>
 
+<!-- 拾った画像格納ウィンドウ本体（最初は隠しておく） -->
+<div id="photo-window" style="display: none;">
+  <div class="photo-window-header">
+    <span>拾った写真</span>
+    <button id="close-photo-window">×</button>
+  </div>
+  <div id="photo-list" class="photo-window-body">
+    <!-- ここに今後、拾った画像が入ります -->
+    <p style="color: #888; font-size: 12px;">まだ写真がありません</p>
+  </div>
+</div>
+
+<!-- 拡大表示用オーバーレイ（最初は隠しておく） -->
+<div id="photo-preview-overlay" style="display: none;">
+  <div class="photo-preview-box">
+    <img id="photo-preview-img" src="" alt="拡大写真">
+    <button id="close-preview-btn">閉じる</button>
+  </div>
+</div>
+
 <!-- 📖 ページ機能全体のメインコンテナ（最初は非表示にしておき、ボタン等で表示を切り替えます） -->
 <div id="page-window" class="page-window-overlay" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); z-index: 9999; justify-content: center; align-items: center;">
     <div class="page-window-container" style="width: 750px; height: 500px; background: #eceff1; border: 2px solid #334155; border-radius: 6px; box-shadow: 0 20px 50px rgba(0,0,0,0.6); display: flex; flex-direction: column; overflow: hidden; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;">
@@ -63,6 +83,33 @@
             <!-- 右側：選択したコラムの詳細本文を表示するエリア -->
             <div id="column-detail-view" class="column-detail-pane">
                 <div class="column-placeholder-text">コラムを選択してください</div>
+            </div>
+
+        </div>
+    </div>
+</div>
+
+<!-- 📚 シリーズ機能全体のメインコンテナ（最初は非表示にしておき、ボタン等で表示を切り替えます） -->
+<div id="series-window" class="series-window-overlay" style="display: none;">
+    <div class="series-window-container">
+        
+        <!-- ヘッダー（タイトル ＆ 閉じるボタン） -->
+        <div class="series-window-header">
+            <h3>📚 シリーズ一覧</h3>
+            <button class="series-close-btn" onclick="toggleSeriesWindow()">×</button>
+        </div>
+
+        <!-- メインコンテンツ領域（左右2カラム構成） -->
+        <div class="series-window-body">
+            
+            <!-- 左側：シリーズのタイトル一覧リスト -->
+            <div id="series-list-content" class="series-list-pane">
+                <!-- ここに JavaScript で一覧が動的に差し込まれます -->
+            </div>
+
+            <!-- 右側：選択したシリーズの詳細本文を表示するエリア -->
+            <div id="series-detail-view" class="series-detail-pane">
+                <div class="series-placeholder-text">シリーズを選択してください</div>
             </div>
 
         </div>

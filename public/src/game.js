@@ -33,6 +33,8 @@ const GLOBAL_SETTINGS = {
     }
 };
 
+const GROUND_LIFT_OFFSET = 0;
+
 // 🌟 露店データの復元中かどうかを表すフラグを定義する
 window.isRestoringVending = false;
 
@@ -884,6 +886,207 @@ function toggleColumnWindow() {
     } else {
         win.style.display = 'none';
         console.log("📁 コラム一覧ウィンドウを閉じました");
+    }
+}
+
+// 📦 サーバーから受け取ったシリーズデータを格納する変数
+let currentSeriesItems = [];
+
+// 📥 サーバーからのシリーズデータを受信
+if (typeof socket !== 'undefined' && socket) {
+    socket.on('receive_series_data', (data) => {
+        console.log("📥 シリーズデータを受信しました:", data);
+
+        let rawSeries = [];
+        let authorMap = {}, dateMap = {}, evalMap = {}, freezeMap = {}, lastUpdatedMap = {}, noteMap = {};
+        let openNumMap = {}, rankMap = {}, readingMap = {}, summaryMap = {}, thumbnailMap = {};
+        let typeMap = {}, versionMap = {};
+
+        if (data && data.tables) {
+            const t = data.tables;
+            rawSeries = t['mysql_series_name'] || t['series'] || [];
+
+            if (Array.isArray(t['mysql_series_author'])) t['mysql_series_author'].forEach(r => { const id = r.series_id || r.id; if (id) authorMap[id] = r.author_user_id; });
+            if (Array.isArray(t['mysql_series_create_date'])) t['mysql_series_create_date'].forEach(r => { const id = r.series_id || r.id; if (id) dateMap[id] = r.create_date; });
+            if (Array.isArray(t['mysql_series_evaluation'])) t['mysql_series_evaluation'].forEach(r => { const id = r.series_id || r.id; if (id) evalMap[id] = r.series_evaluation ?? r.evaluation; });
+            if (Array.isArray(t['mysql_series_freeze_state'])) t['mysql_series_freeze_state'].forEach(r => { const id = r.series_id || r.id; if (id) freezeMap[id] = r.freeze_state; });
+            if (Array.isArray(t['mysql_series_last_updated'])) t['mysql_series_last_updated'].forEach(r => { const id = r.series_id || r.id; if (id) lastUpdatedMap[id] = r.last_updated; });
+            if (Array.isArray(t['mysql_series_note'])) t['mysql_series_note'].forEach(r => { const id = r.series_id || r.id; if (id) noteMap[id] = r.series_note ?? r.note; });
+            if (Array.isArray(t['mysql_series_open_num'])) t['mysql_series_open_num'].forEach(r => { const id = r.series_id || r.id; if (id) openNumMap[id] = r.open_num; });
+            if (Array.isArray(t['mysql_series_rank'])) t['mysql_series_rank'].forEach(r => { const id = r.series_id || r.id; if (id) rankMap[id] = r.series_rank ?? r.rank; });
+            if (Array.isArray(t['mysql_series_reading'])) t['mysql_series_reading'].forEach(r => { const id = r.series_id || r.id; if (id) readingMap[id] = r.series_reading ?? r.reading; });
+            if (Array.isArray(t['mysql_series_summary'])) t['mysql_series_summary'].forEach(r => { const id = r.series_id || r.id; if (id) summaryMap[id] = r.series_summary ?? r.summary; });
+            if (Array.isArray(t['mysql_series_thumbnail'])) t['mysql_series_thumbnail'].forEach(r => {
+                const id = r.series_id || r.id;
+                if (id) thumbnailMap[id] = { photo_id: r.photo_id, logo_src: r.logo_src };
+            });
+            if (Array.isArray(t['mysql_series_type'])) t['mysql_series_type'].forEach(r => { const id = r.series_id || r.id; if (id) typeMap[id] = r.series_type ?? r.type; });
+            if (Array.isArray(t['mysql_series_version'])) t['mysql_series_version'].forEach(r => { const id = r.series_id || r.id; if (id) versionMap[id] = r.version; });
+        }
+        else if (data && Array.isArray(data.series)) {
+            rawSeries = data.series;
+        }
+        else if (Array.isArray(data)) {
+            rawSeries = data;
+        }
+
+        if (Array.isArray(rawSeries)) {
+            currentSeriesItems = rawSeries.map((item, index) => {
+                const sId = item.series_id || item.id || (index + 1);
+                const thumb = thumbnailMap[sId] || {
+                    photo_id: item.thumbnail_photo_id || null,
+                    logo_src: item.thumbnail_logo_src || null
+                };
+
+                return {
+                    ...item,
+                    series_id: sId,
+                    series_name: item.series_name || item.name || ('シリーズ ID: ' + sId),
+                    author_user_id: item.author_user_id || authorMap[sId] || '未設定',
+                    create_date: item.create_date || dateMap[sId] || '未設定',
+                    series_evaluation: item.series_evaluation !== undefined ? item.series_evaluation : (evalMap[sId] !== undefined ? evalMap[sId] : '0'),
+                    freeze_state: item.freeze_state || freezeMap[sId] || 'unfreeze',
+                    last_updated: item.last_updated || lastUpdatedMap[sId] || '未設定',
+                    mysql_series_note: item.mysql_series_note || noteMap[sId] || '本文データがありません。',
+                    open_num: item.open_num !== undefined ? item.open_num : (openNumMap[sId] !== undefined ? openNumMap[sId] : '0'),
+                    series_rank: item.series_rank || rankMap[sId] || 'normal',
+                    series_reading: item.series_reading || readingMap[sId] || '',
+                    mysql_series_summary: item.mysql_series_summary || summaryMap[sId] || 'なし',
+                    thumbnail_photo_id: thumb.photo_id,
+                    thumbnail_logo_src: thumb.logo_src,
+                    series_type: item.series_type || typeMap[sId] || '未設定',
+                    version: item.version || versionMap[sId] || '1.0'
+                };
+            });
+        } else {
+            currentSeriesItems = [];
+        }
+
+        renderSeriesList();
+    });
+}
+
+// 🚀 シリーズの一覧を左ペインに描画する関数
+function renderSeriesList() {
+    const container = document.getElementById('series-list-content');
+    if (!container) return;
+
+    container.innerHTML = '';
+
+    if (currentSeriesItems.length === 0) {
+        container.innerHTML = '<div style="color:#888; padding:10px;">シリーズデータがありません</div>';
+        return;
+    }
+
+    currentSeriesItems.forEach((item) => {
+        const row = document.createElement('div');
+        row.className = "series-item-row";
+        row.style.cursor = "pointer";
+        row.style.padding = "10px 15px";
+        row.style.borderBottom = "1px solid #e0e0e0";
+
+        const seriesId = item.series_id || 'なし';
+        const seriesName = item.series_name || '名称なし';
+
+        row.innerHTML =
+            '<div style="font-size:11px; color:#888;">ID: ' + seriesId + '</div>' +
+            '<div style="font-weight:bold; font-size:14px; color:#333;">' + seriesName + '</div>';
+
+        row.onclick = () => {
+            document.querySelectorAll('.series-item-row').forEach(r => r.style.background = '');
+            row.style.background = '#e2e8f0';
+            showSeriesDetail(item);
+        };
+
+        container.appendChild(row);
+    });
+}
+
+// 📄 右側のエリアに選択したシリーズの詳細内容を載せる関数
+function showSeriesDetail(item) {
+    const detailPane = document.getElementById('series-detail-view');
+    if (!detailPane) return;
+
+    const seriesId = item.series_id || 'なし';
+    const seriesName = item.series_name || '名称なし';
+    const seriesReading = item.series_reading || '';
+    const seriesType = item.series_type || '未設定';
+    const version = item.version || '1.0';
+    const authorId = item.author_user_id || '未設定';
+    const createDate = item.create_date || '未設定';
+    const lastUpdated = item.last_updated || '未設定';
+    const freezeState = item.freeze_state || 'unfreeze';
+    const evaluation = item.series_evaluation !== undefined ? item.series_evaluation : '0';
+    const openNum = item.open_num !== undefined ? item.open_num : '0';
+    const seriesRank = item.series_rank || 'normal';
+    const seriesSummary = item.mysql_series_summary || 'なし';
+    const seriesNote = item.mysql_series_note || '詳細な本文データがありません。';
+    const photoId = item.thumbnail_photo_id ? item.thumbnail_photo_id : 'なし';
+    const logoSrc = item.thumbnail_logo_src ? item.thumbnail_logo_src : 'なし';
+
+    const freezeBadge = freezeState === 'freeze'
+        ? '<span style="background: #fee2e2; color: #dc2626; padding: 2px 8px; border-radius: 4px; font-weight: bold;">🔒 凍結中</span>'
+        : '<span style="background: #dcfce7; color: #16a34a; padding: 2px 8px; border-radius: 4px; font-weight: bold;">🔓 公開中</span>';
+
+    const rankColor = seriesRank === 'silver' ? '#64748b' : (seriesRank === 'sky' ? '#0284c7' : '#d97706');
+    const rankBadge = '<span style="background: ' + rankColor + '; color: #fff; padding: 2px 8px; border-radius: 4px; font-weight: bold; text-transform: uppercase;">' + seriesRank + '</span>';
+
+    detailPane.innerHTML =
+        '<div style="font-size: 12px; color: #666; margin-bottom: 5px;">識別ID: ' + seriesId + ' | 読み仮名: ' + seriesReading + '</div>' +
+        '<h2 style="margin-top: 0; font-size: 20px; color: #222; border-bottom: 2px solid #ddd; padding-bottom: 8px;">' + seriesName + '</h2>' +
+
+        '<div style="margin-top: 15px; line-height: 1.6; color: #444;">' +
+            '<div style="display: flex; gap: 10px; margin-bottom: 12px; flex-wrap: wrap;">' +
+                '<div><strong>状態:</strong> ' + freezeBadge + '</div>' +
+                '<div><strong>ランク:</strong> ' + rankBadge + '</div>' +
+                '<div><strong>タイプ:</strong> <span style="background: #e0f2fe; color: #0369a1; padding: 2px 6px; border-radius: 4px;">' + seriesType + '</span></div>' +
+                '<div><strong>Ver:</strong> ' + version + '</div>' +
+                '<div><strong>閲覧数:</strong> 👁️ ' + openNum + '</div>' +
+                '<div><strong>評価:</strong> ⭐ ' + evaluation + '</div>' +
+            '</div>' +
+            '<p><strong>作成者 (Author ID):</strong> <span style="font-family: monospace; background: #e2e8f0; padding: 2px 6px; border-radius: 3px; color: #0f172a;">' + authorId + '</span></p>' +
+            '<p><strong>作成日時:</strong> ' + createDate + ' / <strong>最終更新:</strong> ' + lastUpdated + '</p>' +
+            '<p><strong>サムネイル情報:</strong> Photo ID: <code style="background:#eee; padding:2px 4px;">' + photoId + '</code> / Logo Src: <code style="background:#eee; padding:2px 4px;">' + logoSrc + '</code></p>' +
+            '<p><strong>サマリー:</strong> ' + seriesSummary + '</p>' +
+            '<p><strong>本文ノート (mysql_series_note):</strong></p>' +
+            '<div style="background: #f9f9f9; padding: 12px; border: 1px solid #ddd; border-radius: 4px; min-height: 120px; white-space: pre-wrap; font-family: monospace; font-size: 13px;">' + seriesNote + '</div>' +
+        '</div>';
+}
+
+// 🚀 サーバーへシリーズデータを要求する関数
+function fetchSeriesData() {
+    if (typeof socket !== 'undefined' && socket) {
+        console.log("🚀 サーバーへシリーズデータを要求します...");
+        socket.emit('request_series_data');
+    }
+}
+
+window.addEventListener('DOMContentLoaded', () => {
+    fetchSeriesData();
+});
+
+// 📚 シリーズ一覧ウィンドウを開閉する関数
+function toggleSeriesWindow() {
+    const win = document.getElementById('series-window');
+    if (!win) {
+        console.error("❌ 'series-window' 要素が見つかりません。HTMLを確認してください。");
+        return;
+    }
+
+    const isHidden = (win.style.display === 'none' || win.style.display === '');
+
+    if (isHidden) {
+        win.style.display = 'flex';
+        console.log("📂 シリーズ一覧ウィンドウを開きました");
+
+        if (currentSeriesItems.length === 0) {
+            fetchSeriesData();
+        } else {
+            renderSeriesList();
+        }
+    } else {
+        win.style.display = 'none';
+        console.log("📁 シリーズ一覧ウィンドウを閉じました");
     }
 }
 
@@ -2525,7 +2728,7 @@ class Player {
     let grounded = false;
 
     // A. 地面の判定
-    const GROUND_Y_LIMIT = GLOBAL_SETTINGS.SYSTEM.GROUND_Y; 
+    const GROUND_Y_LIMIT = GLOBAL_SETTINGS.SYSTEM.GROUND_Y - GROUND_LIFT_OFFSET; 
     if (this.y >= GROUND_Y_LIMIT) {
         this.y = GROUND_Y_LIMIT;
         this.dy = 0;
@@ -2755,7 +2958,7 @@ function updateItemsPhysics() {
         item.vy = (item.vy || 0) + 0.5; 
         item.vx *= 0.98; 
 
-        const groundY = 565;
+        const groundY = 565 - GROUND_LIFT_OFFSET;
         const itemSize = 32;
 
         // 2. 地面着地
@@ -4611,6 +4814,28 @@ socket.on('change_channel_response', (data) => {
         // 1. チャンネル情報の更新
         // -------------------------------------------------------
         hero.channel = data.channel;
+        if (typeof window.hero !== 'undefined' && window.hero) {
+            window.hero.channel = data.channel;
+        }
+
+        // プロフィールウィンドウが開いていて、自分のプロフィールを表示中ならチャンネル表示を更新
+        const profileWin = document.getElementById('profile-window');
+        if (
+            profileWin &&
+            window.getComputedStyle(profileWin).display !== 'none' &&
+            typeof setProfileChannelText === 'function'
+        ) {
+            const selected = window._selectedProfilePlayer || window.selectedPlayer;
+            const isSelf = !selected ||
+                selected === hero ||
+                (window.hero && selected === window.hero) ||
+                (selected.id && hero.id && selected.id === hero.id) ||
+                (selected.dbId && hero.dbId && selected.dbId === hero.dbId);
+
+            if (isSelf) {
+                setProfileChannelText(hero);
+            }
+        }
 
         // -------------------------------------------------------
         // 2. 住人リストの同期（自分自身を除外して「お掃除」完了！）
@@ -4967,7 +5192,7 @@ socket.on('state', (data) => {
             myHeroData.inventory = window.hero.inventory;
         }
     } else {
-        // B. インベントリの詳細項目復元（通常時）
+        // B. インベントリの詳細項目および強化・消費状態の復元（通常時）
         if (myHeroData.inventory && Array.isArray(myHeroData.inventory)) {
             myHeroData.inventory.forEach((newItem) => {
                 if (!newItem) return;
@@ -4978,31 +5203,47 @@ socket.on('state', (data) => {
 
                     const oldKey = old.equipment_id || old.instanceId;
                     const isIdMatch = (newKey && oldKey && String(newKey) === String(oldKey));
-                    const isSlotMatch = (newItem.slot_index === old.slot_index && newItem.id === old.id);
+                    const isSlotMatch = (newItem.slot_index === old.slot_index && String(newItem.id) === String(old.id));
                     return isIdMatch || isSlotMatch;
                 });
 
                 if (oldItem) {
+                    // 1. 強化書など消費アイテムの個数がローカルで減らされている場合は小さい方（減算後）を維持
+                    if (
+                        oldItem.count !== undefined &&
+                        newItem.count !== undefined &&
+                        Number(oldItem.count) < Number(newItem.count)
+                    ) {
+                        newItem.count = Number(oldItem.count);
+                    }
+
+                    // 2. 装備の強化回数が増えている場合はローカルの強化値・回数を維持
+                    const oldSuccess = Number(oldItem.successCount || 0);
+                    const newSuccess = Number(newItem.successCount || 0);
+                    const hasLocalEnhance = (oldSuccess > newSuccess) || (Number(oldItem.failCount || 0) > Number(newItem.failCount || 0));
+
                     const isDataLost = (typeof newItem.totalALLStats === 'undefined' || newItem.totalALLStats === 0);
-                    if (isDataLost && oldItem.totalALLStats > 0) {
+                    if (hasLocalEnhance || (isDataLost && oldItem.totalALLStats > 0)) {
                         const props = [
                             'name', 'displayName', 'imageName', 'atk', 'matk', 'def',
-                            'str', 'dex', 'int', 'luk', 'maxHp', 'maxMp', 
-                            'totalFirstStats', 'totalALLStats'
-                      ];
-                      props.forEach(p => {
-                          if (newItem[p] === undefined || newItem[p] === 0 || newItem[p] === "") {
-                              newItem[p] = oldItem[p];
-                          }
-                      });
-                      if (!newItem.instanceId && oldItem.instanceId) newItem.instanceId = oldItem.instanceId;
-                      if (!newItem.equipment_id && oldItem.equipment_id) newItem.equipment_id = oldItem.equipment_id;
-                      if (!newItem.type && oldItem.type) newItem.type = oldItem.type;
-                      console.log(`🔧 Slot:${newItem.slot_index} (ID:${newKey}) の詳細を救出しました`);
-                  }
-              }
-          });
-      }
+                            'str', 'dex', 'int', 'luk', 'maxHp', 'maxMp',
+                            'successCount', 'failCount', 'totalFirstStats', 'totalALLStats'
+                        ];
+                        props.forEach(p => {
+                            if (hasLocalEnhance && oldItem[p] !== undefined) {
+                                newItem[p] = oldItem[p];
+                            } else if (newItem[p] === undefined || newItem[p] === 0 || newItem[p] === "") {
+                                newItem[p] = oldItem[p];
+                            }
+                        });
+                        if (!newItem.instanceId && oldItem.instanceId) newItem.instanceId = oldItem.instanceId;
+                        if (!newItem.equipment_id && oldItem.equipment_id) newItem.equipment_id = oldItem.equipment_id;
+                        if (!newItem.type && oldItem.type) newItem.type = oldItem.type;
+                        console.log(`🔧 Slot:${newItem.slot_index} (ID:${newKey}) の強化・詳細状態を維持しました`);
+                    }
+                }
+            });
+        }
     }
 
     // -------------------------------------------------------
@@ -5331,6 +5572,53 @@ socket.on('chat', data => {
     setTimeout(() => { others[data.id].chat = chatData; }, 0); 
   }
 });
+
+function appendLocalSystemChat(text) {
+  const msgBox = document.getElementById('msg-box');
+  if (!msgBox) return;
+
+  const messageDiv = document.createElement('div');
+  messageDiv.style.cssText = `
+      display: flex;
+      align-items: baseline;
+      gap: 6px;
+      margin: 3px 0;
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      font-size: 12px;
+      line-height: 1.4;
+      word-break: break-all;
+  `;
+
+  const timeSpan = document.createElement('span');
+  const timeStr = `[${new Date().toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' })}]`;
+  timeSpan.innerText = timeStr;
+  timeSpan.style.cssText = `
+      color: #64748b;
+      font-size: 11px;
+      font-family: monospace;
+      flex-shrink: 0;
+  `;
+
+  const nameSpan = document.createElement('strong');
+  nameSpan.style.cssText = 'color: #ffff99;';
+  nameSpan.innerText = 'System:';
+
+  const textSpan = document.createElement('span');
+  textSpan.style.cssText = 'color: #ffff99;';
+  textSpan.innerText = text;
+
+  messageDiv.appendChild(timeSpan);
+  messageDiv.appendChild(nameSpan);
+  messageDiv.appendChild(textSpan);
+
+  msgBox.appendChild(messageDiv);
+  msgBox.scrollTop = msgBox.scrollHeight;
+
+  while (msgBox.children.length > 100) {
+      msgBox.removeChild(msgBox.firstChild);
+  }
+}
+
 
 // ============================================================
 // :::ON_USER_COUNTS::: 📊 チャンネル人口のリアルタイム同期
@@ -6826,20 +7114,20 @@ function renderOfflineVendingSigns(ctx, frame) {
         }
 
         let baseY;
-        if (shopY > VIEW_CONFIG.groundThreshold) {
-            baseY = VIEW_CONFIG.groundY;
-        } else {
-            let targetPlatformY = shopY;
-            if (typeof platforms !== 'undefined' && Array.isArray(platforms)) {
-                const matchedPlat = platforms.find(p => 
-                    shopX >= p.x && shopX <= p.x + p.w && shopY >= p.y - 70 && shopY <= p.y + 10
-                );
-                if (matchedPlat) {
-                    targetPlatformY = matchedPlat.y;
-                }
-            }
-            baseY = targetPlatformY;
+if (shopY > VIEW_CONFIG.groundThreshold) {
+    baseY = VIEW_CONFIG.groundY - GROUND_LIFT_OFFSET;
+} else {
+    let targetPlatformY = shopY;
+    if (typeof platforms !== 'undefined' && Array.isArray(platforms)) {
+        const matchedPlat = platforms.find(p => 
+            shopX >= p.x && shopX <= p.x + p.w && shopY >= p.y - 70 && shopY <= p.y + 10
+        );
+        if (matchedPlat) {
+            targetPlatformY = matchedPlat.y;
         }
+    }
+    baseY = targetPlatformY;
+}
 
         let cacheKeyName = VENDING_MONSTER_TYPE;
         if (!window._vendingSizeCache[cacheKeyName]) {
@@ -7965,6 +8253,379 @@ socket.on('show_offline_sales_dialog', (data) => {
         isDragging = false;
     };
 });
+
+// ============================================================
+// 🏠 お帰りなさい統合ウィンドウ（不在時売上・お知らせ・ログインボーナス）
+// ============================================================
+function openWelcomeHomeDialog(options = {}) {
+    // 既にあれば重複して作らないようにする
+    if (document.getElementById('welcomeHomeModal')) return;
+
+    const {
+        playerName = '',
+        salesData = null, // { sales: [...], totalEarnings: 0 } または null
+        notices = [], // [{ title, date, body, tag }]
+        loginBonus = null // { day: 1, title: '...', rewardText: '...', claimed: false }
+    } = options;
+
+    const modalBg = document.createElement('div');
+    modalBg.id = 'welcomeHomeModal';
+    modalBg.style.cssText = `
+        position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+        pointer-events: none; z-index: 99999;
+        font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    `;
+
+    const modalBox = document.createElement('div');
+    modalBox.style.cssText = `
+        position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
+        background: #eceff1; color: #1e293b; border: 2px solid #334155; border-radius: 6px;
+        width: 460px; max-width: 92%; max-height: 86vh;
+        box-shadow: 0 20px 50px rgba(0,0,0,0.6), inset 0 1px 0 rgba(255,255,255,0.6);
+        overflow: hidden; z-index: 100000; pointer-events: auto;
+        display: flex; flex-direction: column;
+    `;
+
+    // 👑 ヘッダー（「お帰りなさい！」をメイン表示）
+    const header = document.createElement('div');
+    header.style.cssText = `
+        display: flex; justify-content: space-between; align-items: center;
+        background: linear-gradient(180deg, #384e77 0%, #1a2942 100%);
+        padding: 7px 12px; cursor: move; border-bottom: 1px solid #111827;
+        box-shadow: inset 0 1px 0 rgba(255,255,255,0.2); color: #ffffff;
+        flex-shrink: 0;
+    `;
+
+    const greetingText = playerName
+        ? `お帰りなさい、${playerName}さん！`
+        : `お帰りなさい！`;
+
+    header.innerHTML = `
+        <div style="display: flex; align-items: center; gap: 6px;">
+            <span style="font-size: 14px;">🏠</span>
+            <span style="font-weight: 700; text-shadow: 1px 1px 2px rgba(0,0,0,0.8); font-size: 12.5px; letter-spacing: 0.3px;">
+                ${greetingText}
+            </span>
+        </div>
+        <button id="welcomeHomeCloseX" type="button" aria-label="閉じる" style="
+            background: rgba(15, 23, 42, 0.45); color: #e2e8f0; border: 1px solid rgba(255,255,255,0.25);
+            border-radius: 3px; width: 20px; height: 20px; line-height: 16px;
+            font-size: 13px; font-weight: bold; cursor: pointer; padding: 0;
+        ">&times;</button>
+    `;
+    modalBox.appendChild(header);
+
+    // 🌟 メインコンテンツ部分（スクロール可能）
+    const content = document.createElement('div');
+    content.style.cssText = `
+        padding: 12px; background: #dfe4ea;
+        display: flex; flex-direction: column; gap: 10px;
+        overflow-y: auto;
+    `;
+
+    // ------------------------------------------------------------
+    // 1️⃣ ログインボーナス セクション
+    // ------------------------------------------------------------
+    if (loginBonus) {
+        const bonusCard = document.createElement('div');
+        bonusCard.style.cssText = `
+            background: linear-gradient(180deg, #fffbeb 0%, #fef3c7 100%);
+            border: 1px solid #f59e0b; border-radius: 5px; padding: 9px 10px;
+            box-shadow: inset 0 1px 0 rgba(255,255,255,0.8);
+        `;
+
+        const dayLabel = loginBonus.day ? `${loginBonus.day}日目` : '本日分';
+        const bonusTitle = loginBonus.title || 'ログインボーナス';
+        const rewardText = loginBonus.rewardText || 'ボーナス報酬を獲得しました';
+        const isClaimed = Boolean(loginBonus.claimed);
+
+        bonusCard.innerHTML = `
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+                <span style="font-size: 11px; font-weight: 700; color: #92400e;">
+                    🎁 ${bonusTitle}（${dayLabel}）
+                </span>
+                <span style="
+                    font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 999px;
+                    background: ${isClaimed ? '#d1fae5' : '#fde68a'};
+                    color: ${isClaimed ? '#065f46' : '#92400e'};
+                    border: 1px solid ${isClaimed ? '#6ee7b7' : '#f59e0b'};
+                ">
+                    ${isClaimed ? '受取済み' : 'ログイン特典'}
+                </span>
+            </div>
+            <div style="font-size: 11.5px; font-weight: 700; color: #1e293b;">
+                ✨ ${rewardText}
+            </div>
+        `;
+        content.appendChild(bonusCard);
+    }
+
+    // ------------------------------------------------------------
+    // 2️⃣ お知らせ セクション
+    // ------------------------------------------------------------
+    if (Array.isArray(notices) && notices.length > 0) {
+        const noticeSection = document.createElement('div');
+        noticeSection.style.cssText = `
+            display: flex; flex-direction: column; gap: 5px;
+        `;
+
+        const noticeHeader = document.createElement('div');
+        noticeHeader.innerText = "📢 お知らせ";
+        noticeHeader.style.cssText = "font-size: 11px; font-weight: 700; color: #334155;";
+        noticeSection.appendChild(noticeHeader);
+
+        const noticeList = document.createElement('div');
+        noticeList.style.cssText = `
+            background: #ffffff; padding: 7px 8px; border: 1px solid #94a3b8; border-radius: 4px;
+            max-height: 115px; overflow-y: auto; font-size: 11px; color: #1e293b;
+            box-shadow: inset 0 2px 4px rgba(0,0,0,0.05);
+            display: flex; flex-direction: column; gap: 6px;
+        `;
+
+        notices.forEach((n, idx) => {
+            const row = document.createElement('div');
+            row.style.cssText = `
+                padding-bottom: ${idx < notices.length - 1 ? '6px' : '0'};
+                border-bottom: ${idx < notices.length - 1 ? '1px solid #e2e8f0' : 'none'};
+                line-height: 1.35;
+            `;
+
+            const badge = n.tag
+                ? `<span style="background:#e0f2fe; color:#0369a1; border:1px solid #bae6fd; border-radius:3px; padding:0 4px; font-size:9.5px; font-weight:700; margin-right:5px;">${n.tag}</span>`
+                : '';
+            const dateStr = n.date
+                ? `<span style="color:#64748b; font-size:10px; margin-left:6px;">${n.date}</span>`
+                : '';
+
+            row.innerHTML = `
+                <div style="font-weight: 700; color: #0f172a; margin-bottom: 2px;">
+                    ${badge}${n.title || 'お知らせ'}${dateStr}
+                </div>
+                <div style="color: #475569; font-size: 10.5px; white-space: pre-line;">
+                    ${n.body || ''}
+                </div>
+            `;
+            noticeList.appendChild(row);
+        });
+
+        noticeSection.appendChild(noticeList);
+        content.appendChild(noticeSection);
+    }
+
+    // ------------------------------------------------------------
+    // 3️⃣ 不在時売上 セクション（売上がある場合のみ表示）
+    // ------------------------------------------------------------
+    if (salesData && Array.isArray(salesData.sales) && salesData.sales.length > 0) {
+        const salesSection = document.createElement('div');
+        salesSection.style.cssText = "display: flex; flex-direction: column; gap: 5px;";
+
+        const subtitle = document.createElement('div');
+        subtitle.innerText = "🛒 不在の間に、以下の商品が売れました：";
+        subtitle.style.cssText = "font-size: 11px; color: #475569; font-weight: bold;";
+        salesSection.appendChild(subtitle);
+
+        const listContainer = document.createElement('div');
+        listContainer.style.cssText = `
+            background: #ffffff; padding: 6px; border: 1px solid #94a3b8; border-radius: 4px;
+            max-height: 150px; overflow-y: auto; text-align: left; font-size: 11px; color: #1e293b;
+            box-shadow: inset 0 2px 4px rgba(0,0,0,0.05); display: flex; flex-direction: column; gap: 6px;
+        `;
+
+        salesData.sales.forEach(s => {
+            const itemRow = document.createElement('div');
+            itemRow.style.cssText = `
+                display: flex; align-items: center; gap: 8px;
+                border-bottom: 1px solid #e2e8f0; padding-bottom: 5px; cursor: default;
+            `;
+
+            const iconWrapper = document.createElement('div');
+            iconWrapper.style.cssText = `
+                width: 32px; height: 32px; background: #2d3748; border: 1px solid #718096;
+                border-radius: 4px; display: flex; align-items: center; justify-content: center;
+                flex-shrink: 0; position: relative; overflow: hidden;
+            `;
+
+            const possibleKeys = [
+                s.image_name,
+                s.image,
+                s.display_name,
+                s.itemName,
+                s.item_type,
+                s.item_id
+            ];
+
+            let imgObj = null;
+            let resolvedKey = null;
+
+            if (typeof itemImages !== 'undefined') {
+                for (const key of possibleKeys) {
+                    if (!key) continue;
+                    const found = itemImages[key];
+                    if (found) {
+                        imgObj = found;
+                        resolvedKey = key;
+                        break;
+                    }
+                }
+            }
+
+            if (imgObj && imgObj.complete && imgObj.naturalWidth > 0) {
+                const img = document.createElement("img");
+                img.src = imgObj.src;
+                img.style.cssText = `
+                    width: 28px; height: 28px; object-fit: contain;
+                    image-rendering: -webkit-optimize-contrast;
+                    image-rendering: crisp-edges;
+                    image-rendering: pixelated;
+                `;
+                iconWrapper.appendChild(img);
+            } else {
+                const span = document.createElement("span");
+                span.style.cssText = "font-size: 9px; color: #cbd5e1;";
+                span.textContent = "📦";
+                iconWrapper.appendChild(span);
+            }
+
+            itemRow.appendChild(iconWrapper);
+
+            let formattedTime = "";
+            if (s.created_at) {
+                try {
+                    const dateObj = new Date(s.created_at);
+                    if (!isNaN(dateObj.getTime())) {
+                        const month = String(dateObj.getMonth() + 1).padStart(2, '0');
+                        const day = String(dateObj.getDate()).padStart(2, '0');
+                        const hours = String(dateObj.getHours()).padStart(2, '0');
+                        const minutes = String(dateObj.getMinutes()).padStart(2, '0');
+                        formattedTime = `<span style="color: #64748b; font-size: 10px;">🕒 ${month}/${day} ${hours}:${minutes}</span>`;
+                    }
+                } catch (e) {}
+            }
+
+            const textInfo = document.createElement('div');
+            textInfo.style.cssText = "flex-grow: 1; line-height: 1.3;";
+            textInfo.innerHTML = `
+                <div style="display: flex; justify-content: space-between; align-items: center;">
+                    <span>👤 <b>${s.buyerName}</b></span>
+                    ${formattedTime}
+                </div>
+                📦 <b>${s.itemName} x${s.quantity}</b> を <span style="color: #b45309; font-weight: bold;">${Number(s.totalPrice || 0).toLocaleString()}コイン</span> で購入
+            `;
+            itemRow.appendChild(textInfo);
+
+            itemRow.onmouseenter = () => {
+                if (typeof activeHoverEquipment !== 'undefined') {
+                    activeHoverEquipment = {
+                        ...s,
+                        image: resolvedKey || s.itemName,
+                        name: s.itemName,
+                        count: s.quantity || 1
+                    };
+                }
+            };
+
+            itemRow.onmouseleave = () => {
+                if (typeof activeHoverEquipment !== 'undefined') {
+                    activeHoverEquipment = null;
+                }
+            };
+
+            listContainer.appendChild(itemRow);
+        });
+
+        salesSection.appendChild(listContainer);
+
+        const totalDiv = document.createElement('div');
+        totalDiv.style.cssText = "font-size: 12px; font-weight: bold; color: #047857; background: #f0fdf4; border: 1px solid #bbf7d0; padding: 6px; border-radius: 4px; text-align: center;";
+        totalDiv.innerText = `💰 総売上: +${Number(salesData.totalEarnings || 0).toLocaleString()} コイン`;
+        salesSection.appendChild(totalDiv);
+
+        content.appendChild(salesSection);
+    }
+
+    // ------------------------------------------------------------
+    // 4️⃣ 確認ボタン
+    // ------------------------------------------------------------
+    const okBtn = document.createElement('button');
+    okBtn.innerText = "確認する";
+    okBtn.style.cssText = `
+        width: 100%; padding: 7px; font-size: 12px; font-weight: bold; cursor: pointer;
+        background: linear-gradient(180deg, #fbbf24 0%, #f59e0b 50%, #d97706 100%);
+        color: #ffffff; border: 1px solid #b45309; border-radius: 4px;
+        box-shadow: 0 2px 4px rgba(0,0,0,0.2), inset 0 1px 0 rgba(255,255,255,0.4);
+        text-shadow: 0 1px 1px rgba(0,0,0,0.3); transition: all 0.15s; flex-shrink: 0;
+    `;
+
+    const closeModal = () => {
+        if (typeof activeHoverEquipment !== 'undefined') {
+            activeHoverEquipment = null;
+        }
+        modalBg.remove();
+    };
+
+    okBtn.onclick = closeModal;
+    header.querySelector('#welcomeHomeCloseX').onclick = closeModal;
+    content.appendChild(okBtn);
+
+    modalBox.appendChild(content);
+    modalBg.appendChild(modalBox);
+    document.body.appendChild(modalBg);
+
+    // 🖱️ ドラッグ移動ロジック
+    let isDragging = false;
+    let startX, startY;
+
+    header.onmousedown = (e) => {
+        if (e.target && e.target.id === 'welcomeHomeCloseX') return;
+        isDragging = true;
+        const rect = modalBox.getBoundingClientRect();
+        modalBox.style.transform = 'none';
+        modalBox.style.left = `${rect.left}px`;
+        modalBox.style.top = `${rect.top}px`;
+
+        startX = e.clientX - rect.left;
+        startY = e.clientY - rect.top;
+        e.preventDefault();
+    };
+
+    document.onmousemove = (e) => {
+        if (!isDragging) return;
+        modalBox.style.left = `${e.clientX - startX}px`;
+        modalBox.style.top = `${e.clientY - startY}px`;
+    };
+
+    document.onmouseup = () => {
+        isDragging = false;
+    };
+}
+
+let hasShownWelcomeHomeAfterLoading = false;
+
+function triggerWelcomeHomeOnAccess() {
+    openWelcomeHomeDialog({
+        loginBonus: {
+            day: 3,
+            title: 'デイリーログインボーナス',
+            rewardText: '500 コイン / 回復ポーション x3',
+            claimed: false
+        },
+        notices: [
+            {
+                tag: '更新',
+                title: '露店＆マップ表示を調整しました',
+                date: '2026/12/09',
+                body: '地面の高さ調整とUIホバー時の表示改善を行いました。'
+            }
+        ]
+    });
+}
+
+// ローディング完了時に呼び出す（1回のアクセスにつき1度だけ表示）
+function showWelcomeHomeAfterLoading() {
+    if (hasShownWelcomeHomeAfterLoading) return;
+    hasShownWelcomeHomeAfterLoading = true;
+    triggerWelcomeHomeOnAccess();
+}
 
 // ============================================================
 // :::UPDATE_USER_MONEY_DISPLAY::: 🪙 ショップ閲覧画面の所持金を最新に更新する
@@ -13062,9 +13723,16 @@ socket.on('login_data', (data) => {
                 setTimeout(() => {
                     loadingCover.style.display = 'none';
                     loadingCover.style.opacity = '1';
+
+                    // ローディング画面が非表示になった後に「お帰りなさい」ウィンドウを表示
+                    if (window.isGameStarted && typeof showWelcomeHomeAfterLoading === 'function') {
+                        showWelcomeHomeAfterLoading();
+                    }
                 }, 300);
             }, 50);
         });
+    } else if (window.isGameStarted && typeof showWelcomeHomeAfterLoading === 'function') {
+        showWelcomeHomeAfterLoading();
     }
 
     // ==========================================
@@ -13427,14 +14095,18 @@ const closeBtn = document.getElementById('close-photo-window');
 const photoWindow = document.getElementById('photo-window');
 
 // 開く
-openBtn.addEventListener('click', () => {
-  photoWindow.style.display = 'flex';
-});
+if (openBtn && photoWindow) {
+  openBtn.addEventListener('click', () => {
+    photoWindow.style.display = 'flex';
+  });
+}
 
 // 閉じる
-closeBtn.addEventListener('click', () => {
-  photoWindow.style.display = 'none';
-});
+if (closeBtn && photoWindow) {
+  closeBtn.addEventListener('click', () => {
+    photoWindow.style.display = 'none';
+  });
+}
 
 const photoList = document.getElementById('photo-list');
 const testPickupBtn = document.getElementById('test-pickup-btn');
@@ -13442,7 +14114,10 @@ const testPickupBtn = document.getElementById('test-pickup-btn');
 // ダミーのBase64画像（テスト用の小さな赤い画像）
 const dummyBase64 = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mP8z8AARQwirkG8G2gAAI2uB/1h2P8AAAAASUVORK5CYII=';
 
-// ★ここからステップ3の追加分
+// 拾った写真を保持する配列（renderPhotoList からも参照可能にする）
+window.collectedPhotos = Array.isArray(window.collectedPhotos) ? window.collectedPhotos : [];
+window.clientPhotoPool = Array.isArray(window.clientPhotoPool) ? window.clientPhotoPool : [];
+
 const previewOverlay = document.getElementById('photo-preview-overlay');
 const previewImg = document.getElementById('photo-preview-img');
 const closePreviewBtn = document.getElementById('close-preview-btn');
@@ -13459,14 +14134,13 @@ function normalizePhotoSrc(rawSrc) {
     return imageSrc;
   }
 
-  // 🌟 Base64データの整形・クリーニング
-  // 1. 改行やタブなどの不要な制御文字を完全に削除
+  // 1. 改行やタブなどの不要な制御文字を削除
   imageSrc = imageSrc.replace(/[\r\n\t]+/g, '');
 
-  // 2. URLエンコードなどでスペースになってしまった部分を Base64 の '+' に復元
+  // 2. スペースを Base64 の '+' に復元
   imageSrc = imageSrc.replace(/ /g, '+');
 
-  // 3. "data:image/..." のプレフィックスがない場合は自動で付与する
+  // 3. "data:image/..." プレフィックスがない場合は付与
   if (!imageSrc.startsWith('data:image/')) {
     imageSrc = 'data:image/png;base64,' + imageSrc;
   }
@@ -13474,173 +14148,193 @@ function normalizePhotoSrc(rawSrc) {
   return imageSrc;
 }
 
-// 拾った写真をウィンドウに追加する関数
-function addPickedPhoto(base64Data) {
-  const normalizedSrc = normalizePhotoSrc(base64Data);
-  if (!normalizedSrc) {
-    console.warn('空の画像データをスキップしました');
+// #photo-list の DOM を現在の window.collectedPhotos に合わせて描画する
+function renderPhotoList() {
+  if (!photoList) return;
+
+  photoList.innerHTML = '';
+
+  if (!Array.isArray(window.collectedPhotos) || window.collectedPhotos.length === 0) {
+    const p = document.createElement('p');
+    p.style.color = '#888';
+    p.style.fontSize = '12px';
+    p.textContent = 'まだ写真がありません';
+    photoList.appendChild(p);
     return;
   }
 
-  // 最初の「まだ写真がありません」という文字があれば消す
-  const emptyMsg = photoList.querySelector('p');
-  if (emptyMsg) {
-    emptyMsg.remove();
-  }
+  window.collectedPhotos.forEach((photoObj, idx) => {
+    const src = typeof photoObj === 'string' ? photoObj : (photoObj && photoObj.src ? photoObj.src : '');
+    if (!src) return;
 
-  // imgタグを作ってBase64をセットし、ウィンドウの中に追加する
-  const img = document.createElement('img');
-  img.className = 'photo-item';
+    const img = document.createElement('img');
+    img.className = 'photo-item';
+    img.alt = (photoObj && photoObj.name) ? photoObj.name : `拾った写真 ${idx + 1}`;
 
-  // 読み込み失敗時（Data URL decoding failed 等）はサムネイルを消してログを出す
-  img.addEventListener('error', () => {
-    console.warn('画像データの読み込みに失敗したためスキップしました:', normalizedSrc.slice(0, 80));
-    img.remove();
-    if (photoList.children.length === 0) {
-      const p = document.createElement('p');
-      p.style.color = '#888';
-      p.style.fontSize = '12px';
-      p.textContent = 'まだ写真がありません';
-      photoList.appendChild(p);
-    }
+    img.addEventListener('error', () => {
+      console.warn('画像データの読み込みに失敗したため削除しました:', src.slice(0, 80));
+      window.collectedPhotos = window.collectedPhotos.filter((_, i) => i !== idx);
+      renderPhotoList();
+    });
+
+    img.src = src;
+
+    img.addEventListener('click', () => {
+      if (previewImg && previewOverlay) {
+        previewImg.src = src;
+        previewOverlay.style.display = 'flex';
+      }
+    });
+
+    photoList.appendChild(img);
   });
-
-  img.src = normalizedSrc;
-
-  // サムネイルをクリックしたら拡大表示する
-  img.addEventListener('click', () => {
-    previewImg.src = normalizedSrc;
-    previewOverlay.style.display = 'flex';
-  });
-
-  photoList.appendChild(img);
 }
 
-// 拡大画面を閉じる（「閉じる」ボタン、または背景クリックで閉じる）
-closePreviewBtn.addEventListener('click', () => {
-  previewOverlay.style.display = 'none';
-  previewImg.src = '';
-});
+// 拾った写真を状態とウィンドウに追加する関数
+function addPickedPhoto(base64Data, meta = {}) {
+  const normalizedSrc = normalizePhotoSrc(base64Data);
+  if (!normalizedSrc) {
+    console.warn('空の画像データをスキップしました');
+    return false;
+  }
 
-previewOverlay.addEventListener('click', (e) => {
-  if (e.target === previewOverlay) {
+  window.collectedPhotos.push({
+    photo_id: meta.photo_id || null,
+    name: meta.name || '拾った写真',
+    src: normalizedSrc,
+    pickedAt: Date.now()
+  });
+
+  renderPhotoList();
+  return true;
+}
+
+// 拡大画面を閉じる
+if (closePreviewBtn && previewOverlay && previewImg) {
+  closePreviewBtn.addEventListener('click', () => {
     previewOverlay.style.display = 'none';
     previewImg.src = '';
-  }
-});
+  });
 
-// テストボタンを押したら1枚追加する
-testPickupBtn.addEventListener('click', () => {
-  //addPickedPhoto(dummyBase64);
-  requestPhotosFromServer();
-});
+  previewOverlay.addEventListener('click', (e) => {
+    if (e.target === previewOverlay) {
+      previewOverlay.style.display = 'none';
+      previewImg.src = '';
+    }
+  });
+}
 
-// サーバーへ写真データを要求する（必要なタイミングで呼ぶ）
+// テストボタンを押したら写真データを要求（またはダミー追加）
+if (testPickupBtn) {
+  testPickupBtn.addEventListener('click', () => {
+    if (typeof socket !== 'undefined' && socket && socket.connected) {
+      requestPhotosFromServer();
+    } else {
+      addPickedPhoto(dummyBase64, { name: 'テスト写真' });
+    }
+  });
+}
+
+// サーバーへ写真データを要求する
 function requestPhotosFromServer() {
-  if (typeof socket !== 'undefined') {
+  if (typeof socket !== 'undefined' && socket) {
     console.log('写真データを要求します');
     socket.emit('request_photo_data');
   }
 }
 
-// サーバーから写真データが届いたときの処理
-/*
-if (typeof socket !== 'undefined') {
-  socket.on('receive_photo_data', (data) => {
-    const photos = (data && data.photos) ? data.photos : [];
-    console.log('受信した写真件数:', photos.length);
+// 📷 写真ドロップを拾ったときのコレクション追加処理
+function collectDroppedPhoto(item) {
+  if (!item) return false;
 
-    // photo_src が入っている写真だけを絞る
-    const validPhotos = photos.filter(p => typeof p.photo_src === 'string' && p.photo_src.trim() !== '');
-    if (validPhotos.length === 0) {
-      console.log('表示できる画像データがありませんでした');
+  const isPhoto =
+    item.type === 'photo_drop' ||
+    item.isPhoto === true ||
+    item.category === 'photo';
+
+  if (!isPhoto) return false;
+
+  let src = (item.photo_src || item.photoSrc || '').trim();
+
+  if (!src && Array.isArray(window.clientPhotoPool) && window.clientPhotoPool.length > 0) {
+    const validPool = window.clientPhotoPool.filter(
+      p => p && typeof p.photo_src === 'string' && p.photo_src.trim() !== ''
+    );
+    if (validPool.length > 0) {
+      const picked = validPool[Math.floor(Math.random() * validPool.length)];
+      src = picked.photo_src.trim();
+    }
+  }
+
+  if (!src) {
+    console.warn('⚠️ [PICKUP_PHOTO] 追加できる photo_src がありません:', item);
+    return false;
+  }
+
+  const normalizedSrc = normalizePhotoSrc(src);
+  if (!normalizedSrc) return false;
+
+  const now = Date.now();
+  window._lastCollectedPhoto = window._lastCollectedPhoto || { src: '', time: 0 };
+  if (
+    window._lastCollectedPhoto.src === normalizedSrc &&
+    (now - window._lastCollectedPhoto.time) < 300
+  ) {
+    return false;
+  }
+  window._lastCollectedPhoto = { src: normalizedSrc, time: now };
+
+  const added = addPickedPhoto(normalizedSrc, {
+    photo_id: item.photo_id || null,
+    name: item.name || '拾った写真'
+  });
+
+  if (added) {
+    console.log('✅ [PICKUP_PHOTO] 拾った写真に追加しました:', normalizedSrc.slice(0, 80));
+  }
+  return added;
+}
+
+// Socket.IO イベント登録（重複防止）
+if (typeof socket !== 'undefined' && socket && !socket._photoHandlersBound) {
+  socket._photoHandlersBound = true;
+
+  socket.on('receive_photo_data', (data) => {
+    const photos = (data && Array.isArray(data.photos)) ? data.photos : [];
+    const validPhotos = photos.filter(p => p && typeof p.photo_src === 'string' && p.photo_src.trim() !== '');
+    window.clientPhotoPool = validPhotos;
+    console.log('受信した写真件数:', validPhotos.length);
+
+    if (validPhotos.length > 0 && window._pendingPhotoPickup) {
+      window._pendingPhotoPickup = false;
+      const picked = validPhotos[Math.floor(Math.random() * validPhotos.length)];
+      collectDroppedPhoto({
+        type: 'photo_drop',
+        isPhoto: true,
+        photo_id: picked.photo_id || null,
+        name: picked.photo_name || picked.name || '拾った写真',
+        photo_src: picked.photo_src
+      });
+    }
+  });
+
+  socket.on('pickup_photo', (data) => {
+    const hasSrc = Boolean(data && typeof data.photo_src === 'string' && data.photo_src.trim() !== '');
+    if (!hasSrc && (!Array.isArray(window.clientPhotoPool) || window.clientPhotoPool.length === 0)) {
+      window._pendingPhotoPickup = true;
+      requestPhotosFromServer();
       return;
     }
 
-    // まずはテストとして「ランダムに1枚」拾ったことにしてウィンドウに追加
-    const picked = validPhotos[Math.floor(Math.random() * validPhotos.length)];
-    addPickedPhoto(picked.photo_src);
-  });
-}
-*/
-
-// サーバーから「地面の写真ドロップを拾った」合図が来たときの処理
-if (typeof socket !== 'undefined') {
-  socket.on('pickup_photo', (data) => {
-    if (data && data.photo_src) {
-      addPickedPhoto(data.photo_src);
-    } else {
-      requestPhotosFromServer();
-    }
-  });
-}
-
-// 📷 写真ドロップを拾ったときのコレクション追加処理
-function collectDroppedPhoto(item) {
-    if (!item) return false;
-
-    const isPhoto =
-        item.type === 'photo_drop' ||
-        item.isPhoto === true ||
-        item.category === 'photo';
-
-    if (!isPhoto) return false;
-
-    let src = (item.photo_src || item.photoSrc || '').trim();
-
-    if (!src && Array.isArray(window.clientPhotoPool) && window.clientPhotoPool.length > 0) {
-        const validPool = window.clientPhotoPool.filter(
-            p => p && typeof p.photo_src === 'string' && p.photo_src.trim() !== ''
-        );
-        if (validPool.length > 0) {
-            const picked = validPool[Math.floor(Math.random() * validPool.length)];
-            src = picked.photo_src.trim();
-        }
-    }
-
-    if (!src) {
-        console.warn('⚠️ [PICKUP_PHOTO] 追加できる photo_src がありません:', item);
-        return false;
-    }
-
-    const normalizedSrc = (typeof normalizePhotoSrc === 'function')
-        ? normalizePhotoSrc(src)
-        : src;
-
-    const now = Date.now();
-    window._lastCollectedPhoto = window._lastCollectedPhoto || { src: '', time: 0 };
-    if (
-        window._lastCollectedPhoto.src === normalizedSrc &&
-        (now - window._lastCollectedPhoto.time) < 300
-    ) {
-        return false;
-    }
-    window._lastCollectedPhoto = { src: normalizedSrc, time: now };
-
-    if (typeof renderPhotoList === 'function') {
-        renderPhotoList();
-    }
-
-    console.log('✅ [PICKUP_PHOTO] 拾った写真に追加しました:', String(normalizedSrc).slice(0, 80));
-    return true;
-}
-
-if (typeof socket !== 'undefined' && socket && !socket._pickupPhotoBound) {
-    socket._pickupPhotoBound = true;
-    socket.on('pickup_photo', (data) => {
-        if (typeof collectDroppedPhoto === 'function') {
-            collectDroppedPhoto({
-                type: 'photo_drop',
-                isPhoto: true,
-                photo_id: data && data.photo_id ? data.photo_id : null,
-                name: data && data.photo_name ? data.photo_name : '拾った写真',
-                photo_src: data && data.photo_src ? data.photo_src : ''
-            });
-        } else if (typeof addPickedPhoto === 'function' && data && data.photo_src) {
-            addPickedPhoto(data.photo_src);
-            if (typeof renderPhotoList === 'function') {
-                renderPhotoList();
-            }
-        }
+    collectDroppedPhoto({
+      type: 'photo_drop',
+      isPhoto: true,
+      photo_id: data && data.photo_id ? data.photo_id : null,
+      name: data && data.photo_name ? data.photo_name : '拾った写真',
+      photo_src: data && data.photo_src ? data.photo_src : ''
     });
+  });
 }
+
+// 初期表示
+renderPhotoList();

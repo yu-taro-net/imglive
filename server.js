@@ -5568,6 +5568,224 @@ socket.on('request_respawn', () => {
     }
 });
 
+socket.on('enhance_equip', async (payload) => {
+    try {
+        if (!payload) return;
+
+        const {
+            isDestroyed,
+            remainingScrollCount,
+            scrollSlotIndex,
+            scrollDbId,
+            updatedItem
+        } = payload;
+
+        const player = players && players[socket.id];
+        const rawUserId =
+            (player && (player.userId ?? player.user_id ?? player.id)) ??
+            (socket && (socket.userId ?? socket.user_id ?? socket.user?.id ?? socket.user?.userId)) ??
+            null;
+        const parsedUserId = Number(rawUserId);
+        const hasValidUserId = rawUserId !== null && rawUserId !== undefined && rawUserId !== '' && Number.isFinite(parsedUserId);
+
+        // 1. 強化書（id: 2000001）の user_inventory.quantity を更新または削除
+        const nextQty = Number(remainingScrollCount ?? 0);
+        if (scrollDbId && Number.isFinite(Number(scrollDbId))) {
+            if (nextQty > 0) {
+                await pool.query(
+                    'UPDATE user_inventory SET quantity = ? WHERE id = ?',
+                    [nextQty, Number(scrollDbId)]
+                );
+            } else {
+                await pool.query(
+                    'DELETE FROM user_inventory WHERE id = ?',
+                    [Number(scrollDbId)]
+                );
+            }
+        } else if (hasValidUserId && scrollSlotIndex !== undefined && Number(scrollSlotIndex) !== -1) {
+            if (nextQty > 0) {
+                await pool.query(
+                    "UPDATE user_inventory SET quantity = ? WHERE user_id = ? AND slot_index = ? AND item_id = '2000001'",
+                    [nextQty, parsedUserId, Number(scrollSlotIndex)]
+                );
+            } else {
+                await pool.query(
+                    "DELETE FROM user_inventory WHERE user_id = ? AND slot_index = ? AND item_id = '2000001'",
+                    [parsedUserId, Number(scrollSlotIndex)]
+                );
+            }
+        }
+
+        // 2. 対象装備の equipment_instances.id を特定
+        // ※ updatedItem は消滅時 null になるため、payload.equipmentId / payload.instanceId / player.inventory も参照する
+        let equipInstanceId =
+            (updatedItem && (updatedItem.equipment_id || updatedItem.equipmentId)) ||
+            payload.equipmentId ||
+            null;
+
+        const targetSlotIdx =
+            (updatedItem && updatedItem.slot_index !== undefined && updatedItem.slot_index !== null)
+                ? Number(updatedItem.slot_index)
+                : ((payload.targetIndex !== undefined && payload.targetIndex !== null && Number(payload.targetIndex) !== -1)
+                    ? Number(payload.targetIndex)
+                    : null);
+
+        // サーバー側メモリ（player.inventory）から装備中のアイテムや対象スロットから equipment_id を探す
+        if (!equipInstanceId && player && Array.isArray(player.inventory)) {
+            const memEquip = player.inventory.find((it) => {
+                if (!it || typeof it !== 'object') return false;
+                if (targetSlotIdx !== null && Number(it.slot_index) === targetSlotIdx && it.equipment_id) return true;
+                if (it.isEquipped && it.equipment_id) return true;
+                return false;
+            });
+            if (memEquip && memEquip.equipment_id) {
+                equipInstanceId = Number(memEquip.equipment_id);
+            }
+        }
+
+        // 未取得なら user_inventory.id（db_id）または instanceId から equipment_id を逆引き
+        if (!equipInstanceId) {
+            const candidateInvId = (updatedItem && updatedItem.db_id) || payload.instanceId || null;
+            if (candidateInvId && Number.isFinite(Number(candidateInvId))) {
+                const [invRows] = await pool.query(
+                    'SELECT equipment_id FROM user_inventory WHERE id = ? AND equipment_id IS NOT NULL LIMIT 1',
+                    [Number(candidateInvId)]
+                );
+                if (invRows && invRows[0] && invRows[0].equipment_id) {
+                    equipInstanceId = Number(invRows[0].equipment_id);
+                }
+            }
+        }
+
+        // hasValidUserId かつ targetSlotIdx が有効な場合のみ user_id で逆引き（NaN 防止）
+        if (!equipInstanceId && hasValidUserId && targetSlotIdx !== null && Number.isFinite(targetSlotIdx)) {
+            const [rows] = await pool.query(
+                'SELECT equipment_id FROM user_inventory WHERE user_id = ? AND slot_index = ? AND equipment_id IS NOT NULL LIMIT 1',
+                [parsedUserId, targetSlotIdx]
+            );
+            if (rows && rows[0] && rows[0].equipment_id) {
+                equipInstanceId = Number(rows[0].equipment_id);
+            }
+        }
+
+        const parsedEquipId = (equipInstanceId !== null && equipInstanceId !== undefined) ? Number(equipInstanceId) : null;
+        const hasValidEquipId = parsedEquipId !== null && Number.isFinite(parsedEquipId) && parsedEquipId > 0;
+
+        if (isDestroyed) {
+            if (hasValidEquipId) {
+                await pool.query(
+                    'DELETE FROM user_inventory WHERE equipment_id = ?',
+                    [parsedEquipId]
+                );
+                const [delEqRes] = await pool.query(
+                    'DELETE FROM equipment_instances WHERE id = ?',
+                    [parsedEquipId]
+                );
+                console.log(`[enhance_equip] 装備消滅 equipment_instances id=${parsedEquipId} 削除 rows=${delEqRes?.affectedRows ?? '?'}`);
+            } else if (hasValidUserId && targetSlotIdx !== null && Number.isFinite(targetSlotIdx)) {
+                await pool.query(
+                    'DELETE FROM user_inventory WHERE user_id = ? AND slot_index = ? AND equipment_id IS NOT NULL',
+                    [parsedUserId, targetSlotIdx]
+                );
+                console.log(`[enhance_equip] 装備消滅 user_id=${parsedUserId} slot_index=${targetSlotIdx} 削除`);
+            } else {
+                console.warn('[enhance_equip] 消滅対象を特定できませんでした:', { payload, rawUserId, equipInstanceId });
+            }
+        } else if (updatedItem && hasValidEquipId) {
+            const nextAtk = Number(updatedItem.atk || 0);
+            const nextStr = Number(updatedItem.str || 0);
+            const nextDef = Number(updatedItem.def || 0);
+            const nextSuccessCount = Number(updatedItem.successCount || 0);
+            const nextFailCount = Number(updatedItem.failCount || 0);
+
+            const [[currentRow]] = await pool.query(
+                'SELECT totalUpgrade, totalALLStats FROM equipment_instances WHERE id = ?',
+                [parsedEquipId]
+            );
+            const nextTotalUpgrade =
+                updatedItem.totalUpgrade !== undefined
+                    ? Number(updatedItem.totalUpgrade)
+                    : Number(currentRow?.totalUpgrade ?? 7);
+
+            const bonusSum =
+                Number(payload.statBonus?.atk || 0) +
+                Number(payload.statBonus?.str || 0) +
+                Number(payload.statBonus?.def || 0);
+            const nextTotalAllStats =
+                updatedItem.totalALLStats !== undefined
+                    ? Number(updatedItem.totalALLStats)
+                    : Number(currentRow?.totalALLStats || 0) + (payload.isSuccess ? bonusSum : 0);
+
+            const [updRes] = await pool.query(
+                `UPDATE equipment_instances
+                 SET atk = ?,
+                     str = ?,
+                     def = ?,
+                     successCount = ?,
+                     failCount = ?,
+                     totalUpgrade = ?,
+                     totalALLStats = ?
+                 WHERE id = ?`,
+                [
+                    nextAtk,
+                    nextStr,
+                    nextDef,
+                    nextSuccessCount,
+                    nextFailCount,
+                    nextTotalUpgrade,
+                    nextTotalAllStats,
+                    parsedEquipId
+                ]
+            );
+            console.log(`[enhance_equip] equipment_instances id=${parsedEquipId} 更新 rows=${updRes?.affectedRows ?? '?'}`);
+        } else {
+            console.warn('[enhance_equip] equipInstanceId を特定できませんでした:', { payload, equipInstanceId });
+        }
+
+        // 3. サーバー側メモリ上のプレイヤーインベントリも最新化
+        if (player && Array.isArray(player.inventory)) {
+            player.inventory.forEach((item, idx) => {
+                if (!item) return;
+
+                const isScrollMatch =
+                    (scrollDbId && Number(item.db_id || item.id) === Number(scrollDbId)) ||
+                    (scrollSlotIndex !== undefined && Number(item.slot_index) === Number(scrollSlotIndex) && String(item.item_id || item.id) === '2000001');
+
+                if (isScrollMatch) {
+                    if (nextQty > 0) {
+                        item.count = nextQty;
+                        item.quantity = nextQty;
+                    } else {
+                        player.inventory[idx] = null;
+                    }
+                }
+
+                const isEquipMatch =
+                    hasValidEquipId &&
+                    Number(item.equipment_id || item.equipmentId) === parsedEquipId;
+
+                if (isEquipMatch) {
+                    if (isDestroyed) {
+                        player.inventory[idx] = null;
+                    } else if (updatedItem) {
+                        item.atk = Number(updatedItem.atk || 0);
+                        item.str = Number(updatedItem.str || 0);
+                        item.def = Number(updatedItem.def || 0);
+                        item.successCount = Number(updatedItem.successCount || 0);
+                        item.failCount = Number(updatedItem.failCount || 0);
+                        if (updatedItem.totalUpgrade !== undefined) {
+                            item.totalUpgrade = Number(updatedItem.totalUpgrade);
+                        }
+                        item.totalALLStats = Number(updatedItem.totalALLStats ?? item.totalALLStats ?? 0);
+                    }
+                }
+            });
+        }
+    } catch (err) {
+        console.error('[enhance_equip] 永続更新エラー:', err);
+    }
+});
+
 // ============================================================
 // :::EQUIP_TOGGLE::: 🛡️ 装備品の着脱（同種装備の自動付け替え処理対応）
 // ============================================================
@@ -5668,9 +5886,6 @@ socket.on('equipItem', async (data) => {
         });
 
         // 💡 基礎HP・MPのベース値
-        // 🌟 修正：ログイン時に設定された player.baseMaxHp を最優先で使い、
-        // もし未定義の場合は正しいベースである 240 を基準にする
-        // 💡 基礎HP・MPのベース値
         // 🌟 修正：もし player.baseMaxHp が未定義なら、DBから直接ユーザーの max_hp を取得して復旧する
         if (player.baseMaxHp === undefined) {
             try {
@@ -5688,7 +5903,7 @@ socket.on('equipItem', async (data) => {
         }
         const baseMaxHp = player.baseMaxHp;
         const baseMaxMp = player.baseMaxMp || 50;
-		
+
         // ==========================================
         // 🐛 デバッグログ：装備着脱時の値チェック（値が確定したあとに表示）
         // ==========================================
@@ -5707,7 +5922,7 @@ socket.on('equipItem', async (data) => {
         player.str = baseStr + totalStr;
         player.dex = baseDex + totalDex;
         player.luk = baseLuk + totalLuk;
-        
+
         // 🌟 HPとMPの最終値を算出してプレイヤーオブジェクトに格納
         player.maxHp = baseMaxHp + totalMaxHp;
         player.maxMp = baseMaxMp + totalMaxMp;
@@ -5727,10 +5942,10 @@ socket.on('equipItem', async (data) => {
             );
             console.log(`[DB Sync] スロット ${slotIndex} (DB行ID: ${item.db_id}) の装備状態を ${item.isEquipped ? 1 : 0} に更新しました。`);
         }
-        
+
         // 🔄 クライアントへ最新のインベントリとステータスを送信
         socket.emit('inventory_update', player.inventory);
-        
+
         // クライアント側へ合計値と内訳を一斉送信
         socket.emit('player_status_update', {
             atk: player.atk, baseAtk: baseAtk, weaponAtk: totalWeaponAtk,
@@ -5741,6 +5956,19 @@ socket.on('equipItem', async (data) => {
             maxMp: player.maxMp, baseMaxMp: baseMaxMp, bonusMaxMp: totalMaxMp,
             hp: player.hp
         });
+
+        // 🌟 チャンネルを問わず他ユーザー視点にも装備変更を反映させる
+        const equippedOnly = player.inventory.filter(inv => inv && (inv.isEquipped === true || inv.is_equipped === 1));
+        const otherUpdatePayload = {
+            playerId: player.id || socket.id,
+            socketId: socket.id,
+            dbId: player.dbId || null,
+            channel: player.channel || null,
+            inventory: player.inventory,
+            equipment: equippedOnly
+        };
+
+        socket.broadcast.emit('other_player_equip_update', otherUpdatePayload);
 
     } catch (e) {
         console.error(`❌ equipItemエラー: ${e.message}`);
@@ -10528,12 +10756,19 @@ async function handlePickup(socket) {
             // ============================================================
             const isPhotoDrop = removedItem.type === 'photo_drop' || removedItem.isPhoto === true;
             if (isPhotoDrop) {
+                const resolvedPhotoSrc = removedItem.photo_src || removedItem.photoSrc || '';
                 if (typeof lastPickedItems !== 'undefined') {
                     lastPickedItems.push({
+                        id: removedItem.id,
                         type: removedItem.type,
+                        isPhoto: true,
+                        category: 'photo',
+                        photo_id: removedItem.photo_id || null,
+                        photo_src: resolvedPhotoSrc,
+                        photoSrc: resolvedPhotoSrc,
                         name: removedItem.name || '拾った写真',
-                        iconUrl: removedItem.iconUrl || removedItem.icon_url || null,
-                        icon_url: removedItem.iconUrl || removedItem.icon_url || null,
+                        iconUrl: removedItem.iconUrl || removedItem.icon_url || resolvedPhotoSrc || null,
+                        icon_url: removedItem.iconUrl || removedItem.icon_url || resolvedPhotoSrc || null,
                         x: (removedItem.x && removedItem.x !== 0) ? removedItem.x : player.x,
                         y: (removedItem.y && removedItem.y !== 0) ? removedItem.y : player.y,
                         pickerId: socket.id,
@@ -10545,7 +10780,7 @@ async function handlePickup(socket) {
                 socket.emit('pickup_photo', {
                     photo_id: removedItem.photo_id || null,
                     photo_name: removedItem.name || '拾った写真',
-                    photo_src: removedItem.photo_src || ''
+                    photo_src: resolvedPhotoSrc
                 });
                 socket.emit('chat', {
                     id: 'SYSTEM_LOG',
@@ -10556,6 +10791,7 @@ async function handlePickup(socket) {
                 if (typeof sendState === 'function') sendState();
                 return;
             }
+
 
             // ============================================================
             // 🌟 モンスターカード専用の処理（完全防御型セーフガード）
@@ -11169,7 +11405,8 @@ async function loadUserInventory(userId) {
             i.slot_index, i.item_type, i.item_id, i.quantity, i.is_equipped, i.equipment_id,
             e.name, e.display_name, e.image_name, e.atk, e.matk, e.def, 
             e.str, e.dex, e.\`int\`, e.luk, e.maxHp, e.maxMp,
-            e.lv, 
+            e.lv,
+            e.totalUpgrade, e.successCount, e.failCount,
             e.totalFirstStats, e.totalALLStats
         FROM user_inventory i
         LEFT JOIN equipment_instances e ON i.equipment_id = e.id
@@ -11232,6 +11469,7 @@ async function loadUserInventory(userId) {
                 count: row.quantity,
                 isEquipped: row.is_equipped === 1,
                 instanceId: row.equipment_id,
+                equipment_id: row.equipment_id,
                 displayName: resolvedDisplayName || fallbackName, // 🌟 カタログが取れなくても日本語名になる！
                 price: resolvedPrice,
                 ...(avatarMeta ? {
@@ -11275,6 +11513,9 @@ async function loadUserInventory(userId) {
                 item.maxMp = row.maxMp;
 
                 item.lv = row.lv || 0;
+                item.totalUpgrade = row.totalUpgrade ?? 7;
+                item.successCount = row.successCount ?? 0;
+                item.failCount = row.failCount ?? 0;
 
                 item.totalFirstStats = row.totalFirstStats;
                 item.totalALLStats = row.totalALLStats;

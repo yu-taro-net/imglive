@@ -514,7 +514,7 @@ const gameWindows = {
 	
     // --- メインステータス・成長系 ---
     status:     new GameWindow("status", 50, 50, 350, 350),      // [S] ステータス
-    equipment:  new GameWindow("equipment", 100, 150, 166, 148),  // [E] 装備（コンパクト化に合わせてサイズ変更）
+    equipment:  new GameWindow("equipment", 100, 200, 166, 148),  // [E] 装備（コンパクト化に合わせてサイズ変更）
     inventory:  new GameWindow("inventory", 520, 150, 260, 380),  // [I] インベントリ
     skill:      new GameWindow("skill", 480, 100, 280, 400),      // [K] スキル
     avatar:     new GameWindow("avatar", 380, 70, 280, 320),     // [A] アバター
@@ -1653,12 +1653,24 @@ if (stageCanvas) {
 function handleProfileClick() {
     if (!window.selectedPlayer) return;
 
-    const p = window.selectedPlayer;
-    
+    // Canvas 側の旧プロフィール描画は停止し、HTML 側ウィンドウに一本化
+    window._isProfileWindowOpen = false;
+    if (typeof isDraggingProfile !== 'undefined') {
+        isDraggingProfile = false;
+    }
+
+    let p = window.selectedPlayer;
+    if (window.hero && (p === window.hero || (p.id && window.hero.id && p.id === window.hero.id))) {
+        p = window.hero;
+    }
+
     // 1. 基本情報
-    document.getElementById('profile-name').innerText = p.name || "Player";
-    document.getElementById('profile-level').innerText = `Lv.${p.level !== undefined ? p.level : 1}`;
-    
+    const nameEl = document.getElementById('profile-name');
+    if (nameEl) nameEl.innerText = p.name || "Player";
+
+    const levelEl = document.getElementById('profile-level');
+    if (levelEl) levelEl.innerText = `Lv.${p.level !== undefined ? p.level : 1}`;
+
     // チャンネルがあればセット（HTMLに #profile-channel があれば）
     const chEl = document.getElementById('profile-channel');
     if (chEl) chEl.innerText = `CH.${p.channel || 1}`;
@@ -1676,10 +1688,10 @@ function handleProfileClick() {
 
     // 3. アニマル名の変換（ANIMAL_MAP を使用）
     const rawModelId = (p.model_id !== undefined && p.model_id !== null) ? p.model_id : "";
-    const animalName = (typeof ANIMAL_MAP !== 'undefined' && ANIMAL_MAP[String(rawModelId)] !== undefined) 
-        ? ANIMAL_MAP[String(rawModelId)] 
+    const animalName = (typeof ANIMAL_MAP !== 'undefined' && ANIMAL_MAP[String(rawModelId)] !== undefined)
+        ? ANIMAL_MAP[String(rawModelId)]
         : (rawModelId !== "" ? `ID:${rawModelId}` : "なし");
-    
+
     const animalEl = document.getElementById('profile-animal');
     if (animalEl) animalEl.innerText = animalName;
 
@@ -1692,7 +1704,7 @@ function handleProfileClick() {
 
     // プレイ時間の計算
     const rawTime = p.playTime !== undefined ? p.playTime : (p.totalTime !== undefined ? p.totalTime : 0);
-    const totalMinutes = Math.floor(rawTime / 60); 
+    const totalMinutes = Math.floor(rawTime / 60);
     const hours = Math.floor(totalMinutes / 60);
     const minutes = totalMinutes % 60;
     const timeText = hours > 0 ? `${hours}時間 ${minutes}分` : `${minutes}分`;
@@ -1732,14 +1744,13 @@ function handleProfileClick() {
     if (contrEl) contrEl.innerText = contributionText;
 
     // 5. ウィンドウを表示する
-    // ※あなたのHTMLのIDが "profile-window" か "player-profile-window" かに合わせて調整してください
     const windowId = document.getElementById('profile-window') ? 'profile-window' : 'player-profile-window';
     const profileWin = document.getElementById(windowId);
     if (profileWin) {
         profileWin.style.display = 'block';
     }
-	
-	// 🌟 【ここに追加！】ウィンドウを開く直前に装備スロットと図鑑を更新する
+
+    // ウィンドウを開く直前に装備スロットと図鑑を更新する
     if (typeof updateProfileEquipment === 'function') {
         updateProfileEquipment(p);
     }
@@ -1764,6 +1775,14 @@ function handleProfileClick() {
  */
 function closeProfile() {
     document.getElementById('player-profile-window').style.display = 'none';
+}
+
+function setProfileChannelText(player) {
+    const chEl = document.getElementById('profile-channel');
+    if (!chEl || !player) return;
+
+    const ch = player.channel ?? player.ch ?? player.channelId ?? 1;
+    chEl.innerText = `CH.${ch}`;
 }
 
 // ============================================================
@@ -3725,63 +3744,85 @@ function updateProfileEquipment(p) {
         { label: "ペンダント", types: ["pendant", "necklace"] },
         { label: "指輪", types: ["ring"] },
         { label: "ベルト", types: ["belt"] },
-        { label: "アバター", types: ["avatar"] } // ← これを追加
+        { label: "アバター", types: ["avatar"] }
     ];
+
+    // 🌟 装備の現在ステータス合計と BONUS 値・グロー色を算出するヘルパー
+    const statKeys = ['str', 'dex', 'int', 'luk', 'maxHp', 'maxMp', 'atk', 'matk', 'def'];
+    const calcProfileStatsSum = (obj) => {
+        if (!obj || typeof obj !== 'object') return 0;
+        return statKeys.reduce((acc, key) => {
+            let val = parseInt(obj[key], 10);
+            if (Number.isNaN(val)) val = 0;
+            if (key === 'maxHp' || key === 'maxMp') val = val / 10;
+            return acc + val;
+        }, 0);
+    };
+
+    const resolveProfileGlowCssColor = (targetItem, slotObj) => {
+        if (!targetItem || typeof targetItem !== 'object') return null;
+        if (slotObj && Array.isArray(slotObj.types) && slotObj.types.includes("avatar")) return null;
+
+        // count が明示的に 0 以下なら非表示（未定義や 1 以上は許可）
+        if (targetItem.count !== undefined && targetItem.count !== null && Number(targetItem.count) <= 0) {
+            return null;
+        }
+
+        // 🌟 古い totalALLStats ではなく、現在の各ステータス合計値（calcProfileStatsSum）を基準にする
+        const currentAllStats = calcProfileStatsSum(targetItem);
+
+        let baseStats = targetItem.totalFirstStats;
+        if (baseStats === undefined || baseStats === null || Number.isNaN(Number(baseStats))) {
+            const catalogId = targetItem.item_id || targetItem.itemId || targetItem.id;
+            if (typeof ITEM_CATALOG !== 'undefined' && catalogId && ITEM_CATALOG[catalogId]) {
+                baseStats = calcProfileStatsSum(ITEM_CATALOG[catalogId]);
+            } else {
+                baseStats = currentAllStats;
+            }
+        }
+
+        const bonus = currentAllStats - Number(baseStats || 0);
+
+        if (bonus >= 30) return "#ff0000"; // 神級
+        if (bonus >= 25) return "#00ff00"; // 超伝説
+        if (bonus >= 20) return "#ffff00"; // 極上
+        if (bonus >= 15) return "#ff00ff"; // 伝説
+        if (bonus >= 10) return "#00ccff"; // 希少
+        return null;
+    };
 
     equipSlots.forEach(slot => {
         const slotEl = document.createElement("div");
         slotEl.className = "profile-slot-item";
+        slotEl.style.overflow = "visible";
 
         // ============================================================
-        // 🌟 【修正】フレンドの equipment と自分の inventory の両方から装備品を探す！
+        // 🌟 配列 inventory 優先 ＋ 配列/オブジェクト両対応の equipment から装備品を探す
         // ============================================================
         let equippedItem = null;
-        
-        // 優先してフレンド側の配列（p.equipment）を見て、なければ自分の inventory を見る
-        const targetList = p.equipment || p.inventory;
 
-        if (targetList && Array.isArray(targetList)) {
-            equippedItem = targetList.find(inv => {
-                if (!inv) return false;
+        if (p && Array.isArray(p.inventory)) {
+            equippedItem = p.inventory.find(inv => {
+                if (!inv || typeof inv !== 'object') return false;
+                const isEq = inv.isEquipped === true || inv.is_equipped === 1 || inv.is_equipped === true;
+                if (!isEq) return false;
 
-                // 自分用（isEquipped）とフレンド用（is_equipped === 1）の両方の判定に対応
-                const isEq = inv.isEquipped || inv.is_equipped === 1 || inv.is_equipped === true;
-                
-                // フレンドデータ（p.equipment）経由の場合は、すでにサーバー側で
-                // `is_equipped = 1` のものだけを絞り込んでいるためそのまま通す
-                const isValidEquipped = p.equipment ? true : isEq;
-                if (!isValidEquipped) return false;
-
-                // データベースのカラム名（item_type）やプロパティ名（type, name）のいずれにも対応
                 const invType = String(inv.item_type || inv.type || inv.name || "").toLowerCase();
-                
                 return slot.types.some(t => invType.includes(t));
+            });
+        }
+
+        if (!equippedItem && p && p.equipment && typeof p.equipment === 'object') {
+            const eqEntries = Array.isArray(p.equipment) ? p.equipment : Object.values(p.equipment);
+            equippedItem = eqEntries.find(eq => {
+                if (!eq || typeof eq !== 'object') return false;
+                const eqType = String(eq.item_type || eq.type || eq.name || "").toLowerCase();
+                return slot.types.some(t => eqType.includes(t));
             });
         }
         // ============================================================
 
-        // ボーナス別のグローカラーを判定（アイテム画像の縁取り用）
-        let glowCssColor = null;
-        if (equippedItem && (equippedItem.type || equippedItem.item_type) && equippedItem.count > 0) {
-            const itemTypeVal = equippedItem.type || equippedItem.item_type;
-            if ((itemTypeVal === 'sword' || itemTypeVal === 'shield' || slot.types.includes('sword') || slot.types.includes('shield')) && 
-                equippedItem.totalALLStats !== undefined && 
-                equippedItem.totalFirstStats !== undefined) {
-                
-                let bonus = equippedItem.totalALLStats - equippedItem.totalFirstStats;
-                if (bonus >= 30) {
-                    glowCssColor = "#ff0000"; // 神級
-                } else if (bonus >= 25) {
-                    glowCssColor = "#00ff00"; // 超伝説
-                } else if (bonus >= 20) {
-                    glowCssColor = "#ffff00"; // 極上
-                } else if (bonus >= 15) {
-                    glowCssColor = "#ff00ff"; // 伝説
-                } else if (bonus >= 10) {
-                    glowCssColor = "#00ccff"; // 希少
-                }
-            }
-        }
+        const glowCssColor = resolveProfileGlowCssColor(equippedItem, slot);
 
         // 🌟 スロット自体の背景は常にノーマル（null）で生成
         const setSlotBackground = (isHovered) => {
@@ -3815,13 +3856,17 @@ function updateProfileEquipment(p) {
                 img.style.width = "32px";
                 img.style.height = "32px";
                 img.style.objectFit = "contain";
+                img.style.position = "relative";
+                img.style.zIndex = "1";
                 img.style.imageRendering = "-webkit-optimize-contrast";
                 img.style.imageRendering = "crisp-edges";
                 img.style.imageRendering = "pixelated";
 
                 // 🌟 アイテムの縁にだけレアリティのグロー効果を適用
                 if (glowCssColor) {
-                    img.style.filter = `drop-shadow(0 0 5px ${glowCssColor}) drop-shadow(0 0 1px ${glowCssColor})`;
+                    img.style.filter = `drop-shadow(0 0 6px ${glowCssColor}) drop-shadow(0 0 2px ${glowCssColor})`;
+                } else {
+                    img.style.filter = "none";
                 }
 
                 slotEl.appendChild(img);
@@ -3834,7 +3879,7 @@ function updateProfileEquipment(p) {
         }
 
         // マウスホバー・移動・離脱の処理
-        slotEl.onmouseenter = (e) => {
+        slotEl.onmouseenter = () => {
             if (typeof activeHoverEquipment !== 'undefined') {
                 activeHoverEquipment = equippedItem || null;
             }
@@ -3843,16 +3888,22 @@ function updateProfileEquipment(p) {
 
         slotEl.onmousemove = (e) => {
             const stageCanvas = document.getElementById('stage');
+            let nextX;
+            let nextY;
             if (stageCanvas) {
                 const stageRect = stageCanvas.getBoundingClientRect();
-                if (typeof mouseX !== 'undefined') mouseX = e.clientX - stageRect.left;
-                if (typeof mouseY !== 'undefined') mouseY = e.clientY - stageRect.top;
+                nextX = e.clientX - stageRect.left;
+                nextY = e.clientY - stageRect.top;
             } else {
-                if (typeof mouseX !== 'undefined') mouseX = e.clientX + window.scrollX;
-                if (typeof mouseY !== 'undefined') mouseY = e.clientY + window.scrollY;
+                nextX = e.clientX + window.scrollX;
+                nextY = e.clientY + window.scrollY;
             }
+            if (typeof mouseX !== 'undefined') mouseX = nextX;
+            if (typeof mouseY !== 'undefined') mouseY = nextY;
+            window.mouseX = nextX;
+            window.mouseY = nextY;
         };
-        
+
         slotEl.onmouseleave = () => {
             if (typeof activeHoverEquipment !== 'undefined') {
                 activeHoverEquipment = null;
@@ -3863,6 +3914,7 @@ function updateProfileEquipment(p) {
         container.appendChild(slotEl);
     });
 }
+
 
 // カードBOOK側と完全に同じ「左上が切れた」角切り＆角丸パス生成関数
 function _profileCardPath(ctx, x, y, w, h, cut, radius) {
@@ -4430,6 +4482,18 @@ function drawOnlineList(ctx) {
     const startY = 80;
     const cornerRadius = 10;
 
+    // オンラインリスト矩形の当たり判定ヘルパー（他箇所からも参照可能）
+    window.isPointInOnlineList = function (x, y) {
+        if (!currentOnlinePlayers || currentOnlinePlayers.length === 0) return false;
+        if (typeof x !== 'number' || typeof y !== 'number') return false;
+        return (
+            x >= startX &&
+            x <= startX + bgWidth &&
+            y >= startY &&
+            y <= startY + bgHeight
+        );
+    };
+
     // マウス位置の判定
     let hoveredRowIndex = -1;
     let hoveredButtonType = -1; // -2: ヘッダー(開閉), 0: プロフ, 1: 成果, 2: ギャラリー
@@ -4442,6 +4506,9 @@ function drawOnlineList(ctx) {
 
     if (typeof mouseX !== 'undefined' && typeof mouseY !== 'undefined') {
         if (mouseX >= startX && mouseX <= startX + bgWidth && mouseY >= startY && mouseY <= startY + bgHeight) {
+            // オンラインリスト上にマウスがある間はモンスター名ポップを消去
+            window._hoveredEnemyInfo = null;
+
             // ヘッダー部分にマウスがあるか
             if (mouseY >= startY && mouseY <= startY + headerHeight) {
                 isHeaderHovered = true;
@@ -4617,6 +4684,7 @@ function drawOnlineList(ctx) {
 
     ctx.restore();
 }
+
 
 // プロフィールウィンドウの開閉状態と対象プレイヤーの保持
 if (typeof window._isProfileWindowOpen === 'undefined') {
@@ -5791,39 +5859,36 @@ socket.on('update_player_visual', (data) => {
     }
 });
 
-// ============================================================
-// :::SOCKET_INVENTORY_UPDATE::: 🎒 インベントリ情報の同期処理
-// ============================================================
-/**
- * 役割：
- * - サーバー側での持ち物変更通知を受信
- * - 描画用バッファ(inventoryVisualBuffer)の更新による即時反映
- * - キャラクター本体(hero)の所持データとの整合性維持
- * - インベントリUIの再描画トリガー(renderInventory)
- */
 socket.on('inventory_update', (data) => {
     console.log("🎒 アイテム専用窓口で更新を受け取りました！", data);
-    
+
     // 🌟 data が配列そのもの、あるいは data.inventory のどちらでも対応できるようにする
     const newInventory = Array.isArray(data) ? data : (data && data.inventory ? data.inventory : null);
 
     if (newInventory) {
         // 1. 表示用のバッファを更新
-        inventoryVisualBuffer = newInventory;
+        if (typeof inventoryVisualBuffer !== 'undefined') {
+            inventoryVisualBuffer = newInventory;
+        }
+
+        const targetHero = (typeof window.hero !== 'undefined' && window.hero)
+            ? window.hero
+            : ((typeof hero !== 'undefined' && hero) ? hero : null);
 
         // 2. プレイヤー本体のデータも更新 (重要！)
-        if (window.hero) {
-            window.hero.inventory = newInventory;
-
-            // ==========================================
-            // 🛡️ 【追加】装備中のアイテムを検知して装備ウィンドウ用に振り分ける
-            // ==========================================
-            if (!window.hero.equipment) {
-                window.hero.equipment = {};
+        if (targetHero) {
+            targetHero.inventory = newInventory;
+            if (typeof window.hero !== 'undefined') {
+                window.hero = targetHero;
+            }
+            if (typeof hero !== 'undefined') {
+                hero = targetHero;
             }
 
-            // 一旦すべてリセット
-            window.hero.equipment = {
+            // ==========================================
+            // 🛡️ 装備中のアイテムを検知して装備ウィンドウ用に振り分ける
+            // ==========================================
+            targetHero.equipment = {
                 pendant: null,
                 ring: null,
                 belt: null,
@@ -5834,35 +5899,129 @@ socket.on('inventory_update', (data) => {
 
             // インベントリから装備中（isEquipped または is_equipped === 1）のものを探してセット
             newInventory.forEach(item => {
-                if (item && (item.isEquipped === true || item.is_equipped === 1)) {
-                    const itemType = String(item.type || "").toLowerCase();
-                    
-                    if (itemType === 'sword') {
-                        window.hero.equipment.weapon = item.type; // または item.name や item 自体
+                if (item && (item.isEquipped === true || item.is_equipped === 1 || item.is_equipped === true)) {
+                    const itemType = String(item.type || item.item_type || "").toLowerCase();
+
+                    if (itemType === 'sword' || itemType === 'weapon') {
+                        targetHero.equipment.weapon = item;
                     } else if (itemType === 'shield') {
-                        window.hero.equipment.shield = item.type;
-                    } else if (itemType === 'pendant') {
-                        window.hero.equipment.pendant = item.type;
+                        targetHero.equipment.shield = item;
+                    } else if (itemType === 'pendant' || itemType === 'necklace') {
+                        targetHero.equipment.pendant = item;
                     } else if (itemType === 'belt') {
-                        window.hero.equipment.belt = item.type;
+                        targetHero.equipment.belt = item;
                     } else if (itemType === 'ring') {
-                        window.hero.equipment.ring = item.type;
-                    } else if (itemType === 'cape') {
-                        window.hero.equipment.cape = item.type;
+                        targetHero.equipment.ring = item;
+                    } else if (itemType === 'cape' || itemType === 'cloak') {
+                        targetHero.equipment.cape = item;
                     }
                 }
             });
-            console.log("🛡️ [Equip Sync] 装備ウィンドウ用のデータを同期しました:", window.hero.equipment);
+            console.log("🛡️ [Equip Sync] 装備ウィンドウ用のデータを同期しました:", targetHero.equipment);
+
+            // 3. プロフィールウィンドウが開いていれば即時反映
+            const profileWin = document.getElementById("profile-window");
+            if (profileWin && window.getComputedStyle(profileWin).display !== "none" && typeof updateProfileEquipment === 'function') {
+                const selected = window._selectedProfilePlayer || window.selectedPlayer;
+                const isSelfProfile = !selected
+                    || selected === targetHero
+                    || (selected.id && targetHero.id && selected.id === targetHero.id)
+                    || (selected.dbId && targetHero.dbId && selected.dbId === targetHero.dbId);
+
+                if (isSelfProfile) {
+                    window._selectedProfilePlayer = targetHero;
+                    window.selectedPlayer = targetHero;
+                    updateProfileEquipment(targetHero);
+                }
+            }
         }
 
-        // 3. もしインベントリ画面を開いているなら、再描画関数を呼ぶ
+        // 4. もしインベントリ画面を開いているなら、再描画関数を呼ぶ
         if (typeof renderInventory === 'function') {
             renderInventory();
         }
-        
+
         console.log("✅ インベントリデータを同期しました:", newInventory);
     } else {
         console.warn("⚠️ 予期せぬインベントリデータ形式です:", data);
+    }
+});
+
+function findTargetPlayerByPayload(payload) {
+    if (!payload) return null;
+
+    const candidatePools = [];
+    if (typeof others !== 'undefined' && others && typeof others === 'object') {
+        candidatePools.push(others);
+    }
+    if (typeof players !== 'undefined' && players && typeof players === 'object') {
+        candidatePools.push(players);
+    }
+    if (window.others && typeof window.others === 'object') {
+        candidatePools.push(window.others);
+    }
+    if (window.players && typeof window.players === 'object') {
+        candidatePools.push(window.players);
+    }
+
+    for (const poolObj of candidatePools) {
+        if (payload.playerId && poolObj[payload.playerId]) {
+            return poolObj[payload.playerId];
+        }
+        const list = Array.isArray(poolObj) ? poolObj : Object.values(poolObj);
+        const found = list.find(p => {
+            if (!p || typeof p !== 'object') return false;
+            if (payload.playerId && (p.id === payload.playerId || p.socketId === payload.playerId)) return true;
+            if (payload.dbId && (p.dbId === payload.dbId || p.userId === payload.dbId)) return true;
+            return false;
+        });
+        if (found) return found;
+    }
+
+    return null;
+}
+
+socket.on('other_player_equip_update', (payload) => {
+    if (!payload) return;
+
+    const selected = window._selectedProfilePlayer || window.selectedPlayer || null;
+    const isSameAsSelected = (p) => {
+        if (!p || typeof p !== 'object') return false;
+        if (payload.playerId && (p.id === payload.playerId || p.socketId === payload.playerId)) return true;
+        if (payload.dbId && (p.dbId === payload.dbId || p.userId === payload.dbId)) return true;
+        return false;
+    };
+
+    let targetPlayer = (typeof findTargetPlayerByPayload === 'function')
+        ? findTargetPlayerByPayload(payload)
+        : null;
+
+    // 別チャンネルで others 側にいない場合でも、現在プロフィール表示中の対象と一致すれば反映する
+    if (!targetPlayer && isSameAsSelected(selected)) {
+        targetPlayer = selected;
+    }
+
+    if (!targetPlayer) return;
+
+    if (Array.isArray(payload.inventory)) {
+        targetPlayer.inventory = payload.inventory;
+    }
+    if (Array.isArray(payload.equipment)) {
+        targetPlayer.equipment = payload.equipment;
+    }
+    if (payload.channel !== undefined && payload.channel !== null) {
+        targetPlayer.channel = payload.channel;
+    }
+
+    const profileWin = document.getElementById("profile-window");
+    if (profileWin && window.getComputedStyle(profileWin).display !== "none" && typeof updateProfileEquipment === 'function') {
+        const isViewingTarget = selected && (selected === targetPlayer || isSameAsSelected(selected));
+
+        if (isViewingTarget) {
+            window._selectedProfilePlayer = targetPlayer;
+            window.selectedPlayer = targetPlayer;
+            updateProfileEquipment(targetPlayer);
+        }
     }
 });
 
@@ -6325,6 +6484,78 @@ function drawGame(hero, others, enemies, items, platforms, ladders, damageTexts,
     }
     
     drawHeldItem();
+	
+	// 🌟 装備ウィンドウや他UIより手前に掴みホバー中の半透明アイコンを描画
+    if (!window.isDisconnected && typeof window._grabbedEquipHover !== 'undefined' && window._grabbedEquipHover && window._grabbedEquipHover.data) {
+        const grabbedEquip = window._grabbedEquipHover.data;
+        const mX = (typeof window.mouseX !== 'undefined') ? window.mouseX : (typeof mouseX !== 'undefined' ? mouseX : -1);
+        const mY = (typeof window.mouseY !== 'undefined') ? window.mouseY : (typeof mouseY !== 'undefined' ? mouseY : -1);
+
+        if (mX >= 0 && mY >= 0) {
+            const candidates = [
+                grabbedEquip.image_name,
+                grabbedEquip.image,
+                grabbedEquip.type,
+                grabbedEquip.item_id,
+                grabbedEquip.name
+            ].filter(Boolean);
+
+            let ghostImg = null;
+            if (typeof itemImages !== 'undefined') {
+                for (const key of candidates) {
+                    if (itemImages[key]) {
+                        ghostImg = itemImages[key];
+                        break;
+                    }
+                }
+            }
+            if (!ghostImg && typeof sprites !== 'undefined' && sprites.items) {
+                for (const key of candidates) {
+                    const sp = sprites.items[key];
+                    if (sp) {
+                        ghostImg = Array.isArray(sp) ? sp[0] : sp;
+                        break;
+                    }
+                }
+            }
+
+            if (ghostImg && ghostImg.complete && ghostImg.naturalWidth > 0) {
+                const ghostSize = 36;
+                ctx.save();
+                ctx.globalAlpha = 0.55;
+
+                const numId = Number(grabbedEquip.item_id || grabbedEquip.itemId || grabbedEquip.id || 0);
+                const isAvatar = Boolean(
+                    grabbedEquip.isCircleIcon ||
+                    grabbedEquip.iconUrl ||
+                    grabbedEquip.icon_url ||
+                    (numId >= 50000 && numId < 60000) ||
+                    String(grabbedEquip.type || '').toLowerCase().startsWith('avatar_')
+                );
+
+                if (isAvatar) {
+                    const radius = ghostSize / 2;
+                    ctx.beginPath();
+                    ctx.arc(mX, mY, radius, 0, Math.PI * 2);
+                    ctx.clip();
+
+                    const natW = ghostImg.naturalWidth || ghostSize;
+                    const natH = ghostImg.naturalHeight || ghostSize;
+                    const cropScale = Number(grabbedEquip.cropScale ?? 1.2);
+                    const cropX = Number(grabbedEquip.cropX ?? 0.5);
+                    const cropY = Number(grabbedEquip.cropY ?? 0.25);
+
+                    const drawW = ghostSize * cropScale;
+                    const drawH = ghostSize * cropScale * (natH / natW);
+                    ctx.drawImage(ghostImg, mX - drawW * cropX, mY - drawH * cropY, drawW, drawH);
+                } else {
+                    ctx.drawImage(ghostImg, mX - ghostSize / 2, mY - ghostSize / 2, ghostSize, ghostSize);
+                }
+
+                ctx.restore();
+            }
+        }
+    }
     
     // 🌟 ここに追加！一番手前に通知を出す
     if (typeof drawNotificationArea === 'function') {
@@ -9277,6 +9508,23 @@ function drawItemTooltip(ctx, slot, mouseX, mouseY, hero) {
 
     if (!slot) return;
 
+    // 🌟 最新の hero.inventory インスタンスがあれば優先参照（古い参照・キャッシュ対策）
+    if (typeof hero !== 'undefined' && hero && Array.isArray(hero.inventory)) {
+        const latestItem = hero.inventory.find(inv => {
+            if (!inv || typeof inv !== 'object') return false;
+            if (slot.instanceId !== undefined && slot.instanceId !== null && inv.instanceId !== undefined) {
+                return Number(inv.instanceId) === Number(slot.instanceId);
+            }
+            if (slot.db_id !== undefined && slot.db_id !== null && inv.db_id !== undefined) {
+                return Number(inv.db_id) === Number(slot.db_id);
+            }
+            return inv === slot;
+        });
+        if (latestItem) {
+            slot = latestItem;
+        }
+    }
+
     // 🛡️ 1. 現在のCanvas状態をすべて保存
     ctx.save();
     ctx.imageSmoothingEnabled = true;
@@ -9306,13 +9554,12 @@ function drawItemTooltip(ctx, slot, mouseX, mouseY, hero) {
                 }, 0);
             }
         }
-        if (totalALLStats === undefined) {
-            totalALLStats = statKeys.reduce((acc, key) => {
-                let val = (parseInt(slot[key]) || 0);
-                if (key === 'maxHp' || key === 'maxMp') val = val / 10;
-                return acc + val;
-            }, 0);
-        }
+        // 🌟 強化などで slot のステータスが増えたときも反映されるよう現在値から再計算
+        totalALLStats = statKeys.reduce((acc, key) => {
+            let val = (parseInt(slot[key]) || 0);
+            if (key === 'maxHp' || key === 'maxMp') val = val / 10;
+            return acc + val;
+        }, 0);
     }
 
     // --- ランク・名称解決 ---
@@ -10003,23 +10250,22 @@ function drawStatusWindow() {
  */
 function drawMap(platforms, ladders) {
     // --- A. 空中の足場 (Platforms) ---
-platforms.forEach(p => { 
-    ctx.fillStyle = VIEW_CONFIG.colorMapGround; 
-    ctx.fillRect(p.x, p.y, p.w, p.h); 
-    ctx.fillStyle = VIEW_CONFIG.colorMapTop; 
-    ctx.fillRect(p.x, p.y, p.w, VIEW_CONFIG.ladder.columnWidth); // 4 を置き換え
-});
+    platforms.forEach(p => { 
+        ctx.fillStyle = VIEW_CONFIG.colorMapGround; 
+        ctx.fillRect(p.x, p.y, p.w, p.h); 
+        ctx.fillStyle = VIEW_CONFIG.colorMapTop; 
+        ctx.fillRect(p.x, p.y, p.w, VIEW_CONFIG.ladder.columnWidth);
+    });
 
     // --- B. 最下層の地面 ---
-    // Before: ctx.fillStyle = '#4a3728'; 
-    ctx.fillStyle = VIEW_CONFIG.colorMapGround;
-    // Before: ctx.fillRect(0, 565, 800, 35);
-    ctx.fillRect(0, VIEW_CONFIG.groundY, VIEW_CONFIG.SCREEN_WIDTH, VIEW_CONFIG.SCREEN_HEIGHT - VIEW_CONFIG.groundY);
+    const groundY = VIEW_CONFIG.groundY - GROUND_LIFT_OFFSET;
+    const groundHeight = VIEW_CONFIG.SCREEN_HEIGHT - groundY;
 
-    // Before: ctx.fillStyle = '#6d4c41'; 
+    ctx.fillStyle = VIEW_CONFIG.colorMapGround;
+    ctx.fillRect(0, groundY, VIEW_CONFIG.SCREEN_WIDTH, groundHeight);
+
     ctx.fillStyle = VIEW_CONFIG.colorMapTop;
-    // Before: ctx.fillRect(0, 565, 800, 4);
-    ctx.fillRect(0, VIEW_CONFIG.groundY, VIEW_CONFIG.SCREEN_WIDTH, 4);
+    ctx.fillRect(0, groundY, VIEW_CONFIG.SCREEN_WIDTH, 4);
 
     // --- C. 🪜 ハシゴ (Ladders) ---
 ladders.forEach(l => { 
@@ -10917,9 +11163,10 @@ if (enemies.length !== window.lastEnemyCount) {
                 }
 
                 // 地面基準か、空中（サーバーy）基準かを判定
-                baseY = (typeLower === 'monster3' || en.y > VIEW_CONFIG.groundThreshold)
-                    ? VIEW_CONFIG.groundY
-                    : (en.y + en.h + enemyFootOffset);
+const adjustedGroundY = VIEW_CONFIG.groundY - GROUND_LIFT_OFFSET;
+baseY = (typeLower === 'monster3' || en.y > VIEW_CONFIG.groundThreshold)
+    ? adjustedGroundY
+    : (en.y + en.h + enemyFootOffset);
             }
 
             const finalY = baseY + (en.jumpY || 0);
@@ -11019,9 +11266,21 @@ if (enemies.length !== window.lastEnemyCount) {
         // 🏥 HPバー描画
         drawEnemyHPBar(en, frame);
     });
-	
-	// 🔍 オンマウス中のモンスターの当たり判定枠だけを薄く表示（デバッグ用）
-    if (window._hoveredEnemyInfo && Array.isArray(window._enemyHitBoxes)) {
+
+    // オンラインリスト上にマウスがあるときはモンスターのホバー情報・枠・ポップを消去
+    const isOverOnlineList = (
+        typeof mouseX === 'number' &&
+        typeof mouseY === 'number' &&
+        typeof window.isPointInOnlineList === 'function' &&
+        window.isPointInOnlineList(mouseX, mouseY)
+    );
+
+    if (isOverOnlineList) {
+        window._hoveredEnemyInfo = null;
+    }
+
+    // 🔍 オンマウス中のモンスターの当たり判定枠だけを薄く表示（デバッグ用）
+    if (!isOverOnlineList && window._hoveredEnemyInfo && Array.isArray(window._enemyHitBoxes)) {
         const hoveredBox = window._enemyHitBoxes.find(
             (box) =>
                 box.name === window._hoveredEnemyInfo.name &&
@@ -11043,7 +11302,7 @@ if (enemies.length !== window.lastEnemyCount) {
     }
 
     // 👇 ここからステップ3の名前枠描画を追加
-    if (window._hoveredEnemyInfo && typeof mouseX === 'number' && typeof mouseY === 'number') {
+    if (!isOverOnlineList && window._hoveredEnemyInfo && typeof mouseX === 'number' && typeof mouseY === 'number') {
         const label = `👾 ${window._hoveredEnemyInfo.name}`;
 
         ctx.save();
@@ -11082,6 +11341,7 @@ if (enemies.length !== window.lastEnemyCount) {
         ctx.restore();
     }
 }
+
 
 // 🌟 スプライト画像の透明余白を除いた実描画領域（比率）を取得・キャッシュする関数
 function getSpriteOpaqueBoundsRatio(img) {
@@ -11362,6 +11622,20 @@ function getEnemyVisualData(en, sprites, frame, hero) {
     return finalize(img, monsterScale);
 }
 
+const inventoryWindowEl = document.getElementById('inventory-window');
+
+if (inventoryWindowEl) {
+    // インベントリウィンドウにカーソルが入った瞬間にモンスター名ポップを消す
+    inventoryWindowEl.addEventListener('mouseenter', () => {
+        window._hoveredEnemyInfo = null;
+    });
+
+    // インベントリ上でマウスを動かしている間も再表示されないようにする
+    inventoryWindowEl.addEventListener('mousemove', () => {
+        window._hoveredEnemyInfo = null;
+    });
+}
+
 // ============================================================
 // :::DRAW_ENEMY_HP_BAR::: 🏥 敵HPバーの描画と残像演出
 // ============================================================
@@ -11624,7 +11898,24 @@ function drawPickupEffects(hero, others) {
                 img = window.itemImageCache[resolvedSrc];
             }
         } else if (isPhotoEffect) {
-            const rawPhotoSrc = eff.photo_src || eff.photoSrc || '';
+            let rawPhotoSrc = eff.photo_src || eff.photoSrc || '';
+
+            if (!rawPhotoSrc && Array.isArray(window.clientPhotoPool) && window.clientPhotoPool.length > 0) {
+                const validPool = window.clientPhotoPool.filter(p => p && p.photo_src);
+                if (validPool.length > 0) {
+                    const picked = validPool[Math.floor(Math.random() * validPool.length)];
+                    rawPhotoSrc = picked.photo_src;
+                    eff.photo_src = picked.photo_src;
+                }
+            }
+
+            if (!rawPhotoSrc && window.photoDropImageCache) {
+                const cachedKeys = Object.keys(window.photoDropImageCache);
+                if (cachedKeys.length > 0) {
+                    rawPhotoSrc = cachedKeys[0];
+                }
+            }
+
             const resolvedPhotoSrc = rawPhotoSrc
                 ? (typeof normalizePhotoSrc === 'function' ? normalizePhotoSrc(rawPhotoSrc) : String(rawPhotoSrc))
                 : '';
@@ -11644,7 +11935,34 @@ function drawPickupEffects(hero, others) {
                     pImg.src = resolvedPhotoSrc;
                     window.photoDropImageCache[resolvedPhotoSrc] = pImg;
                 }
-                img = window.photoDropImageCache[resolvedPhotoSrc];
+                const candidate = window.photoDropImageCache[resolvedPhotoSrc];
+                if (
+                    candidate &&
+                    candidate.complete &&
+                    typeof candidate.naturalWidth === 'number' &&
+                    candidate.naturalWidth > 0 &&
+                    typeof candidate.naturalHeight === 'number' &&
+                    candidate.naturalHeight > 0
+                ) {
+                    img = candidate;
+                }
+            }
+
+            if (!img && window.photoDropImageCache) {
+                for (const key of Object.keys(window.photoDropImageCache)) {
+                    const cachedImg = window.photoDropImageCache[key];
+                    if (
+                        cachedImg &&
+                        cachedImg.complete &&
+                        typeof cachedImg.naturalWidth === 'number' &&
+                        cachedImg.naturalWidth > 0 &&
+                        typeof cachedImg.naturalHeight === 'number' &&
+                        cachedImg.naturalHeight > 0
+                    ) {
+                        img = cachedImg;
+                        break;
+                    }
+                }
             }
         } else if (isAvatarEffect) {
             const rawIconUrl = eff.iconUrl || eff.icon_url || (
@@ -11699,12 +12017,6 @@ function drawPickupEffects(hero, others) {
                 const imgDrawW = natW * coverScale;
                 const imgDrawH = natH * coverScale;
                 ctx.drawImage(img, -imgDrawW / 2, -imgDrawH / 2, imgDrawW, imgDrawH);
-            } else {
-                ctx.font = `${Math.max(12, Math.round(circleSize * 0.42))}px sans-serif`;
-                ctx.textAlign = 'center';
-                ctx.textBaseline = 'middle';
-                ctx.fillStyle = '#ffffff';
-                ctx.fillText('📷', 0, 0.5);
             }
             ctx.restore();
 
@@ -13834,7 +14146,7 @@ let _hotbarCacheCtx = null;
 let _lastHotbarStateKey = "";
 
 /**
- * 🎒 ホットバー／ショートカット用インベントリ描画（バッグ側と完全統一の高精細版）
+- 🎒 ホットバー／ショートカット用インベントリ描画（バッグ側と完全統一の高精細版）
  */
 function drawInventoryGrid(ctx, inventory) {
     if (!ctx || !inventory) return;
@@ -13859,6 +14171,59 @@ function drawInventoryGrid(ctx, inventory) {
             break;
         }
     }
+
+    // 🌟 装備の現在ステータス合計と BONUS 値・グロー色を算出するヘルパー
+    const statKeys = ['str', 'dex', 'int', 'luk', 'maxHp', 'maxMp', 'atk', 'matk', 'def'];
+    const calcStatsSum = (obj) => {
+        if (!obj || typeof obj !== 'object') return 0;
+        return statKeys.reduce((acc, key) => {
+            let val = parseInt(obj[key], 10);
+            if (Number.isNaN(val)) val = 0;
+            if (key === 'maxHp' || key === 'maxMp') val = val / 10;
+            return acc + val;
+        }, 0);
+    };
+
+    const getEquipGlowInfo = (targetItem) => {
+        if (!targetItem || typeof targetItem !== 'object') {
+            return { currentAllStats: 0, bonus: 0, glowColor: null };
+        }
+
+        const isEquip = (
+            targetItem.type === 'sword' ||
+            targetItem.type === 'shield' ||
+            targetItem.type === 'cape' ||
+            ['sword', 'shield', 'cape', 'helmet', 'armor', 'gloves', 'shoes'].includes(targetItem.item_type) ||
+            Boolean(targetItem.equipment_id)
+        );
+
+        if (!isEquip) {
+            return { currentAllStats: 0, bonus: 0, glowColor: null };
+        }
+
+        const currentAllStats = calcStatsSum(targetItem);
+
+        let baseStats = targetItem.totalFirstStats;
+        if (baseStats === undefined || baseStats === null || Number.isNaN(Number(baseStats))) {
+            const catalogId = targetItem.item_id || targetItem.itemId || targetItem.id;
+            if (typeof ITEM_CATALOG !== 'undefined' && catalogId && ITEM_CATALOG[catalogId]) {
+                baseStats = calcStatsSum(ITEM_CATALOG[catalogId]);
+            } else {
+                baseStats = currentAllStats;
+            }
+        }
+
+        const bonus = currentAllStats - Number(baseStats || 0);
+
+        let glowColor = null;
+        if (bonus >= 30) glowColor = "#ff0000";      // 神級
+        else if (bonus >= 25) glowColor = "#00ff00"; // 超伝説
+        else if (bonus >= 20) glowColor = "#ffff00"; // 極上
+        else if (bonus >= 15) glowColor = "#ff00ff"; // 伝説
+        else if (bonus >= 10) glowColor = "#00ccff"; // 希少
+
+        return { currentAllStats, bonus, glowColor };
+    };
 
     // 🌟 アバターアイテム用：iconUrl から画像を解決・キャッシュするヘルパー
     const resolveHotbarAvatarImage = (targetItem) => {
@@ -14017,14 +14382,16 @@ function drawInventoryGrid(ctx, inventory) {
         targetCtx.restore();
     };
 
-    // キャッシュキーの生成（アイテムの種類、個数、装備状態、レア度、アイコンURL、画像読み込み完了状態、ホバー状態の変化を検知）
+    // キャッシュキーの生成（アイテムの種類、個数、装備状態、強化 BONUS・グロー色、アイコンURL、画像読み込み完了状態、ホバー状態の変化を検知）
     let inventoryStateStr = "";
     let imageReadyStr = "";
     for (let i = 0; i < totalSlots; i++) {
         let item = inventory[i];
         if (item && item.type) {
             const imgKey = item.iconUrl || item.icon_url || '';
-            inventoryStateStr += `${i}:${item.type}_${item.item_id || item.id || ''}_${item.count || 0}_${item.isEquipped ? 1 : 0}_${item.totalALLStats || 0}_${imgKey},`;
+            const glowInfo = getEquipGlowInfo(item);
+            const succKey = Number(item.successCount || 0);
+            inventoryStateStr += `${i}:${item.type}_${item.item_id || item.id || ''}_${item.count || 0}_${item.isEquipped ? 1 : 0}_${glowInfo.currentAllStats}_${succKey}_${glowInfo.glowColor || 'none'}_${imgKey},`;
 
             const itemNumId = Number(item.item_id || item.itemId || item.id || 0);
             const isAvatarItem = Boolean(
@@ -14082,20 +14449,10 @@ function drawInventoryGrid(ctx, inventory) {
             const itemData = inventory[i];
             const isHovered = (i === hoveredSlotIndex);
 
-            // 🌟 レア度によるグローカラーの判定（アイテム用）
+            // 🌟 強化 BONUS に応じたグローカラーの判定
             let glowColor = null;
             if (itemData && itemData.type && (itemData.count || 0) > 0) {
-                if ((itemData.type === 'sword' || itemData.type === 'shield') && 
-                    itemData.totalALLStats !== undefined && 
-                    itemData.totalFirstStats !== undefined) {
-                    
-                    let bonus = itemData.totalALLStats - itemData.totalFirstStats;
-                    if (bonus >= 30) glowColor = "#ff0000";      // 神級
-                    else if (bonus >= 25) glowColor = "#00ff00"; // 超伝説
-                    else if (bonus >= 20) glowColor = "#ffff00"; // 極上
-                    else if (bonus >= 15) glowColor = "#ff00ff"; // 伝説
-                    else if (bonus >= 10) glowColor = "#00ccff"; // 希少
-                }
+                glowColor = getEquipGlowInfo(itemData).glowColor;
             }
 
             // 🎯 1. スロット背景＆枠：常にレア度カラーを反映させずノーマル（null）で描画
@@ -14232,6 +14589,40 @@ function drawInventoryGrid(ctx, inventory) {
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(_hotbarCacheCanvas, 0, 0, gridWidth * dpr, gridHeight * dpr, startX - slotPadding, startY - slotPadding, gridWidth, gridHeight);
+
+    // 🌟 装備ウィンドウで掴みホバー中のアイテムをメイン ctx 上にうっすら追尾描画
+    const grabbedEquip = (typeof window !== 'undefined' && window._grabbedEquipHover)
+        ? window._grabbedEquipHover.data
+        : null;
+
+    if (grabbedEquip && mX >= 0 && mY >= 0) {
+        const numId = Number(grabbedEquip.item_id || grabbedEquip.itemId || grabbedEquip.id || 0);
+        const isAvatar = Boolean(
+            grabbedEquip.isCircleIcon ||
+            grabbedEquip.iconUrl ||
+            grabbedEquip.icon_url ||
+            (numId >= 50000 && numId < 60000) ||
+            String(grabbedEquip.type || '').startsWith('avatar_')
+        );
+        const ghostImg = resolveHotbarSlotImage(grabbedEquip, isAvatar);
+        if (ghostImg && ghostImg.complete && ghostImg.naturalWidth > 0) {
+            const ghostSize = 36;
+            ctx.globalAlpha = 0.55;
+            drawHotbarIconWithOptionalCircle(
+                ctx,
+                ghostImg,
+                grabbedEquip,
+                mX - ghostSize / 2,
+                mY - ghostSize / 2,
+                ghostSize,
+                ghostSize,
+                0,
+                0,
+                null
+            );
+        }
+    }
+
     ctx.restore();
 }
 
@@ -14721,6 +15112,59 @@ function drawBagGrid() {
         }
     }
 
+    // 🌟 装備の現在ステータス合計と BONUS 値・グロー色を算出するヘルパー
+    const statKeys = ['str', 'dex', 'int', 'luk', 'maxHp', 'maxMp', 'atk', 'matk', 'def'];
+    const calcBagStatsSum = (obj) => {
+        if (!obj || typeof obj !== 'object') return 0;
+        return statKeys.reduce((acc, key) => {
+            let val = parseInt(obj[key], 10);
+            if (Number.isNaN(val)) val = 0;
+            if (key === 'maxHp' || key === 'maxMp') val = val / 10;
+            return acc + val;
+        }, 0);
+    };
+
+    const getBagEquipGlowInfo = (targetItem) => {
+        if (!targetItem || typeof targetItem !== 'object') {
+            return { currentAllStats: 0, bonus: 0, glowColor: null };
+        }
+
+        const isEquip = (
+            targetItem.type === 'sword' ||
+            targetItem.type === 'shield' ||
+            targetItem.type === 'cape' ||
+            ['sword', 'shield', 'cape', 'helmet', 'armor', 'gloves', 'shoes'].includes(targetItem.item_type) ||
+            Boolean(targetItem.equipment_id)
+        );
+
+        if (!isEquip) {
+            return { currentAllStats: 0, bonus: 0, glowColor: null };
+        }
+
+        const currentAllStats = calcBagStatsSum(targetItem);
+
+        let baseStats = targetItem.totalFirstStats;
+        if (baseStats === undefined || baseStats === null || Number.isNaN(Number(baseStats))) {
+            const catalogId = targetItem.item_id || targetItem.itemId || targetItem.id;
+            if (typeof ITEM_CATALOG !== 'undefined' && catalogId && ITEM_CATALOG[catalogId]) {
+                baseStats = calcBagStatsSum(ITEM_CATALOG[catalogId]);
+            } else {
+                baseStats = currentAllStats;
+            }
+        }
+
+        const bonus = currentAllStats - Number(baseStats || 0);
+
+        let glowColor = null;
+        if (bonus >= 30) glowColor = "#ff0000";      // 神級
+        else if (bonus >= 25) glowColor = "#00ff00"; // 超伝説
+        else if (bonus >= 20) glowColor = "#ffff00"; // 極上
+        else if (bonus >= 15) glowColor = "#ff00ff"; // 伝説
+        else if (bonus >= 10) glowColor = "#00ccff"; // 希少
+
+        return { currentAllStats, bonus, glowColor };
+    };
+
     // 🌟 アバターアイテム用：iconUrl から画像を解決・キャッシュするヘルパー
     const resolveAvatarImage = (targetItem) => {
         if (!targetItem) return null;
@@ -14846,7 +15290,9 @@ function drawBagGrid() {
     let itemsStateStr = bagSource.slice(startIndex, endIndex).map(item => {
         if (!item) return 'empty';
         const imgKey = item.iconUrl || item.icon_url || '';
-        return `${item.type}_${item.item_id || item.id || ''}_${item.count}_${item.isEquipped}_${item.totalALLStats || 0}_${imgKey}`;
+        const glowInfo = getBagEquipGlowInfo(item);
+        const succKey = Number(item.successCount || 0);
+        return `${item.type}_${item.item_id || item.id || ''}_${item.count}_${item.isEquipped}_${glowInfo.currentAllStats}_${succKey}_${glowInfo.glowColor || 'none'}_${imgKey}`;
     }).join(',');
     let currentStateKey = `${scrollRow}_${goldVal}_${itemsStateStr}_${hoveredSlotIndex}`;
 
@@ -14904,26 +15350,10 @@ function drawBagGrid() {
 
             let isHovered = (i === hoveredSlotIndex);
 
-            // 1. レア度の判定（アイテム側のグローカラー用）
+            // 1. 強化 BONUS に応じたグローカラーの判定（アイテム側のグローカラー用）
             let glowColor = null;
             if (item && item.type && item.count > 0) {
-                if ((item.type === 'sword' || item.type === 'shield') && 
-                    item.totalALLStats !== undefined && 
-                    item.totalFirstStats !== undefined) {
-                    
-                    let bonus = item.totalALLStats - item.totalFirstStats;
-                    if (bonus >= 30) {
-                        glowColor = "#ff0000"; // 神級
-                    } else if (bonus >= 25) {
-                        glowColor = "#00ff00"; // 超伝説
-                    } else if (bonus >= 20) {
-                        glowColor = "#ffff00"; // 極上
-                    } else if (bonus >= 15) {
-                        glowColor = "#ff00ff"; // 伝説
-                    } else if (bonus >= 10) {
-                        glowColor = "#00ccff"; // 希少
-                    }
-                }
+                glowColor = getBagEquipGlowInfo(item).glowColor;
             }
 
             // 🌟 2. スロット背景＆枠：常にレア度カラーを反映させずノーマル（null）で描画
@@ -15953,20 +16383,43 @@ window.addEventListener('mousedown', (event) => {
                 return;
             }
         }
-    } else if (hasGrabbedItem) {
+        } else if (hasGrabbedItem) {
         const item = (typeof hero !== 'undefined' && hero && hero.inventory) ? hero.inventory[selectedSlotIndex] : null;
         console.log(`🗑️ [${invDbgNow()}][INV_DBG][11_OUTSIDE_CANVAS_DROP] canvas外クリックでドロップ判定`, {
             selectedSlotIndex, item, hasOpenDropForm: typeof openDropForm === 'function'
         });
-        if (item && typeof openDropForm === 'function') {
+
+        // 🌟 [EQ-HIT] 側で掴みアイテムを参照できるよう、リセット前に退避する
+        window._pendingGrabbedSlotIndex = selectedSlotIndex;
+
+        // 装備ウィンドウのスロット上をクリックした場合は openDropForm を出さない
+        const eqWin = (typeof gameWindows !== 'undefined') ? gameWindows["equipment"] : null;
+        const stCanvas = document.getElementById('stage') || document.querySelector('canvas');
+        let isClickingEquipSlot = false;
+
+        if (eqWin && eqWin.isOpen && Array.isArray(eqWin.slotHitAreas) && stCanvas) {
+            const stRect = stCanvas.getBoundingClientRect();
+            const sx = event.clientX - stRect.left;
+            const sy = event.clientY - stRect.top;
+            isClickingEquipSlot = eqWin.slotHitAreas.some(area =>
+                sx >= area.x &&
+                sx <= area.x + area.w &&
+                sy >= area.y &&
+                sy <= area.y + area.h
+            );
+        }
+
+        if (item && typeof openDropForm === 'function' && !isClickingEquipSlot) {
             openDropForm(selectedSlotIndex, item);
         }
+
         selectedSlotIndex = -1;
         targetCanvas.style.cursor = "grab";
         if (typeof drawBagGrid === 'function') {
             drawBagGrid();
         }
     }
+
 });
 
 /**
@@ -16668,6 +17121,43 @@ function drawEquipmentWindow() {
     win.w = panelX + contentW + panelPadX;
     win.h = panelY + contentH + bottomMargin;
 
+    // 🌟 装備中アイテムの BONUS 値とグロー色を算出するヘルパー
+    const statKeys = ['str', 'dex', 'int', 'luk', 'maxHp', 'maxMp', 'atk', 'matk', 'def'];
+    const calcEquipStatsSum = (obj) => {
+        if (!obj || typeof obj !== 'object') return 0;
+        return statKeys.reduce((acc, key) => {
+            let val = parseInt(obj[key], 10);
+            if (Number.isNaN(val)) val = 0;
+            if (key === 'maxHp' || key === 'maxMp') val = val / 10;
+            return acc + val;
+        }, 0);
+    };
+
+    const resolveSlotGlowColor = (targetItem) => {
+        if (!targetItem || typeof targetItem !== 'object') return null;
+
+        const currentAllStats = calcEquipStatsSum(targetItem);
+
+        let baseStats = targetItem.totalFirstStats;
+        if (baseStats === undefined || baseStats === null || Number.isNaN(Number(baseStats))) {
+            const catalogId = targetItem.item_id || targetItem.itemId || targetItem.id;
+            if (typeof ITEM_CATALOG !== 'undefined' && catalogId && ITEM_CATALOG[catalogId]) {
+                baseStats = calcEquipStatsSum(ITEM_CATALOG[catalogId]);
+            } else {
+                baseStats = currentAllStats;
+            }
+        }
+
+        const bonus = currentAllStats - Number(baseStats || 0);
+
+        if (bonus >= 30) return "#ff0000";      // 神級
+        if (bonus >= 25) return "#00ff00";      // 超伝説
+        if (bonus >= 20) return "#ffff00";      // 極上
+        if (bonus >= 15) return "#ff00ff";      // 伝説
+        if (bonus >= 10) return "#00ccff";      // 希少
+        return null;
+    };
+
     // 1. メインウィンドウ背景
     targetCtx.save();
     let winGrad = targetCtx.createLinearGradient(win.x, win.y, win.x, win.y + win.h);
@@ -16751,7 +17241,7 @@ function drawEquipmentWindow() {
 
     // ホバーされた未装備スロットのテキストを保持
     let hoveredSlotName = null;
-	let hoveredTooltipSlot = null;
+    let hoveredTooltipSlot = null;
 
     // 現在装備中のアバターアイテムをインベントリから探すヘルパー
     const equippedAvatarInv = (typeof hero !== 'undefined' && hero && Array.isArray(hero.inventory))
@@ -16778,14 +17268,17 @@ function drawEquipmentWindow() {
                         mouseX >= win.x + x && mouseX <= win.x + x + slotSize &&
                         mouseY >= win.y + y && mouseY <= win.y + y + slotSize;
 
-        const displayTarget = isAvatarSlot ? equippedAvatarKey : heroEquips[type];
+        const rawEquipSlotVal = heroEquips[type];
+        const equipKeyFromObj = (rawEquipSlotVal && typeof rawEquipSlotVal === 'object')
+            ? (rawEquipSlotVal.type || rawEquipSlotVal.name || rawEquipSlotVal.item_id || rawEquipSlotVal.id || type)
+            : rawEquipSlotVal;
+        const displayTarget = isAvatarSlot ? equippedAvatarKey : equipKeyFromObj;
 
         if (isHover) {
             targetCtx.fillStyle = "rgba(255, 255, 255, 0.15)";
             targetCtx.strokeStyle = "#fbbf24";
 
             if (isAvatarSlot && displayTarget) {
-                // アバター装備中：drawItemTooltip 用のデータを作る
                 const invData = equippedAvatarInv || {};
                 hoveredTooltipSlot = {
                     ...invData,
@@ -16797,7 +17290,6 @@ function drawEquipmentWindow() {
                     isCircleIcon: true
                 };
             } else if (!displayTarget) {
-                // 未装備スロット：スロット名を表示
                 hoveredSlotName = name;
             }
         }
@@ -16822,15 +17314,26 @@ function drawEquipmentWindow() {
             let equippedItemData = null;
             if (isAvatarSlot) {
                 equippedItemData = equippedAvatarInv || null;
-            } else if (hero.inventory && Array.isArray(hero.inventory)) {
-                equippedItemData = hero.inventory.find(inv =>
-                    inv && inv.isEquipped && (inv.type === displayTarget || inv.slotType === type)
+            } else if (typeof hero !== 'undefined' && hero && hero.inventory && Array.isArray(hero.inventory)) {
+                const matchedInv = hero.inventory.find(inv =>
+                    inv && (inv.isEquipped || inv.equipped) && (inv.type === displayTarget || inv.slotType === type)
                 );
+                if (matchedInv && rawEquipSlotVal && typeof rawEquipSlotVal === 'object') {
+                    equippedItemData = Object.assign({}, matchedInv, rawEquipSlotVal);
+                } else if (matchedInv) {
+                    equippedItemData = matchedInv;
+                } else if (rawEquipSlotVal && typeof rawEquipSlotVal === 'object') {
+                    equippedItemData = rawEquipSlotVal;
+                }
+            } else if (rawEquipSlotVal && typeof rawEquipSlotVal === 'object') {
+                equippedItemData = rawEquipSlotVal;
             }
 
-            let img = (typeof itemImages !== 'undefined') ? itemImages[displayTarget] : null;
-            if (!img && typeof sprites !== 'undefined' && sprites.items && sprites.items[displayTarget]) {
-                img = Array.isArray(sprites.items[displayTarget]) ? sprites.items[displayTarget][0] : sprites.items[displayTarget];
+            const imgKey = (equippedItemData && (equippedItemData.type || equippedItemData.imageName)) || displayTarget;
+            let img = (typeof itemImages !== 'undefined') ? (itemImages[imgKey] || itemImages[displayTarget]) : null;
+            if (!img && typeof sprites !== 'undefined' && sprites.items && (sprites.items[imgKey] || sprites.items[displayTarget])) {
+                const spriteEntry = sprites.items[imgKey] || sprites.items[displayTarget];
+                img = Array.isArray(spriteEntry) ? spriteEntry[0] : spriteEntry;
             }
 
             if (img && img.complete && img.naturalWidth > 0) {
@@ -16838,23 +17341,9 @@ function drawEquipmentWindow() {
                 const imgW = slotSize - padding * 2;
                 const imgH = slotSize - padding * 2;
 
-                const glowCol = (typeof getEquipGlowColor === 'function') ? getEquipGlowColor(equippedItemData) : null;
+                const glowCol = resolveSlotGlowColor(equippedItemData);
 
                 targetCtx.save();
-                if (glowCol) {
-                    targetCtx.shadowBlur = 10;
-                    targetCtx.shadowColor = glowCol;
-                    targetCtx.strokeStyle = glowCol;
-                    targetCtx.lineWidth = 2;
-                    if (targetCtx.roundRect) {
-                        targetCtx.beginPath();
-                        targetCtx.roundRect(x + 2, y + 2, slotSize - 4, slotSize - 4, 4);
-                        targetCtx.stroke();
-                    }
-                } else {
-                    targetCtx.shadowBlur = 3;
-                    targetCtx.shadowColor = "rgba(0,0,0,0.4)";
-                }
 
                 if (isAvatarSlot) {
                     const cx = x + slotSize / 2;
@@ -16873,15 +17362,12 @@ function drawEquipmentWindow() {
                     const cropY = (equippedItemData && equippedItemData.cropY !== undefined) ? equippedItemData.cropY : 0.25;
                     const cropScale = (equippedItemData && equippedItemData.cropScale !== undefined) ? equippedItemData.cropScale : 1.2;
 
-                    // 縦横比を保ったままスロット枠（imgW x imgH）にフィットさせる
                     let baseW = imgW;
                     let baseH = imgH;
                     if (aspect > 1) {
-                        // 横長画像：高さを基準にして幅を合わせる
                         baseH = imgH;
                         baseW = imgH * aspect;
                     } else if (aspect < 1) {
-                        // 縦長画像：幅を基準にして高さを合わせる
                         baseW = imgW;
                         baseH = imgW / aspect;
                     }
@@ -16889,13 +17375,28 @@ function drawEquipmentWindow() {
                     const drawW = baseW * cropScale;
                     const drawH = baseH * cropScale;
 
-                    // 中心基準でクロップ位置を調整（縦伸びを防ぐため縦横比は固定）
                     const drawX = cx - drawW * cropX;
                     const drawY = cy - drawH * cropY;
 
                     targetCtx.drawImage(img, drawX, drawY, drawW, drawH);
                 } else {
-                    targetCtx.drawImage(img, x + padding, y + padding, imgW, imgH);
+                    if (glowCol) {
+                        targetCtx.shadowBlur = 22;
+                        targetCtx.shadowColor = glowCol;
+                        targetCtx.shadowOffsetX = 0;
+                        targetCtx.shadowOffsetY = 0;
+                        targetCtx.drawImage(img, x + padding, y + padding, imgW, imgH);
+
+                        targetCtx.shadowBlur = 8;
+                        targetCtx.drawImage(img, x + padding, y + padding, imgW, imgH);
+
+                        targetCtx.shadowBlur = 0;
+                        targetCtx.drawImage(img, x + padding, y + padding, imgW, imgH);
+                    } else {
+                        targetCtx.shadowBlur = 3;
+                        targetCtx.shadowColor = "rgba(0,0,0,0.4)";
+                        targetCtx.drawImage(img, x + padding, y + padding, imgW, imgH);
+                    }
                 }
                 targetCtx.restore();
             }
@@ -20618,7 +21119,7 @@ canvas.addEventListener('mousemove', (e) => {
         canvas.style.cursor = "default";
         return;
     }
-    
+
     const rect = canvas.getBoundingClientRect();
     mouseX = e.clientX - rect.left;
     mouseY = e.clientY - rect.top;
@@ -20626,6 +21127,12 @@ canvas.addEventListener('mousemove', (e) => {
     const screenW = rect.width;
     const screenH = rect.height;
     const offset = 8;
+
+    const hasGrabbedEquip = Boolean(
+        typeof window !== 'undefined' &&
+        window._grabbedEquipHover &&
+        window._grabbedEquipHover.data
+    );
 
     // ------------------------------------------
     // 📊 ドラッグ移動処理（全ウィンドウ共通）
@@ -20655,16 +21162,16 @@ canvas.addEventListener('mousemove', (e) => {
     // メインCanvas側のバッグ描画が非表示（isHidden）のときはスキップして default を維持する
     const invWin = gameWindows["inventory"];
     if (invWin && invWin.isOpen && !invWin.isHidden) {
-        if (mouseX >= invWin.x && mouseX <= invWin.x + invWin.w && 
+        if (mouseX >= invWin.x && mouseX <= invWin.x + invWin.w &&
             mouseY >= invWin.y && mouseY <= invWin.y + invWin.h) {
-            
+
             // 閉じるボタンやヘッダーに重なっていないか確認
             if (invWin.isMouseOverClose(mouseX, mouseY)) {
-                canvas.style.cursor = "pointer";
+                canvas.style.cursor = hasGrabbedEquip ? "grabbing" : "pointer";
                 return;
             }
             if (invWin.isMouseOverHeader(mouseX, mouseY)) {
-                canvas.style.cursor = "move";
+                canvas.style.cursor = hasGrabbedEquip ? "grabbing" : "move";
                 return;
             }
 
@@ -20711,8 +21218,8 @@ canvas.addEventListener('mousemove', (e) => {
                 drawnIndex++;
             }
 
-            if (isOverBagItem || selectedSlotIndex !== -1) {
-                canvas.style.cursor = selectedSlotIndex !== -1 ? "grabbing" : "grab";
+            if (isOverBagItem || selectedSlotIndex !== -1 || hasGrabbedEquip) {
+                canvas.style.cursor = (selectedSlotIndex !== -1 || hasGrabbedEquip) ? "grabbing" : "grab";
                 return;
             }
         }
@@ -20721,18 +21228,18 @@ canvas.addEventListener('mousemove', (e) => {
     // 1.5. 次に装備ウィンドウ（equipment）の装備スロット上にあるかチェック
     const equipWin = gameWindows["equipment"];
     let isOverEquipItem = false;
-    
+
     if (equipWin && equipWin.isOpen) {
-        if (mouseX >= equipWin.x && mouseX <= equipWin.x + equipWin.w && 
+        if (mouseX >= equipWin.x && mouseX <= equipWin.x + equipWin.w &&
             mouseY >= equipWin.y && mouseY <= equipWin.y + equipWin.h) {
-            
+
             // 閉じるボタンやヘッダーに重なっていないか確認
             if (equipWin.isMouseOverClose(mouseX, mouseY)) {
-                canvas.style.cursor = "pointer";
+                canvas.style.cursor = hasGrabbedEquip ? "grabbing" : "pointer";
                 return;
             }
             if (equipWin.isMouseOverHeader(mouseX, mouseY)) {
-                canvas.style.cursor = "move";
+                canvas.style.cursor = hasGrabbedEquip ? "grabbing" : "move";
                 return;
             }
 
@@ -20741,10 +21248,16 @@ canvas.addEventListener('mousemove', (e) => {
                 for (const slotArea of equipWin.slotHitAreas) {
                     if (mouseX >= slotArea.x && mouseX <= slotArea.x + slotArea.w &&
                         mouseY >= slotArea.y && mouseY <= slotArea.y + slotArea.h) {
-                        
+
                         const heroEquips = (hero && hero.equipment) ? hero.equipment : {};
-                        const itemType = heroEquips[slotArea.slotType];
-                        
+                        const isAvatarSlot = (slotArea.slotType === 'avatar');
+                        const itemType = isAvatarSlot
+                            ? ((hero && (hero.equippedAvatar || hero.avatarKey)) ||
+                               (hero && Array.isArray(hero.inventory)
+                                   ? hero.inventory.find(inv => inv && inv.isEquipped && String(inv.name || inv.type || inv.avatar_key || '').toLowerCase().startsWith('avatar_'))
+                                   : null))
+                            : heroEquips[slotArea.slotType];
+
                         if (itemType) {
                             isOverEquipItem = true;
                         }
@@ -20753,8 +21266,12 @@ canvas.addEventListener('mousemove', (e) => {
                 }
             }
 
+            if (hasGrabbedEquip) {
+                canvas.style.cursor = "grabbing";
+                return;
+            }
             if (isOverEquipItem) {
-                canvas.style.cursor = "pointer";
+                canvas.style.cursor = "grab";
                 return;
             }
         }
@@ -20765,17 +21282,17 @@ canvas.addEventListener('mousemove', (e) => {
     for (const win of winList) {
         if (win.isOpen && !win.isHidden) {
             if (win.isMouseOverClose(mouseX, mouseY)) {
-                canvas.style.cursor = "pointer";
+                canvas.style.cursor = hasGrabbedEquip ? "grabbing" : "pointer";
                 foundWindow = true;
                 break;
             }
             if (win.isMouseOverHeader(mouseX, mouseY)) {
-                canvas.style.cursor = "move";
+                canvas.style.cursor = hasGrabbedEquip ? "grabbing" : "move";
                 foundWindow = true;
                 break;
             }
             if (win.isMouseOverWindow(mouseX, mouseY)) {
-                canvas.style.cursor = "default";
+                canvas.style.cursor = hasGrabbedEquip ? "grabbing" : "default";
                 foundWindow = true;
                 break;
             }
@@ -20791,7 +21308,7 @@ canvas.addEventListener('mousemove', (e) => {
     const tooltip = document.getElementById('item-tooltip');
 
     if (tooltip && typeof hero !== 'undefined' && hero && hero._renderActiveItems && hero._renderActiveItems.length > 0) {
-        let isWindowCoveringHUD = false; 
+        let isWindowCoveringHUD = false;
         for (const win of Object.values(gameWindows)) {
             if (win && win.isOpen && !win.isHidden) {
                 if (win.x < VIEW_CONFIG.SCREEN_WIDTH - 20 && win.x + win.w > VIEW_CONFIG.SCREEN_WIDTH - 200 &&
@@ -20821,7 +21338,7 @@ canvas.addEventListener('mousemove', (e) => {
             });
 
             if (hoveredItem) {
-                canvas.style.cursor = "pointer";
+                canvas.style.cursor = hasGrabbedEquip ? "grabbing" : "pointer";
                 foundActiveItemHUD = true;
 
                 const itemNames = {
@@ -20853,14 +21370,14 @@ canvas.addEventListener('mousemove', (e) => {
     for (let id in targetList) {
         const p = targetList[id];
         if (p.is_vending) {
-            const signW = 120; 
-            const signH = 40;  
+            const signW = 120;
+            const signH = 40;
             const signX = p.x - signW / 2;
             const signY = p.y - 80;
 
             if (mouseX >= signX && mouseX <= signX + signW &&
                 mouseY >= signY && mouseY <= signY + signH) {
-                canvas.style.cursor = "pointer";
+                canvas.style.cursor = hasGrabbedEquip ? "grabbing" : "pointer";
                 foundVending = true;
                 break;
             }
@@ -20885,8 +21402,8 @@ canvas.addEventListener('mousemove', (e) => {
 
     if (isDiscarding) {
         window._tenSlotCursorMode = 'default';
-        canvas.style.cursor = "default";
-    } else if (selectedSlotIndex !== -1) {
+        canvas.style.cursor = hasGrabbedEquip ? "grabbing" : "default";
+    } else if (selectedSlotIndex !== -1 || hasGrabbedEquip) {
         window._tenSlotCursorMode = 'grabbing';
         canvas.style.cursor = "grabbing";
     } else if (!isAnyWindowCovering && mouseY >= 130 && mouseY <= 170) {
@@ -20902,8 +21419,8 @@ canvas.addEventListener('mousemove', (e) => {
         window._tenSlotCursorMode = 'default';
         canvas.style.cursor = "default";
     }
-	
-	// ------------------------------------------
+
+    // ------------------------------------------
     // 👾 モンスターのオンマウス判定
     // ------------------------------------------
     window._hoveredEnemyInfo = null;
@@ -20913,14 +21430,19 @@ canvas.addEventListener('mousemove', (e) => {
             const box = window._enemyHitBoxes[i];
             if (mouseX >= box.left && mouseX <= box.right && mouseY >= box.top && mouseY <= box.bottom) {
                 window._hoveredEnemyInfo = box;
-                if (!isDiscarding && selectedSlotIndex === -1) {
+                if (!isDiscarding && selectedSlotIndex === -1 && !hasGrabbedEquip) {
                     canvas.style.cursor = "pointer";
                 }
                 break;
             }
         }
     }
+
+    if (hasGrabbedEquip) {
+        canvas.style.cursor = "grabbing";
+    }
 });
+
 
 // 既存の怪しい設定を上書きして固定する
 window.tCanvas = document.getElementById('tooltip-layer');
@@ -21549,27 +22071,79 @@ canvas.addEventListener('click', (event) => {
     }
 	
 	// ------------------------------------------------------------
-    // 2.5. 装備ウィンドウが開いている場合の判定
-    // ------------------------------------------------------------
-    const equipWin = (typeof gameWindows !== 'undefined') ? gameWindows["equipment"] : null;
-    let equipSlotType = '';
+// 2.5. 装備ウィンドウが開いている場合の判定
+// ------------------------------------------------------------
+const equipWin = (typeof gameWindows !== 'undefined') ? gameWindows["equipment"] : null;
+let equipSlotType = '';
 
-    if (targetIndex === -1 && equipWin && equipWin.isOpen && Array.isArray(equipWin.slotHitAreas)) {
-        const hitArea = equipWin.slotHitAreas.find(area =>
-            clickX >= area.x &&
-            clickX <= area.x + area.w &&
-            clickY >= area.y &&
-            clickY <= area.y + area.h
-        );
+if (targetIndex === -1 && equipWin && equipWin.isOpen && Array.isArray(equipWin.slotHitAreas)) {
+    const hitArea = equipWin.slotHitAreas.find(area =>
+        clickX >= area.x &&
+        clickX <= area.x + area.w &&
+        clickY >= area.y &&
+        clickY <= area.y + area.h
+    );
 
-        if (hitArea && hitArea.slotType) {
-            equipSlotType = String(hitArea.slotType);
-            clickedWindowType = 'equipment_window';
-            const slotIndexMap = { weapon: 100, sword: 100, shield: 101, cape: 102, avatar: 103 };
-            targetIndex = slotIndexMap[equipSlotType] !== undefined ? slotIndexMap[equipSlotType] : 200;
-            console.log('🖱️ [EQ-HIT] スロットヒット:', { clickX, clickY, hitArea, targetIndex });
+    if (hitArea && hitArea.slotType) {
+        equipSlotType = String(hitArea.slotType);
+        clickedWindowType = 'equipment_window';
+        const slotIndexMap = { weapon: 100, sword: 100, shield: 101, cape: 102, avatar: 103 };
+        targetIndex = slotIndexMap[equipSlotType] !== undefined ? slotIndexMap[equipSlotType] : 200;
+        console.log('🖱️ [EQ-HIT] スロットヒット:', { clickX, clickY, hitArea, targetIndex });
+
+        // 🌟 分離したドロップ判定を呼び出し（対象アイテムをドロップした場合はここで終了）
+        if (handleEquipSlotDropTest(equipSlotType, targetIndex)) {
+            return;
+        }
+
+        window._pendingGrabbedSlotIndex = -1;
+
+        // 🌟 装備中アイテムを掴みホバー切り替え（同じスロット再クリックで解除）
+        const slotKey = `${equipSlotType}_${targetIndex}`;
+        const heroEquips = (typeof hero !== 'undefined' && hero && hero.equipment) ? hero.equipment : {};
+        const isAvatarSlot = (equipSlotType === 'avatar');
+
+        const equippedAvatarInv = (typeof hero !== 'undefined' && hero && Array.isArray(hero.inventory))
+            ? hero.inventory.find(inv => {
+                if (!inv || !inv.isEquipped) return false;
+                const k = String(inv.name || inv.type || inv.avatar_key || '').toLowerCase();
+                return k.startsWith('avatar_');
+            })
+            : null;
+
+        const equippedAvatarKey = equippedAvatarInv
+            ? (equippedAvatarInv.name || equippedAvatarInv.type || equippedAvatarInv.avatar_key)
+            : (typeof hero !== 'undefined' && hero && (hero.equippedAvatar || hero.avatarKey) ? (hero.equippedAvatar || hero.avatarKey) : null);
+
+        const displayTarget = isAvatarSlot ? equippedAvatarKey : heroEquips[equipSlotType];
+
+        if (window._grabbedEquipHover && window._grabbedEquipHover.slotKey === slotKey) {
+            window._grabbedEquipHover = null;
+            canvas.style.cursor = "grab";
+        } else if (displayTarget) {
+            const invMatch = (typeof hero !== 'undefined' && hero && Array.isArray(hero.inventory))
+                ? (isAvatarSlot
+                    ? equippedAvatarInv
+                    : hero.inventory.find(inv => inv && inv.isEquipped && (inv.type === displayTarget || inv.slotType === equipSlotType)))
+                : null;
+
+            window._grabbedEquipHover = {
+                slotKey,
+                data: {
+                    ...(invMatch || {}),
+                    type: (invMatch && invMatch.type) || displayTarget,
+                    item_id: (invMatch && (invMatch.item_id || invMatch.itemId || invMatch.id)) || displayTarget,
+                    name: (invMatch && (invMatch.displayName || invMatch.display_name || invMatch.name || invMatch.label)) || displayTarget,
+                    isCircleIcon: isAvatarSlot ? true : Boolean(invMatch && invMatch.isCircleIcon)
+                }
+            };
+            canvas.style.cursor = "grabbing";
+        } else {
+            window._grabbedEquipHover = null;
+            canvas.style.cursor = "pointer";
         }
     }
+}
 
     // ------------------------------------------------------------
     // 3. ダブルクリックの実行判定 (共通ロジック)
@@ -21854,6 +22428,276 @@ canvas.addEventListener('click', (event) => {
         lastClickWindow = '';
     }
 });
+
+// ============================================================
+// :::EQUIP_SLOT_DROP_TEST::: 装備スロットへの強化書(2000001 / 2100001)ドロップ判定・強化適用
+// ============================================================
+function handleEquipSlotDropTest(equipSlotType, targetIndex) {
+    const grabbedSlotIdx = (typeof selectedSlotIndex !== 'undefined' && selectedSlotIndex !== -1)
+        ? selectedSlotIndex
+        : ((typeof window._pendingGrabbedSlotIndex === 'number') ? window._pendingGrabbedSlotIndex : -1);
+
+    const grabbedItem = (grabbedSlotIdx !== -1 && typeof hero !== 'undefined' && hero && Array.isArray(hero.inventory))
+        ? hero.inventory[grabbedSlotIdx]
+        : null;
+
+    const rawScrollId = grabbedItem
+        ? (grabbedItem.item_id ?? grabbedItem.id ?? grabbedItem.type)
+        : null;
+    const numericScrollId = Number(rawScrollId);
+
+    // 強化書のスペック定義（2000001: 30%書・失敗時50%破壊 / 2100001: 60%書・失敗時消滅なし）
+    const scrollSpecs = {
+        2000001: {
+            successRate: 0.30,   // 成功率 30%
+            destroyRate: 0.50,   // 失敗時 50% の確率で破壊
+            statBonus: {
+                atk: 5,          // 物理攻撃力 +5
+                str: 3,          // STR +3
+                def: 1           // 物理防御力 +1
+            }
+        },
+        2100001: {
+            successRate: 0.60,   // 成功率 60%
+            destroyRate: 0.00,   // 失敗時も消滅しない（0%）
+            statBonus: {
+                atk: 2,          // 物理攻撃力 +2
+                str: 1,          // STR +1
+                def: 0           // 物理防御力 +0
+            }
+        }
+    };
+
+    const scrollSpec = grabbedItem ? (scrollSpecs[numericScrollId] || scrollSpecs[String(rawScrollId)]) : null;
+    if (!scrollSpec) {
+        return false;
+    }
+
+    const logChat = (msg) => {
+        if (typeof appendLocalSystemChat === 'function') {
+            appendLocalSystemChat(msg);
+        } else if (typeof addChatMessage === 'function') {
+            addChatMessage(msg, 'system');
+        } else {
+            console.log(msg);
+        }
+    };
+
+    const resetGrabState = () => {
+        if (typeof selectedSlotIndex !== 'undefined') selectedSlotIndex = -1;
+        window._pendingGrabbedSlotIndex = -1;
+        if (typeof lastBagClickTime !== 'undefined') lastBagClickTime = 0;
+        if (typeof lastBagClickIndex !== 'undefined') lastBagClickIndex = -1;
+        window._grabbedEquipHover = null;
+        if (typeof canvas !== 'undefined' && canvas && canvas.style) {
+            canvas.style.cursor = 'grab';
+        }
+        if (typeof drawBagGrid === 'function') {
+            drawBagGrid();
+        }
+    };
+
+    // 1. 対象部位チェック（片手剣：weapon / sword スロット）
+    const isOneHandedSwordSlot = (equipSlotType === 'weapon' || equipSlotType === 'sword');
+    if (!isOneHandedSwordSlot) {
+        logChat('この書は片手剣にのみ使用できます。');
+        resetGrabState();
+        return true;
+    }
+
+    // 2. 装備中アイテムの実体を取得（hero.inventory 側の isEquipped オブジェクトを優先）
+    let targetEquipObj = null;
+    let targetEquipInvIndex = -1;
+    let resolvedEquipKey = equipSlotType;
+
+    const swordSlotKeys = ['weapon', 'sword', 'oneHandSword', 'mainHand'];
+    const candidateSlotKeys = Array.from(new Set([equipSlotType, ...swordSlotKeys].filter(Boolean)));
+
+    if (typeof hero !== 'undefined' && hero) {
+        if (hero.equipment && typeof hero.equipment === 'object') {
+            for (const key of candidateSlotKeys) {
+                const val = hero.equipment[key];
+                if (val && typeof val === 'object') {
+                    targetEquipObj = val;
+                    resolvedEquipKey = key;
+                    break;
+                }
+            }
+        }
+
+        if (Array.isArray(hero.inventory)) {
+            targetEquipInvIndex = hero.inventory.findIndex(inv => {
+                if (!inv || typeof inv !== 'object') return false;
+                if (!inv.isEquipped && !inv.equipped) return false;
+
+                if (targetEquipObj && inv === targetEquipObj) return true;
+
+                const invSlot = String(inv.slotType || inv.equipSlot || inv.slot || '').toLowerCase();
+                const invType = String(inv.type || inv.category || inv.itemType || '').toLowerCase();
+
+                if (candidateSlotKeys.map(k => k.toLowerCase()).includes(invSlot)) return true;
+                if (invType.includes('sword') || invType.includes('weapon')) return true;
+
+                const eqVal = hero.equipment ? hero.equipment[equipSlotType] : null;
+                if (typeof eqVal === 'string' || typeof eqVal === 'number') {
+                    if (
+                        String(inv.type) === String(eqVal) ||
+                        String(inv.item_id) === String(eqVal) ||
+                        String(inv.id) === String(eqVal)
+                    ) {
+                        return true;
+                    }
+                }
+                return false;
+            });
+
+            if (targetEquipInvIndex !== -1) {
+                if (targetEquipObj && typeof targetEquipObj === 'object') {
+                    targetEquipObj = Object.assign(hero.inventory[targetEquipInvIndex], targetEquipObj);
+                    hero.inventory[targetEquipInvIndex] = targetEquipObj;
+                } else {
+                    targetEquipObj = hero.inventory[targetEquipInvIndex];
+                }
+            }
+        }
+    }
+
+    if (!targetEquipObj || typeof targetEquipObj !== 'object') {
+        logChat('強化対象の片手剣が装備されていません。');
+        resetGrabState();
+        return true;
+    }
+
+    // ツールチップと同じ計算式で「アップグレード可能回数」を算出し、0 以下ならログなし・増減なしで終了
+    const totalUpgradeMax = Number(targetEquipObj.totalUpgrade ?? 7);
+    const usedUpgradeCount = Number(targetEquipObj.successCount || 0) + Number(targetEquipObj.failCount || 0);
+    const remainUpgrade = Math.max(0, totalUpgradeMax - usedUpgradeCount);
+
+    if (remainUpgrade <= 0) {
+        resetGrabState();
+        return true;
+    }
+
+    // 3. 強化書のスペック定義（scrollSpecs で確定済み）
+    const equipName = targetEquipObj.displayName || targetEquipObj.name || targetEquipObj.type || '片手剣';
+    const equipInstanceId = targetEquipObj.instanceId || null;
+    const resolvedEquipId =
+        (targetEquipObj && (targetEquipObj.equipment_id || targetEquipObj.equipmentId)) ||
+        (typeof hero !== 'undefined' && hero && Array.isArray(hero.inventory) && targetEquipInvIndex !== -1
+            ? (hero.inventory[targetEquipInvIndex]?.equipment_id || hero.inventory[targetEquipInvIndex]?.equipmentId)
+            : null) ||
+        null;
+    const scrollDbId = grabbedItem.db_id || null;
+    const scrollInstanceId = grabbedItem.instanceId || null;
+
+    // 4. 強化書を1枚消費（消費後の残数を控える）
+    let remainingScrollCount = 0;
+    if (hero && Array.isArray(hero.inventory) && grabbedSlotIdx !== -1 && hero.inventory[grabbedSlotIdx]) {
+        const curCount = Number(hero.inventory[grabbedSlotIdx].count || 1);
+        if (curCount > 1) {
+            remainingScrollCount = curCount - 1;
+            hero.inventory[grabbedSlotIdx].count = remainingScrollCount;
+        } else {
+            remainingScrollCount = 0;
+            hero.inventory[grabbedSlotIdx] = null;
+        }
+    }
+
+    // 5. 成功・失敗・破壊の確率判定
+    const isSuccess = Math.random() < scrollSpec.successRate;
+    let isDestroyed = false;
+
+    const bonusAtk = Number(scrollSpec.statBonus.atk || 0);
+    const bonusStr = Number(scrollSpec.statBonus.str || 0);
+    const bonusDef = Number(scrollSpec.statBonus.def || 0);
+
+        if (isSuccess) {
+        // --- 成功：ステータス上昇, successCount +1 ---
+        targetEquipObj.atk = Number(targetEquipObj.atk || 0) + bonusAtk;
+        targetEquipObj.str = Number(targetEquipObj.str || 0) + bonusStr;
+        targetEquipObj.def = Number(targetEquipObj.def || 0) + bonusDef;
+        targetEquipObj.successCount = Number(targetEquipObj.successCount || 0) + 1;
+
+        if (hero.equipment && typeof hero.equipment[resolvedEquipKey] === 'object' && hero.equipment[resolvedEquipKey] !== null) {
+            hero.equipment[resolvedEquipKey].atk = targetEquipObj.atk;
+            hero.equipment[resolvedEquipKey].str = targetEquipObj.str;
+            hero.equipment[resolvedEquipKey].def = targetEquipObj.def;
+            hero.equipment[resolvedEquipKey].successCount = targetEquipObj.successCount;
+        }
+
+        if (typeof recalculateHeroStats === 'function') {
+            recalculateHeroStats(hero);
+        } else if (typeof updateHeroStats === 'function') {
+            updateHeroStats(hero);
+        }
+
+        if (typeof playEnhanceSuccessSound === 'function') {
+            playEnhanceSuccessSound();
+        } else if (typeof playEffect === 'function' && typeof soundBuffers !== 'undefined' && soundBuffers && soundBuffers.enhanceSuccess) {
+            playEffect(soundBuffers.enhanceSuccess, 0.5);
+        }
+
+        const bonusParts = [];
+        if (bonusAtk > 0) bonusParts.push(`物理攻撃力+${bonusAtk}`);
+        if (bonusStr > 0) bonusParts.push(`STR+${bonusStr}`);
+        if (bonusDef > 0) bonusParts.push(`物理防御力+${bonusDef}`);
+        const bonusText = bonusParts.length > 0 ? `（${bonusParts.join(', ')}）` : '';
+
+        logChat(`✨ 書が光り輝き、神秘的な力が ${equipName} に伝わりました。${bonusText}`);
+    } else {
+        // --- 失敗：failCount +1、destroyRate が 0 より大きい場合のみ破壊判定 ---
+        targetEquipObj.failCount = Number(targetEquipObj.failCount || 0) + 1;
+        const effectiveDestroyRate = Number(scrollSpec.destroyRate || 0);
+        isDestroyed = effectiveDestroyRate > 0 && (Math.random() < effectiveDestroyRate);
+
+        if (hero.equipment && typeof hero.equipment[resolvedEquipKey] === 'object' && hero.equipment[resolvedEquipKey] !== null) {
+            hero.equipment[resolvedEquipKey].failCount = targetEquipObj.failCount;
+        }
+
+        if (typeof playEnhanceFailSound === 'function') {
+            playEnhanceFailSound();
+        } else if (typeof playEffect === 'function' && typeof soundBuffers !== 'undefined' && soundBuffers && soundBuffers.enhanceFail) {
+            playEffect(soundBuffers.enhanceFail, 0.5);
+        }
+
+        if (isDestroyed) {
+            if (targetEquipInvIndex !== -1 && Array.isArray(hero.inventory)) {
+                hero.inventory[targetEquipInvIndex] = null;
+            }
+            if (hero.equipment && hero.equipment[resolvedEquipKey]) {
+                hero.equipment[resolvedEquipKey] = null;
+            }
+            logChat(`💥 呪いにより ${equipName} は跡形もなく破壊されました…。`);
+        } else {
+            logChat(`💨 書が光り輝きましたが、${equipName} には何の変化も起きませんでした。`);
+        }
+    }
+
+    // 6. サーバー側へ結果を送信（サーバー同期・DB保存用）
+    if (typeof socket !== 'undefined' && socket && typeof socket.emit === 'function') {
+        socket.emit('enhance_equip', {
+            scrollId: Number.isFinite(numericScrollId) ? numericScrollId : rawScrollId,
+            scrollDbId,
+            scrollInstanceId,
+            remainingScrollCount,
+            equipmentId: resolvedEquipId,
+            instanceId: equipInstanceId,
+            equipSlotType: resolvedEquipKey,
+            targetIndex,
+            scrollSlotIndex: grabbedSlotIdx,
+            equipInvIndex: targetEquipInvIndex,
+            isSuccess,
+            isDestroyed,
+            statBonus: isSuccess ? scrollSpec.statBonus : null,
+            updatedItem: isDestroyed ? null : Object.assign({}, targetEquipObj, {
+                equipment_id: resolvedEquipId
+            })
+        });
+    }
+
+    resetGrabState();
+    return true;
+}
 
 // トレード用の数量選択モーダルを表示する関数
 function openTradeQuantityModal(item, maxCount, onComplete) {

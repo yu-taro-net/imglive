@@ -89,6 +89,9 @@ async function setupAudio() {
         login:          loadAudioFile(`${IMAGE_DOMAIN}sound_assets2/[s2_login]JRPG_UI_Chibi_Menu_Confirm_02.wav`),
         // 2026-8-13更新
         summon:         loadAudioFile(`${IMAGE_DOMAIN}sound_assets2/[s1_summon]maou_se_system06.mp3`),
+        // 🌟 強化成功・失敗SE（実際のファイル名に合わせて変更してください）
+        enhanceSuccess: loadAudioFile(`${IMAGE_DOMAIN}sound_assets2/[s2]JRPG_UI_Fantasy_Menu_Next_04v2.wav`),
+        enhanceFail:    loadAudioFile(`${IMAGE_DOMAIN}sound_assets2/[s2]JRPG_UI_Chibi_Menu_Confirm_01.wav`),
         // 🌟 ここでそれぞれのモンスターに合わせた音を指定してください
         // 2026-8-12更新
         monster1Die:    loadAudioFile(`${IMAGE_DOMAIN}sound_assets2/[xs1_monster_die]SharkEat.wav`),      // 普通の音
@@ -242,6 +245,20 @@ function playLoginSound() {
 
 function playSummonSound() {
     playEffect(soundBuffers.summon, 0.5, 1.1);
+}
+
+function playEnhanceSuccessSound() {
+    console.log("🔊 playEnhanceSuccessSound:", soundBuffers?.enhanceSuccess);
+    if (soundBuffers && soundBuffers.enhanceSuccess) {
+        playEffect(soundBuffers.enhanceSuccess, 0.5);
+    }
+}
+
+function playEnhanceFailSound() {
+    console.log("🔊 playEnhanceFailSound:", soundBuffers?.enhanceFail);
+    if (soundBuffers && soundBuffers.enhanceFail) {
+        playEffect(soundBuffers.enhanceFail, 0.5);
+    }
 }
 
 // ============================================================
