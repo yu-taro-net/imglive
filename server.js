@@ -5580,6 +5580,12 @@ socket.on('enhance_equip', async (payload) => {
             updatedItem
         } = payload;
 
+        const ENHANCE_SCROLL_IDS = ['2000001', '2100001', '2000002', '2100002'];
+        const rawScrollId = payload.scrollItemId ?? payload.scrollId ?? null;
+        const targetScrollIds = rawScrollId && ENHANCE_SCROLL_IDS.includes(String(rawScrollId))
+            ? [String(rawScrollId)]
+            : ENHANCE_SCROLL_IDS;
+
         const player = players && players[socket.id];
         const rawUserId =
             (player && (player.userId ?? player.user_id ?? player.id)) ??
@@ -5588,30 +5594,55 @@ socket.on('enhance_equip', async (payload) => {
         const parsedUserId = Number(rawUserId);
         const hasValidUserId = rawUserId !== null && rawUserId !== undefined && rawUserId !== '' && Number.isFinite(parsedUserId);
 
-        // 1. 強化書（id: 2000001）の user_inventory.quantity を更新または削除
+        // 1. 強化書（2000001 / 2100001 / 2000002 / 2100002）の user_inventory.quantity を更新または削除
         const nextQty = Number(remainingScrollCount ?? 0);
+        let scrollSqlHandled = false;
+
         if (scrollDbId && Number.isFinite(Number(scrollDbId))) {
             if (nextQty > 0) {
-                await pool.query(
+                const [updRes] = await pool.query(
                     'UPDATE user_inventory SET quantity = ? WHERE id = ?',
                     [nextQty, Number(scrollDbId)]
                 );
+                scrollSqlHandled = Boolean(updRes && updRes.affectedRows > 0);
             } else {
-                await pool.query(
+                const [delRes] = await pool.query(
                     'DELETE FROM user_inventory WHERE id = ?',
                     [Number(scrollDbId)]
                 );
+                scrollSqlHandled = Boolean(delRes && delRes.affectedRows > 0);
             }
-        } else if (hasValidUserId && scrollSlotIndex !== undefined && Number(scrollSlotIndex) !== -1) {
+        }
+
+        if (!scrollSqlHandled && hasValidUserId && scrollSlotIndex !== undefined && Number(scrollSlotIndex) !== -1) {
+            const placeholders = targetScrollIds.map(() => '?').join(', ');
+            if (nextQty > 0) {
+                const [updRes] = await pool.query(
+                    `UPDATE user_inventory SET quantity = ? WHERE user_id = ? AND slot_index = ? AND item_id IN (${placeholders})`,
+                    [nextQty, parsedUserId, Number(scrollSlotIndex), ...targetScrollIds]
+                );
+                scrollSqlHandled = Boolean(updRes && updRes.affectedRows > 0);
+            } else {
+                const [delRes] = await pool.query(
+                    `DELETE FROM user_inventory WHERE user_id = ? AND slot_index = ? AND item_id IN (${placeholders})`,
+                    [parsedUserId, Number(scrollSlotIndex), ...targetScrollIds]
+                );
+                scrollSqlHandled = Boolean(delRes && delRes.affectedRows > 0);
+            }
+        }
+
+        // slot_index や db_id がずれていた場合のフォールバック（該当ユーザーの強化書行を更新または削除）
+        if (!scrollSqlHandled && hasValidUserId) {
+            const placeholders = targetScrollIds.map(() => '?').join(', ');
             if (nextQty > 0) {
                 await pool.query(
-                    "UPDATE user_inventory SET quantity = ? WHERE user_id = ? AND slot_index = ? AND item_id = '2000001'",
-                    [nextQty, parsedUserId, Number(scrollSlotIndex)]
+                    `UPDATE user_inventory SET quantity = ? WHERE user_id = ? AND item_id IN (${placeholders}) ORDER BY id ASC LIMIT 1`,
+                    [nextQty, parsedUserId, ...targetScrollIds]
                 );
             } else {
                 await pool.query(
-                    "DELETE FROM user_inventory WHERE user_id = ? AND slot_index = ? AND item_id = '2000001'",
-                    [parsedUserId, Number(scrollSlotIndex)]
+                    `DELETE FROM user_inventory WHERE user_id = ? AND item_id IN (${placeholders}) ORDER BY id ASC LIMIT 1`,
+                    [parsedUserId, ...targetScrollIds]
                 );
             }
         }
@@ -5623,19 +5654,35 @@ socket.on('enhance_equip', async (payload) => {
             payload.equipmentId ||
             null;
 
+        const equipInvIdx = Number(payload.equipInvIndex);
         const targetSlotIdx =
-            (updatedItem && updatedItem.slot_index !== undefined && updatedItem.slot_index !== null)
-                ? Number(updatedItem.slot_index)
-                : ((payload.targetIndex !== undefined && payload.targetIndex !== null && Number(payload.targetIndex) !== -1)
-                    ? Number(payload.targetIndex)
-                    : null);
+            Number.isFinite(equipInvIdx) && equipInvIdx >= 0
+                ? equipInvIdx
+                : ((updatedItem && updatedItem.slot_index !== undefined && updatedItem.slot_index !== null)
+                    ? Number(updatedItem.slot_index)
+                    : ((payload.targetIndex !== undefined && payload.targetIndex !== null && Number(payload.targetIndex) !== -1)
+                        ? Number(payload.targetIndex)
+                        : null));
 
-        // サーバー側メモリ（player.inventory）から装備中のアイテムや対象スロットから equipment_id を探す
+        const slotTypeLower = String(payload.equipSlotType || (updatedItem && updatedItem.type) || '').toLowerCase();
+        const expectsShield = slotTypeLower.includes('shield') || slotTypeLower.includes('offhand') || slotTypeLower.includes('subhand') || String(rawScrollId) === '2000002' || String(rawScrollId) === '2100002';
+
+        const matchesExpectedSlotItem = (it) => {
+            if (!it || typeof it !== 'object') return false;
+            const t = String(it.type || it.category || it.name || '').toLowerCase();
+            if (expectsShield) {
+                return t.includes('shield');
+            }
+            if (t.includes('shield')) return false;
+            return t.includes('sword') || t.includes('weapon');
+        };
+
+        // サーバー側メモリ（player.inventory）から対象スロット・対象部位の equipment_id を探す
         if (!equipInstanceId && player && Array.isArray(player.inventory)) {
-            const memEquip = player.inventory.find((it) => {
+            const memEquip = player.inventory.find((it, idx) => {
                 if (!it || typeof it !== 'object') return false;
-                if (targetSlotIdx !== null && Number(it.slot_index) === targetSlotIdx && it.equipment_id) return true;
-                if (it.isEquipped && it.equipment_id) return true;
+                if (targetSlotIdx !== null && idx === targetSlotIdx && it.equipment_id) return true;
+                if (it.isEquipped && it.equipment_id && matchesExpectedSlotItem(it)) return true;
                 return false;
             });
             if (memEquip && memEquip.equipment_id) {
@@ -5747,9 +5794,10 @@ socket.on('enhance_equip', async (payload) => {
             player.inventory.forEach((item, idx) => {
                 if (!item) return;
 
+                const itemIdStr = String(item.item_id || item.id || '');
                 const isScrollMatch =
                     (scrollDbId && Number(item.db_id || item.id) === Number(scrollDbId)) ||
-                    (scrollSlotIndex !== undefined && Number(item.slot_index) === Number(scrollSlotIndex) && String(item.item_id || item.id) === '2000001');
+                    (scrollSlotIndex !== undefined && Number(item.slot_index) === Number(scrollSlotIndex) && targetScrollIds.includes(itemIdStr));
 
                 if (isScrollMatch) {
                     if (nextQty > 0) {
@@ -5761,8 +5809,8 @@ socket.on('enhance_equip', async (payload) => {
                 }
 
                 const isEquipMatch =
-                    hasValidEquipId &&
-                    Number(item.equipment_id || item.equipmentId) === parsedEquipId;
+                    (hasValidEquipId && Number(item.equipment_id || item.equipmentId) === parsedEquipId) ||
+                    (!hasValidEquipId && targetSlotIdx !== null && Number.isFinite(targetSlotIdx) && idx === targetSlotIdx && matchesExpectedSlotItem(item));
 
                 if (isEquipMatch) {
                     if (isDestroyed) {
@@ -5780,6 +5828,8 @@ socket.on('enhance_equip', async (payload) => {
                     }
                 }
             });
+
+            socket.emit('inventory_update', player.inventory);
         }
     } catch (err) {
         console.error('[enhance_equip] 永続更新エラー:', err);
@@ -5794,8 +5844,8 @@ socket.on('equipItem', async (data) => {
         const player = players[socket.id];
         if (!player || !player.inventory) return;
 
-        const slotIndex = parseInt(data.slotIndex);
-        if (slotIndex < 0 || slotIndex >= player.inventory.length) return;
+        const slotIndex = parseInt(data.slotIndex, 10);
+        if (Number.isNaN(slotIndex) || slotIndex < 0 || slotIndex >= player.inventory.length) return;
 
         const item = player.inventory[slotIndex];
         if (!item) return;
@@ -5805,23 +5855,82 @@ socket.on('equipItem', async (data) => {
             item.isEquipped = false;
         }
 
-        const itemTypeStr = String(item.type || item.name || "").toLowerCase();
-        const isEquipment = ['sword', 'shield'].includes(itemTypeStr);
+        const getEquipCategory = (inv) => {
+            const rawId = Number(inv.item_id ?? inv.itemId ?? inv.id ?? 0);
+            const tStr = String(inv.type || "").toLowerCase();
+            const nStr = String(inv.name || "").toLowerCase();
+            const sStr = String(inv.slotType || "").toLowerCase();
+            const cStr = String(inv.category || inv.item_type || "").toLowerCase();
+            const aStr = String(inv.avatar_key || inv.avatarKey || "").toLowerCase();
+
+            const isAvatar =
+                Boolean(inv.isCircleIcon) ||
+                sStr === 'avatar' ||
+                tStr === 'avatar' ||
+                tStr.startsWith('avatar_') ||
+                nStr.startsWith('avatar_') ||
+                aStr.startsWith('avatar_');
+
+            if (isAvatar) return { category: 'avatar', isEquipment: true, isAvatar: true, isRing: false };
+
+            const isRing =
+                rawId === 30005 ||
+                tStr === 'ring' ||
+                tStr === 'ring_emerald' ||
+                tStr.startsWith('ring_') ||
+                nStr === 'ring' ||
+                nStr === 'ring_emerald' ||
+                nStr.startsWith('ring_') ||
+                cStr === 'ring' ||
+                sStr === 'ring';
+
+            if (isRing) return { category: 'ring', isEquipment: true, isAvatar: false, isRing: true };
+
+            const isSwordEquip =
+                rawId === 10035 ||
+                rawId === 101 ||
+                tStr === 'sword' ||
+                tStr === 'weapon' ||
+                tStr === 'sword_r5_07' ||
+                tStr.startsWith('sword_') ||
+                nStr === 'sword_r5_07' ||
+                cStr === 'sword' ||
+                cStr === 'weapon' ||
+                sStr === 'sword' ||
+                sStr === 'weapon';
+
+            if (isSwordEquip) {
+                return { category: 'sword', isEquipment: true, isAvatar: false, isRing: false };
+            }
+
+            if (rawId === 102 || tStr === 'shield' || cStr === 'shield') {
+                return { category: 'shield', isEquipment: true, isAvatar: false, isRing: false };
+            }
+
+            return { category: tStr, isEquipment: false, isAvatar: false, isRing: false };
+        };
+
+        const targetInfo = getEquipCategory(item);
+        const isAvatarItem = targetInfo.isAvatar;
+        const normalizedCategory = targetInfo.category;
+        const isEquipment = targetInfo.isEquipment;
 
         if (!isEquipment) {
             return;
         }
 
-        // 🌟 これから「装備しようとする」場合（現在 false で、これから true にしようとする時）
-        const willEquip = !item.isEquipped;
+        // 🌟 これから「装備しようとする」場合（現在 false / 0 で、これから true にしようとする時）
+        const willEquip = !Boolean(item.isEquipped);
 
         if (willEquip) {
-            // 同じタイプ（例: 'sword' 同士）のアイテムがすでに装備されていたら強制的に外す
+            // 同じタイプ（例: 'sword' 同士、'ring' 同士、'avatar' 同士）のアイテムがすでに装備されていたら強制的に外す
             for (const [idx, invItem] of player.inventory.entries()) {
                 if (invItem && invItem.isEquipped && idx !== slotIndex) {
-                    const invItemTypeStr = String(invItem.type || invItem.name || "").toLowerCase();
+                    const invInfo = getEquipCategory(invItem);
+                    const invCategory = invInfo.category;
+
                     // 同じ種類（タイプ）の装備品を見つけたら外す
-                    if (invItemTypeStr === itemTypeStr) {
+                    if (invCategory === normalizedCategory) {
                         invItem.isEquipped = false;
                         console.log(`[Equip Swap] 既に装備中の同種アイテム（スロット ${idx}: ${invItem.name}）を外しました。`);
 
@@ -5840,6 +5949,25 @@ socket.on('equipItem', async (data) => {
 
         // 🌟 フラグを反転させる（装備する ⇄ 外す）
         item.isEquipped = willEquip;
+
+        // アバター状態の反映・解除
+        if (isAvatarItem) {
+            if (willEquip) {
+                const avatarKey = item.avatar_key || item.avatarKey || item.type || item.name || null;
+                player.equippedAvatar = avatarKey;
+                player.avatarKey = avatarKey;
+                if (player.equipment && typeof player.equipment === 'object' && 'avatar' in player.equipment) {
+                    player.equipment.avatar = item;
+                }
+            } else {
+                player.equippedAvatar = null;
+                player.avatarKey = null;
+                player.avatarVisual = null;
+                if (player.equipment && typeof player.equipment === 'object' && 'avatar' in player.equipment) {
+                    player.equipment.avatar = null;
+                }
+            }
+        }
 
         console.log(`[Equip] ${player.name} がスロット ${slotIndex} の ${item.name} の装備状態を ${item.isEquipped} に変更しました。`);
 
@@ -6749,17 +6877,15 @@ socket.on('useConsumableItem', async (data) => {
     try {
         const player = players[socket.id];
         const userId = player && (player.dbId || player.db_id);
-        
-        // プレイヤーやインベントリが存在しない場合は中断
+
         if (!player || !player.inventory || !userId) {
             return;
         }
 
-        const slotIndex = parseInt(data.slotIndex);
+        const slotIndex = parseInt(data.slotIndex, 10);
         const requestedItemName = (data.itemName || "").toLowerCase();
 
-        // 🌟 範囲チェックを 50スロット（0〜49枠）に拡張
-        if (slotIndex < 0 || slotIndex >= 50) {
+        if (Number.isNaN(slotIndex) || slotIndex < 0 || slotIndex >= 50) {
             console.log(`[ItemUse] 無効なスロットインデックスです: ${slotIndex}`);
             return;
         }
@@ -6770,506 +6896,216 @@ socket.on('useConsumableItem', async (data) => {
             return;
         }
 
-        // 不正防止：インベントリ上のアイテム名と一致しているかチェック
         const currentItemName = (item.name || item.type || "").toLowerCase();
         if (currentItemName !== requestedItemName) {
             console.log(`[ItemUse] アイテム名が一致しません (要求: ${requestedItemName}, 実際: ${currentItemName})`);
             return;
         }
 
-        // データベース接続とトランザクション開始
         const connection = await pool.getConnection();
         try {
             await connection.beginTransaction();
 
-            // 🌟 1. データベースの各カタログに存在するか、名前やIDで柔軟に順次チェック
             let catalogItem = null;
             let catalogSource = null;
-            
-            // 消費アイテムカタログを検索 (name, display_name, item_id のいずれかに一致するか)
-            let [rows] = await connection.query(
-                'SELECT * FROM item_consume_catalog WHERE LOWER(name) = ? OR LOWER(display_name) = ? OR CAST(item_id AS CHAR) = ?', 
-                [requestedItemName, requestedItemName, requestedItemName]
-            );
-            
-            if (rows.length > 0) {
-                catalogItem = rows[0];
-                catalogSource = 'consume';
+
+            if (typeof resolveItemCatalog === 'function') {
+                const resolved = await resolveItemCatalog(connection, requestedItemName);
+                catalogItem = resolved.catalogItem;
+                catalogSource = resolved.catalogSource;
             } else {
-                // 見つからなければ ETCカタログを検索
-                [rows] = await connection.query(
-                    'SELECT * FROM item_etc_catalog WHERE LOWER(name) = ? OR LOWER(display_name) = ? OR CAST(item_id AS CHAR) = ?', 
+                let [rows] = await connection.query(
+                    'SELECT * FROM item_consume_catalog WHERE LOWER(name) = ? OR LOWER(display_name) = ? OR CAST(item_id AS CHAR) = ?',
                     [requestedItemName, requestedItemName, requestedItemName]
                 );
                 if (rows.length > 0) {
                     catalogItem = rows[0];
-                    catalogSource = 'etc';
+                    catalogSource = 'consume';
                 } else {
-                    // それでも見つからなければ 装備カタログも検索
                     [rows] = await connection.query(
-                        'SELECT * FROM item_equip_catalog WHERE LOWER(name) = ? OR LOWER(display_name) = ? OR CAST(item_id AS CHAR) = ?', 
+                        'SELECT * FROM item_etc_catalog WHERE LOWER(name) = ? OR LOWER(display_name) = ? OR CAST(item_id AS CHAR) = ?',
                         [requestedItemName, requestedItemName, requestedItemName]
                     );
                     if (rows.length > 0) {
                         catalogItem = rows[0];
-                        catalogSource = 'equip';
+                        catalogSource = 'etc';
                     } else {
-                        // 🌟 最後に アバターカタログ (avatar_item_catalog) を検索
                         [rows] = await connection.query(
-                            'SELECT * FROM avatar_item_catalog WHERE LOWER(avatar_key) = ? OR LOWER(display_name) = ? OR CAST(item_id AS CHAR) = ?', 
+                            'SELECT * FROM item_equip_catalog WHERE LOWER(name) = ? OR LOWER(display_name) = ? OR CAST(item_id AS CHAR) = ?',
                             [requestedItemName, requestedItemName, requestedItemName]
                         );
                         if (rows.length > 0) {
                             catalogItem = rows[0];
-                            catalogSource = 'avatar';
+                            catalogSource = 'equip';
+                        } else {
+                            [rows] = await connection.query(
+                                'SELECT * FROM avatar_item_catalog WHERE LOWER(avatar_key) = ? OR LOWER(display_name) = ? OR CAST(item_id AS CHAR) = ?',
+                                [requestedItemName, requestedItemName, requestedItemName]
+                            );
+                            if (rows.length > 0) {
+                                catalogItem = rows[0];
+                                catalogSource = 'avatar';
+                            }
                         }
                     }
                 }
             }
 
-            // どのカタログにも存在しない場合
             if (!catalogItem) {
                 console.log(`[Server] カタログに存在しないため使用できません: ${requestedItemName}`);
                 await connection.rollback();
                 return;
             }
 
+            // 🛡️ 装備品（item_equip_catalog）や指輪（30005 / ring）は消費アイテムとして減算・削除しない
+            const itemNumId = Number(item.item_id ?? item.itemId ?? item.id ?? catalogItem.item_id ?? 0);
+            const itemTypeStr = String(item.type || "").toLowerCase();
+            const itemCatStr = String(item.category || item.item_type || catalogItem.category || "").toLowerCase();
+            const isRingOrEquip = (
+                catalogSource === 'equip' ||
+                itemNumId === 30005 ||
+                itemTypeStr === 'ring' ||
+                itemTypeStr === 'ring_emerald' ||
+                itemTypeStr.startsWith('ring_') ||
+                currentItemName === 'ring' ||
+                currentItemName === 'ring_emerald' ||
+                currentItemName.startsWith('ring_') ||
+                itemCatStr === 'ring'
+            );
+
+            if (isRingOrEquip) {
+                console.log(`🛡️ [ItemUse Guard] 装備/指輪 (${currentItemName}, ID:${itemNumId}) は消費対象外のため中断します。`);
+                await connection.rollback();
+                return;
+            }
+
             const isAvatarItem = (catalogSource === 'avatar') || requestedItemName.startsWith('avatar_');
-            
-            let summonItemId = 2080;
 
-            // 2. 効果ごとの個別処理（HP回復や特殊効果など）
-            switch (requestedItemName) {
-                case 'sweets':
-                    if (typeof player.hp !== 'undefined' && typeof player.maxHp !== 'undefined') {
-                        player.hp = Math.min(player.maxHp, player.hp + 50);
+            const effectResult = await executeConsumableItemEffect({
+                requestedItemName,
+                player,
+                socket,
+                connection,
+                item,
+                slotIndex,
+                catalogItem,
+                isAvatarItem
+            });
+
+            if (effectResult && effectResult.aborted) {
+                return;
+            }
+
+            // アバター着脱以外の消費アイテムは個数を1減らす（treasure は自前でスロット処理している場合は除外可）
+            if (!isAvatarItem && requestedItemName !== 'treasure') {
+                const currentQty = Number(item.quantity ?? item.count ?? 1);
+                const nextQty = Math.max(0, currentQty - 1);
+
+                if (nextQty > 0) {
+                    if (item.quantity !== undefined) item.quantity = nextQty;
+                    if (item.count !== undefined) item.count = nextQty;
+                    if (item.quantity === undefined && item.count === undefined) {
+                        item.quantity = nextQty;
                     }
-                    console.log(`[Server] プレイヤーが sweets を使用してHPが回復しました。`);
-					
-                    socket.emit('player_healed', {
-                        hp: player.hp,
-                        healAmount: 50
-                    });
-	
-                    break;
-					
-				case 'exp':
-                    console.log(`[Server] プレイヤーが exp アイテムを使用しました。`);
 
-                    if (player) {
-                        const expGainAmount = 100;
-                        if (typeof addExperience === 'function') {
-                            addExperience(player, expGainAmount, socket);
-                        } else {
-                            player.exp = (Number(player.exp) || 0) + expGainAmount;
-                            socket.emit('player_exp_updated', {
-                                exp: player.exp,
-                                gainedExp: expGainAmount
-                            });
-                        }
+                    await connection.query(
+                        'UPDATE user_inventory SET quantity = ? WHERE user_id = ? AND slot_index = ?',
+                        [nextQty, userId, slotIndex]
+                    );
+                } else {
+                    player.inventory[slotIndex] = null;
 
-                        if (typeof LOG !== 'undefined' && LOG.SUCCESS) {
-                            LOG.SUCCESS(`✨ ${player.name || 'プレイヤー'} は経験値アイテムで EXP +${expGainAmount} を獲得した！`);
-                        }
-                    }
-                    break;
+                    await connection.query(
+                        'DELETE FROM user_inventory WHERE user_id = ? AND slot_index = ?',
+                        [userId, slotIndex]
+                    );
+                }
+            }
 
-                case 'pouch':
-                    console.log(`[Server] プレイヤーが pouch（モンスターの包み）を開けました！`);
-                    summonItemId = 2080;
-                    if (typeof executeSummon === 'function') {
-                        (async () => {
-                            try {
-                                await executeSummon(socket, summonItemId);
-                                console.log("✅ [Server] 包みからの召喚処理が完了しました！");
-                                if (typeof LOG !== 'undefined' && LOG.GRAY) LOG.GRAY(`🎁 包みからの召喚処理が完了しました！`);
-                            } catch (e) {
-                                console.error("❌ [Server] 包みからの召喚でエラー発生:", e);
-                            }
-                        })();
-                    }
-                    break;
+            await connection.commit();
 
-                case 'pouch_slime':
-                    console.log(`[Server] プレイヤーが スライムの包み を開けました！`);
-                    
-                    const summonItemIds = [2080, 2090, 2100, 2110, 2120];
+            if (!isAvatarItem && requestedItemName !== 'treasure') {
+                socket.emit('inventory_update', player.inventory);
+            }
+        } catch (err) {
+            await connection.rollback();
+            throw err;
+        } finally {
+            connection.release();
+        }
+    } catch (err) {
+        console.error("❌ [ItemUse] 消費アイテム使用処理エラー:", err);
+    }
+});
 
-                    if (typeof executeSummon === 'function') {
-                        (async () => {
-                            try {
-                                for (const id of summonItemIds) {
-                                    await executeSummon(socket, id);
-                                }
-                                console.log("✅ [Server] 包みからたくさんのモンスターが一斉に召喚されました！");
-                                if (typeof LOG !== 'undefined' && LOG.GRAY) LOG.GRAY(`🎁 包みからたくさんのモンスターが飛び出した！`);
-                            } catch (e) {
-                                console.error("❌ [Server] 包みからの召喚でエラー発生:", e);
-                            }
-                        })();
-                    }
-                    break;
+    } catch (globalError) {
+        // 🚨 接続時の根本的なエラーをキャッチ
+        debugChat(`🚨 Socket接続処理で重大な不具合: ${globalError.message}`, 'error');
+    }
+});
 
-                case 'milk_tea':
-                    if (typeof player.hp !== 'undefined' && typeof player.maxHp !== 'undefined') {
-                        player.hp = Math.min(player.maxHp, player.hp + 100);
-                    }
-                    console.log(`[Server] プレイヤーが 絶品ミルクティー を使用しました。`);
-                    
-                    socket.emit('player_healed', {
-                        hp: player.hp,
-                        healAmount: 100
-                    });
-
-                    break;
-
-                case 'scroll_star':
-                    console.log(`[Server] プレイヤーが scroll_star を使用しました。`);
-                    break;
-                    
-                case 'avatar':
-                    const targetModelId = player.model_id || player.group || 8;
-                    if (typeof LOG !== 'undefined' && LOG.SUCCESS) {
-                        LOG.SUCCESS(`🎭 ${player.name} (ModelID: ${targetModelId}) のキャラ選択画面を呼び出します`);
-                    } else {
-                        console.log(`🎭 ${player.name} (ModelID: ${targetModelId}) のキャラ選択画面を呼び出します`);
-                    }
-                    socket.emit('request_char_select2', { modelId: targetModelId });
-                    player.isSelectingChar = true;
-                    console.log(`[Server] プレイヤーが avatar を使用しました。`);
-                    break;
-                    
-                case 'freemarket':
-                    console.log(`--- [Vending] ${player.name || socket.id} が露店アイテムを使用 ---`);
-                    socket.emit('request_open_vending_ui');
-                    if (typeof LOG !== 'undefined' && LOG.SUCCESS) {
-                        LOG.SUCCESS(`🏪 ${player.name || socket.id} の露店開設プロセスを開始しました`);
-                    }
-                    console.log(`[Server] プレイヤーが freemarket を使用しました。`);
-                    break;
-                    
-                case 'levelup':
-                    console.log(`[Server] プレイヤーが levelup アイテムを使用しました。`);
-                    
-                    if (player) {
-                        const requiredExp = LEVEL_TABLE[player.level] || (player.level * 100);
-                        addExperience(player, requiredExp, socket);
-
-                        if (typeof LOG !== 'undefined' && LOG.SUCCESS) {
-                            LOG.SUCCESS(`🆙 ${player.name || 'プレイヤー'} はレベルアップアイテムの効果で Lv.${player.level} に上がった！`);
-                        }
-                    }
-                    break;
-
-                case 'clear':
-                    console.log(`[Server] プレイヤーが clear アイテムを使用しました。`);
-                    player.isInvincible = true;
-                    const status = "ON";
-                    
-                    if (typeof LOG !== 'undefined' && LOG.SUCCESS) {
-                        LOG.SUCCESS(`🛡️ ゴッドモードを ${status} にしました`);
-                    } else {
-                        console.log(`🛡️ ゴッドモードを ${status} にしました`);
-                    }
-                    
-                    socket.emit('player_update_godmode', { isInvincible: player.isInvincible });
-                    break;
-
-                case 'treasure':
-                    console.log(`[Server] プレイヤーが 宝箱 を開封しました。ガチャ処理開始...`);
-                    
-                    const usedSlotIndex = typeof slotIndex !== 'undefined' ? slotIndex : -1;
-
-                    (async () => {
-                        try {
-                            const gachaPool = [
-                                { id: 213, category: 'consume' },
-                                { id: 214, category: 'consume' },
-                                { id: 215, category: 'consume' },
-                                { id: 216, category: 'consume' },
-                                { id: 217, category: 'consume' },
-                                { id: 218, category: 'consume' },
-                                { id: '101', category: 'sword' },
-                                { id: '102', category: 'shield' },
-                            ];
-
-                            const randomPick = gachaPool[Math.floor(Math.random() * gachaPool.length)];
-                            let wonItem = null;
-                            let isEquipment = false;
-
-                            if (randomPick.category === 'consume') {
-                                const [rows] = await pool.query('SELECT * FROM item_consume_catalog WHERE item_id = ?', [randomPick.id]);
-                                if (rows.length > 0) {
-                                    const item = rows[0];
-                                    wonItem = {
-                                        item_id: String(randomPick.id),
-                                        name: item.name,
-                                        type: item.name,
-                                        displayName: item.display_name,
-                                        imageName: item.image_name || item.name,
-                                        count: 1
-                                    };
-                                }
-                            } 
-                            else if (randomPick.category === 'sword' || randomPick.category === 'shield') {
-                                isEquipment = true;
-                                const isSword = randomPick.category === 'sword';
-                                const catalogId = isSword ? 101 : 102;
-
-                                const [catalogRows] = await pool.query('SELECT * FROM item_equip_catalog WHERE item_id = ?', [catalogId]);
-                                const dbCatalog = catalogRows.length > 0 ? catalogRows[0] : null;
-                                const catalogBase = dbCatalog || ((typeof ITEM_CATALOG !== 'undefined' && ITEM_CATALOG[catalogId]) ? ITEM_CATALOG[catalogId] : null);
-
-                                const stats = typeof identifyItem === 'function' ? identifyItem(randomPick.category) : {
-                                    qualityLabel: "", itemColor: "#ffffff",
-                                    atk: 0, def: 0, matk: 0, str: 0, dex: 0, int: 0, luk: 0, maxHp: 0, maxMp: 0
-                                };
-
-                                const finalAtk = (stats.atk !== undefined) ? stats.atk : (catalogBase ? catalogBase.atk : (isSword ? 15 : 0));
-                                const finalDef = (stats.def !== undefined) ? stats.def : (catalogBase ? catalogBase.def : (isSword ? 0 : 10));
-                                const finalMatk = (stats.matk !== undefined) ? stats.matk : (catalogBase ? catalogBase.matk : 0);
-                                const finalStr = (stats.str !== undefined) ? stats.str : (catalogBase ? catalogBase.str : Math.floor(Math.random() * 3));
-                                const finalDex = (stats.dex !== undefined) ? stats.dex : (catalogBase ? catalogBase.dex : Math.floor(Math.random() * 3));
-                                const finalInt = (stats.int !== undefined) ? stats.int : (catalogBase ? catalogBase.int : 0);
-                                const finalLuk = (stats.luk !== undefined) ? stats.luk : (catalogBase ? catalogBase.luk : 0);
-                                const finalMaxHp = (stats.maxHp !== undefined) ? stats.maxHp : (catalogBase ? catalogBase.maxHp : 10);
-                                const finalMaxMp = (stats.maxMp !== undefined) ? stats.maxMp : (catalogBase ? catalogBase.maxMp : 10);
-                                
-                                const baseAtk = catalogBase ? (catalogBase.atk || 0) : 0;
-                                const baseDef = catalogBase ? (catalogBase.def || 0) : 0;
-                                const baseMatk = catalogBase ? (catalogBase.matk || 0) : 0;
-                                const baseStr = catalogBase ? (catalogBase.str || 0) : 0;
-                                const baseDex = catalogBase ? (catalogBase.dex || 0) : 0;
-                                const baseInt = catalogBase ? (catalogBase.int || 0) : 0;
-                                const baseLuk = catalogBase ? (catalogBase.luk || 0) : 0;
-                                const baseMaxHp = catalogBase ? (catalogBase.maxHp || 0) : 0;
-                                const baseMaxMp = catalogBase ? (catalogBase.maxMp || 0) : 0;
-
-                                const totalFirstStats = baseAtk + baseDef + baseMatk + baseStr + baseDex + baseInt + baseLuk + Math.floor(baseMaxHp / 10) + Math.floor(baseMaxMp / 10);
-                                const sumAllStats = finalAtk + finalDef + finalMatk + finalStr + finalDex + finalInt + finalLuk + Math.floor(finalMaxHp / 10) + Math.floor(finalMaxMp / 10);
-
-                                wonItem = {
-                                    item_id: String(catalogId),
-                                    type: isSword ? 'sword' : 'shield',
-                                    name: isSword ? 'sword' : 'shield',
-                                    displayName: isSword ? "マニアックソード" : "トリシールド",
-                                    imageName: isSword ? "sword" : "shield",
-                                    count: 1,
-                                    isEquipped: 0,
-                                    lv: (catalogBase && catalogBase.lv !== undefined) ? catalogBase.lv : 50,
-                                    category: isSword ? 'sword' : 'shield',
-                                    totalUpgrade: 7,
-                                    star: 0,
-                                    successCount: 0,
-                                    failCount: 0,
-                                    atk: finalAtk, def: finalDef, matk: finalMatk, 
-                                    str: finalStr, dex: finalDex, int: finalInt, luk: finalLuk, 
-                                    maxHp: finalMaxHp, maxMp: finalMaxMp,
-                                    totalFirstStats: totalFirstStats,
-                                    totalALLStats: sumAllStats
-                                };
-                            }
-
-                            if (!wonItem) return;
-
-                            console.log(`🎁 [Treasure Gacha] ${player.name || socket.id} が宝箱から「${wonItem.displayName}」を手に入れました！`);
-                            if (typeof LOG !== 'undefined' && LOG.GRAY) {
-                                LOG.GRAY(`🎁 宝箱を開けたら ${wonItem.displayName} が出てきた！`);
-                            }
-
-                            if (!player.inventory) player.inventory = {};
-                            const targetDbId = player.dbId || player.id;
-
-                            let existingStackSlot = -1;
-                            if (!isEquipment) {
-                                const targetIdStr = String(randomPick.id);
-
-                                for (let i = 0; i < 50; i++) {
-                                    const slotItem = player.inventory[i];
-                                    if (i === usedSlotIndex) continue;
-
-                                    if (slotItem && !slotItem.equipment_id && !slotItem.instanceId) {
-                                        const slotItemIdStr = String(slotItem.item_id || slotItem.id || slotItem.catalog_id || '');
-                                        
-                                        if (slotItemIdStr === targetIdStr) {
-                                            existingStackSlot = i;
-                                            break;
-                                        }
-                                    }
-                                }
-                            }
-
-                            let targetSlot = -1;
-
-                            if (!isEquipment && existingStackSlot !== -1) {
-                                targetSlot = existingStackSlot;
-                                const slotItem = player.inventory[targetSlot];
-                                slotItem.count = (Number(slotItem.count) || 1) + wonItem.count;
-
-                                await pool.query('UPDATE user_inventory SET quantity = quantity + ? WHERE user_id = ? AND slot_index = ?', [wonItem.count, targetDbId, targetSlot]);
-                            } else {
-                                const isBoxConsumingLastOne = (usedSlotIndex !== -1 && player.inventory[usedSlotIndex] && (Number(player.inventory[usedSlotIndex].count || 1) <= 1));
-
-                                if (isBoxConsumingLastOne && usedSlotIndex !== -1) {
-                                    targetSlot = usedSlotIndex; 
-                                } else {
-                                    for (let i = 0; i < 50; i++) {
-                                        if (!player.inventory[i]) {
-                                            targetSlot = i;
-                                            break;
-                                        }
-                                    }
-                                }
-
-                                if (targetSlot !== -1) {
-                                    if (isEquipment) {
-                                        const [eqResult] = await pool.query(`
-                                            INSERT INTO equipment_instances (
-                                                player_id, item_id, name, display_name, image_name, category,
-                                                lv, str, dex, \`int\`, luk, maxHp, maxMp, atk, matk, def,
-                                                moveSpeed, jumpPower, atkSpeed, star, maxStar,
-                                                totalUpgrade, successCount, failCount,
-                                                totalFirstStats, totalALLStats
-                                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                                        `, [
-                                            targetDbId, wonItem.item_id, wonItem.name, wonItem.displayName, wonItem.imageName, wonItem.category,
-                                            wonItem.lv || 0, wonItem.str || 0, wonItem.dex || 0, wonItem.int || 0, wonItem.luk || 0,
-                                            wonItem.maxHp || 0, wonItem.maxMp || 0, wonItem.atk || 0, wonItem.matk || 0, wonItem.def || 0,
-                                            0, 0, 1, 0, 7, wonItem.totalUpgrade || 7, 0, 0,
-                                            wonItem.totalFirstStats, wonItem.totalALLStats
-                                        ]);
-
-                                        wonItem.equipment_id = eqResult.insertId;
-                                        wonItem.slot_index = targetSlot;
-                                        player.inventory[targetSlot] = wonItem;
-
-                                        await pool.query(`
-                                            INSERT INTO user_inventory (user_id, item_type, slot_index, item_id, quantity, is_equipped, equipment_id) 
-                                            VALUES (?, ?, ?, ?, 1, 0, ?)
-                                        `, [targetDbId, wonItem.type, targetSlot, wonItem.item_id, eqResult.insertId]);
-
-                                    } else {
-                                        wonItem.slot_index = targetSlot;
-                                        player.inventory[targetSlot] = wonItem;
-
-                                        await pool.query(`
-                                            INSERT INTO user_inventory (user_id, item_type, slot_index, item_id, quantity, is_equipped) 
-                                            VALUES (?, ?, ?, ?, ?, 0)
-                                            ON DUPLICATE KEY UPDATE 
-                                                quantity = quantity + VALUES(quantity),
-                                                item_id = VALUES(item_id),
-                                                item_type = VALUES(item_type)
-                                        `, [targetDbId, wonItem.type, targetSlot, wonItem.item_id, wonItem.count]);
-                                    }
-                                }
-                            }
-
-                            if (targetSlot !== -1) {
-                                const fixedInventoryArray = typeof loadUserInventory === 'function' ? await loadUserInventory(targetDbId) : null;
-                                if (fixedInventoryArray) {
-                                    const fixedInventory = Array(50).fill(null);
-                                    fixedInventoryArray.forEach((invItem) => {
-                                        if (invItem.slot_index >= 0 && invItem.slot_index < 50) {
-                                            fixedInventory[invItem.slot_index] = invItem;
-                                        }
-                                    });
-                                    player.inventory = fixedInventory;
-                                }
-
-                                socket.emit('inventory_update', player.inventory);
-                            } else {
-                                console.log(`⚠️ [Treasure Gacha] インベントリがいっぱいでアイテムを入手できませんでした。`);
-                            }
-                        } catch (err) {
-                            console.error("❌ 宝箱ガチャ処理エラー:", err);
-                        }
-                    })();
-                    break;
-                    
-                case 'speed':
-                    console.log(`[Server] プレイヤーが speed アイテムを使用しました。`);
-                    
-                    const boostSpeedValue = 10.0; 
-                    const boostJumpValue = 20.0; 
-
-                    if (player) {
-                        player.speed = boostSpeedValue;
-                        player.jumpPower = boostJumpValue;
-
-                        console.log(`🚀 移動速度を ${player.speed} に、🦘 ジャンプ力を ${player.jumpPower} に変更しました！`);
-
-                        socket.emit('update_player_speed', { speed: player.speed });
-                        socket.emit('update_player_jump', { jumpPower: player.jumpPower });
-
-                        if (typeof LOG !== 'undefined' && LOG.SUCCESS) {
-                            LOG.SUCCESS(`⚡ ${player.name || 'プレイヤー'} はスピードアップ薬の効果で俊敏になった！`);
-                        }
-                    }
-                    break;
-
-                default:
-                    if (isAvatarItem) {
+// アバターアイテムの着脱処理
+async function handleAvatarItemUse({ socket, player, connection, item, slotIndex, catalogItem, requestedItemName }) {
     const avatarKey = catalogItem.avatar_key || requestedItemName;
     const displayName = catalogItem.display_name || avatarKey;
     const isCurrentlyEquipped = Boolean(item.isEquipped || item.is_equipped);
+    const userId = player && (player.dbId || player.db_id);
 
-	// 🌟 装備しようとするとき（外すとき以外）にアニマル一致をチェック
-        if (!isCurrentlyEquipped) {
-            const avatarAppearancePreview = typeof parseAvatarAppearance === 'function'
-                ? parseAvatarAppearance(catalogItem, avatarKey)
-                : null;
+    // 装備しようとするとき（外すとき以外）にアニマル一致をチェック
+    if (!isCurrentlyEquipped) {
+        const avatarAppearancePreview = typeof parseAvatarAppearance === 'function'
+            ? parseAvatarAppearance(catalogItem, avatarKey)
+            : null;
 
-            const currentAnimal =
-                (player.model_id !== undefined && player.model_id !== null)
-                    ? Number(player.model_id)
-                    : (player.group !== undefined && player.group !== null)
-                        ? Number(player.group)
-                        : null;
+        const currentAnimal =
+            (player.model_id !== undefined && player.model_id !== null)
+                ? Number(player.model_id)
+                : (player.group !== undefined && player.group !== null)
+                    ? Number(player.group)
+                    : null;
 
-            let targetAnimal = null;
-            if (catalogItem.group_index !== undefined && catalogItem.group_index !== null) {
-                targetAnimal = Number(catalogItem.group_index);
-            } else if (catalogItem.groupIndex !== undefined && catalogItem.groupIndex !== null) {
-                targetAnimal = Number(catalogItem.groupIndex);
-            } else if (catalogItem.model_id !== undefined && catalogItem.model_id !== null) {
-                targetAnimal = Number(catalogItem.model_id);
-            } else if (avatarAppearancePreview && avatarAppearancePreview.groupIndex !== undefined && avatarAppearancePreview.groupIndex !== null) {
-                targetAnimal = Number(avatarAppearancePreview.groupIndex);
-            } else if (avatarKey) {
-                const match = String(avatarKey).match(/x(\d+)/i);
-                if (match) {
-                    targetAnimal = Number(match[1]);
-                }
-            }
-
-            if (currentAnimal !== null && !Number.isNaN(currentAnimal) &&
-                targetAnimal !== null && !Number.isNaN(targetAnimal) &&
-                currentAnimal !== targetAnimal) {
-                const denyMsg = `🚫 ${player.name || socket.id} はアニマル不一致のためアバター「${displayName}」を装備できませんでした`;
-                if (typeof LOG !== 'undefined' && typeof LOG.WARN === 'function') {
-                    LOG.WARN(denyMsg);
-                } else if (typeof LOG !== 'undefined' && typeof LOG.ERROR === 'function') {
-                    LOG.ERROR(denyMsg);
-                } else {
-                    console.log(denyMsg);
-                }
-
-                await connection.rollback();
-                socket.emit('avatar_equip_failed', {
-                    message: `このアバター「${displayName}」は現在のアニマルでは装備できません。`,
-                    avatarKey: avatarKey,
-                    slotIndex: slotIndex
-                });
-                return;
+        let targetAnimal = null;
+        if (catalogItem.group_index !== undefined && catalogItem.group_index !== null) {
+            targetAnimal = Number(catalogItem.group_index);
+        } else if (catalogItem.groupIndex !== undefined && catalogItem.groupIndex !== null) {
+            targetAnimal = Number(catalogItem.groupIndex);
+        } else if (catalogItem.model_id !== undefined && catalogItem.model_id !== null) {
+            targetAnimal = Number(catalogItem.model_id);
+        } else if (avatarAppearancePreview && avatarAppearancePreview.groupIndex !== undefined && avatarAppearancePreview.groupIndex !== null) {
+            targetAnimal = Number(avatarAppearancePreview.groupIndex);
+        } else if (avatarKey) {
+            const match = String(avatarKey).match(/x(\d+)/i);
+            if (match) {
+                targetAnimal = Number(match[1]);
             }
         }
-	
-    // 🌟 他プレイヤー側で対象を特定するための識別子
+
+        if (currentAnimal !== null && !Number.isNaN(currentAnimal) &&
+            targetAnimal !== null && !Number.isNaN(targetAnimal) &&
+            currentAnimal !== targetAnimal) {
+            const denyMsg = `🚫 ${player.name || socket.id} はアニマル不一致のためアバター「${displayName}」を装備できませんでした`;
+            if (typeof LOG !== 'undefined' && typeof LOG.WARN === 'function') {
+                LOG.WARN(denyMsg);
+            } else if (typeof LOG !== 'undefined' && typeof LOG.ERROR === 'function') {
+                LOG.ERROR(denyMsg);
+            } else {
+                console.log(denyMsg);
+            }
+
+            await connection.rollback();
+            socket.emit('avatar_equip_failed', {
+                message: `このアバター「${displayName}」は現在のアニマルでは装備できません。`,
+                avatarKey: avatarKey,
+                slotIndex: slotIndex
+            });
+            return { handled: true, aborted: true };
+        }
+    }
+
     const targetPlayerId = player.id || player.dbId || player.db_id || socket.id;
     const targetRoom = player.roomId || player.channel || null;
 
     if (isCurrentlyEquipped) {
-        // 外すとき（見た目情報をクリアして通知）
         item.isEquipped = 0;
         item.is_equipped = 0;
         player.equippedAvatar = null;
@@ -7299,17 +7135,13 @@ socket.on('useConsumableItem', async (data) => {
             avatarVisual: null
         };
 
-        // 1. 本人へ通知
         socket.emit('avatar_unequipped', unequipPayload);
-
-        // 2. 他ユーザーへ通知
         if (targetRoom) {
             socket.to(targetRoom).emit('avatar_unequipped', unequipPayload);
         } else {
             socket.broadcast.emit('avatar_unequipped', unequipPayload);
         }
     } else {
-        // 付けるとき（見た目情報をセットして通知）
         const avatarAppearance = parseAvatarAppearance(catalogItem, avatarKey);
 
         player.equippedAvatar = avatarKey;
@@ -7364,76 +7196,191 @@ socket.on('useConsumableItem', async (data) => {
             avatarVisual: avatarAppearance
         };
 
-        // 1. 本人へ通知
         socket.emit('avatar_equipped', equipPayload);
-
-        // 2. 他ユーザーへ通知
         if (targetRoom) {
             socket.to(targetRoom).emit('avatar_equipped', equipPayload);
         } else {
             socket.broadcast.emit('avatar_equipped', equipPayload);
         }
     }
+
+    return { handled: true, aborted: false };
 }
-                    break;
+
+// 効果ごとの個別処理（HP回復や特殊効果など）
+async function executeConsumableItemEffect({ requestedItemName, player, socket, connection, item, slotIndex, catalogItem, isAvatarItem }) {
+    let summonItemId = 2080;
+
+    switch (requestedItemName) {
+        case 'sweets':
+            if (typeof player.hp !== 'undefined' && typeof player.maxHp !== 'undefined') {
+                player.hp = Math.min(player.maxHp, player.hp + 50);
             }
-            
-            if (!isAvatarItem) {
-                if (!player.activeItems) {
-                    player.activeItems = [];
-                }
+            console.log(`[Server] プレイヤーが sweets を使用してHPが回復しました。`);
+            socket.emit('player_healed', {
+                hp: player.hp,
+                healAmount: 50
+            });
+            break;
 
-                const resolvedName = catalogItem.name || catalogItem.avatar_key || requestedItemName;
-                const newItem = {
-                    name: resolvedName,
-                    displayName: catalogItem.display_name || resolvedName
-                };
-
-                player.activeItems.push(newItem);
-                player.activeItem = newItem; 
-
-                item.count = (item.count || item.quantity || 1) - 1;
-
-                if (item.count > 0) {
-                    await connection.query(
-                        'UPDATE user_inventory SET quantity = ? WHERE user_id = ? AND slot_index = ?',
-                        [item.count, userId, slotIndex]
-                    );
+        case 'exp':
+            console.log(`[Server] プレイヤーが exp アイテムを使用しました。`);
+            if (player) {
+                const expGainAmount = 100;
+                if (typeof addExperience === 'function') {
+                    addExperience(player, expGainAmount, socket);
                 } else {
-                    await connection.query(
-                        'DELETE FROM user_inventory WHERE user_id = ? AND slot_index = ?',
-                        [userId, slotIndex]
-                    );
-                    player.inventory[slotIndex] = null;
+                    player.exp = (Number(player.exp) || 0) + expGainAmount;
+                    socket.emit('player_exp_updated', {
+                        exp: player.exp,
+                        gainedExp: expGainAmount
+                    });
+                }
+
+                if (typeof LOG !== 'undefined' && LOG.SUCCESS) {
+                    LOG.SUCCESS(`✨ ${player.name || 'プレイヤー'} は経験値アイテムで EXP +${expGainAmount} を獲得した！`);
                 }
             }
+            break;
 
-            await connection.commit();
-        } catch (dbErr) {
-            await connection.rollback();
-            throw dbErr;
-        } finally {
-            connection.release();
+        case 'pouch':
+            console.log(`[Server] プレイヤーが pouch（モンスターの包み）を開けました！`);
+            summonItemId = 2080;
+            if (typeof executeSummon === 'function') {
+                (async () => {
+                    try {
+                        await executeSummon(socket, summonItemId);
+                        console.log("✅ [Server] 包みからの召喚処理が完了しました！");
+                        if (typeof LOG !== 'undefined' && LOG.GRAY) LOG.GRAY(`🎁 包みからの召喚処理が完了しました！`);
+                    } catch (e) {
+                        console.error("❌ [Server] 包みからの召喚でエラー発生:", e);
+                    }
+                })();
+            }
+            break;
+
+        case 'pouch_slime':
+            console.log(`[Server] プレイヤーが スライムの包み を開けました！`);
+            const summonItemIds = [2080, 2090, 2100, 2110, 2120];
+            if (typeof executeSummon === 'function') {
+                (async () => {
+                    try {
+                        for (const id of summonItemIds) {
+                            await executeSummon(socket, id);
+                        }
+                        console.log("✅ [Server] 包みからたくさんのモンスターが一斉に召喚されました！");
+                        if (typeof LOG !== 'undefined' && LOG.GRAY) LOG.GRAY(`🎁 包みからたくさんのモンスターが飛び出した！`);
+                    } catch (e) {
+                        console.error("❌ [Server] 包みからの召喚でエラー発生:", e);
+                    }
+                })();
+            }
+            break;
+
+        case 'milk_tea':
+            if (typeof player.hp !== 'undefined' && typeof player.maxHp !== 'undefined') {
+                player.hp = Math.min(player.maxHp, player.hp + 100);
+            }
+            console.log(`[Server] プレイヤーが 絶品ミルクティー を使用しました。`);
+            socket.emit('player_healed', {
+                hp: player.hp,
+                healAmount: 100
+            });
+            break;
+
+        case 'scroll_star':
+            console.log(`[Server] プレイヤーが scroll_star を使用しました。`);
+            break;
+
+        case 'avatar': {
+            const targetModelId = player.model_id || player.group || 8;
+            if (typeof LOG !== 'undefined' && LOG.SUCCESS) {
+                LOG.SUCCESS(`🎭 ${player.name} (ModelID: ${targetModelId}) のキャラ選択画面を呼び出します`);
+            } else {
+                console.log(`🎭 ${player.name} (ModelID: ${targetModelId}) のキャラ選択画面を呼び出します`);
+            }
+            socket.emit('request_char_select2', { modelId: targetModelId });
+            player.isSelectingChar = true;
+            console.log(`[Server] プレイヤーが avatar を使用しました。`);
+            break;
         }
 
-        // 4. クライアントへ最新のインベントリを通知
-        socket.emit('inventory_update', player.inventory);
-        socket.emit('active_items_update', player.activeItems);
-        
-        if (typeof sendState === 'function') {
-            sendState();
+        case 'freemarket':
+            console.log(`--- [Vending] ${player.name || socket.id} が露店アイテムを使用 ---`);
+            socket.emit('request_open_vending_ui');
+            if (typeof LOG !== 'undefined' && LOG.SUCCESS) {
+                LOG.SUCCESS(`🏪 ${player.name || socket.id} の露店開設プロセスを開始しました`);
+            }
+            console.log(`[Server] プレイヤーが freemarket を使用しました。`);
+            break;
+
+        case 'levelup':
+            console.log(`[Server] プレイヤーが levelup アイテムを使用しました。`);
+            if (player) {
+                const requiredExp = LEVEL_TABLE[player.level] || (player.level * 100);
+                addExperience(player, requiredExp, socket);
+
+                if (typeof LOG !== 'undefined' && LOG.SUCCESS) {
+                    LOG.SUCCESS(`🆙 ${player.name || 'プレイヤー'} はレベルアップアイテムの効果で Lv.${player.level} に上がった！`);
+                }
+            }
+            break;
+
+        case 'clear': {
+            console.log(`[Server] プレイヤーが clear アイテムを使用しました。`);
+            player.isInvincible = true;
+            const status = "ON";
+            if (typeof LOG !== 'undefined' && LOG.SUCCESS) {
+                LOG.SUCCESS(`🛡️ ゴッドモードを ${status} にしました`);
+            } else {
+                console.log(`🛡️ ゴッドモードを ${status} にしました`);
+            }
+            socket.emit('player_update_godmode', { isInvincible: player.isInvincible });
+            break;
         }
 
-    } catch (e) {
-        console.error(`❌ useConsumableItemエラー: ${e.message}`);
-    }
-});
+        case 'treasure':
+            console.log(`[Server] プレイヤーが 宝箱 を開封しました。ガチャ処理開始...`);
+            if (typeof openTreasureChest === 'function') {
+                await openTreasureChest({ socket, player, slotIndex });
+            }
+            break;
 
-    } catch (globalError) {
-        // 🚨 接続時の根本的なエラーをキャッチ
-        debugChat(`🚨 Socket接続処理で重大な不具合: ${globalError.message}`, 'error');
+        case 'speed': {
+            console.log(`[Server] プレイヤーが speed アイテムを使用しました。`);
+            const boostSpeedValue = 10.0;
+            const boostJumpValue = 20.0;
+            if (player) {
+                player.speed = boostSpeedValue;
+                player.jumpPower = boostJumpValue;
+                console.log(`🚀 移動速度を ${player.speed} に、🦘 ジャンプ力を ${player.jumpPower} に変更しました！`);
+                socket.emit('update_player_speed', { speed: player.speed });
+                socket.emit('update_player_jump', { jumpPower: player.jumpPower });
+
+                if (typeof LOG !== 'undefined' && LOG.SUCCESS) {
+                    LOG.SUCCESS(`⚡ ${player.name || 'プレイヤー'} はスピードアップ薬の効果で俊敏になった！`);
+                }
+            }
+            break;
+        }
+
+        default:
+            if (isAvatarItem) {
+                return await handleAvatarItemUse({
+                    socket,
+                    player,
+                    connection,
+                    item,
+                    slotIndex,
+                    catalogItem,
+                    requestedItemName
+                });
+            }
+            break;
     }
-});
+
+    return { handled: true, aborted: false };
+}
 
 /**
  * avatar_item_catalog の行データから見た目情報を組み立てる
@@ -7463,6 +7410,248 @@ function parseAvatarAppearance(catalogItem, fallbackKey) {
         cropY: catalogItem.crop_y ?? 0.6,
         cropScale: catalogItem.crop_scale ?? 3
     };
+}
+
+async function openTreasureChest({ socket, player, slotIndex }) {
+    if (!player) return;
+
+    const usedSlotIndex = typeof slotIndex !== 'undefined' ? slotIndex : -1;
+    if (!Array.isArray(player.inventory)) player.inventory = Array(50).fill(null);
+
+    // ------------------------------------------------------------
+    // 🛡️ 事前チェック：インベントリバッグ（50枠）に空きがあるか確認
+    // （宝箱を1個消費して空くスロットがあるかも考慮）
+    // ------------------------------------------------------------
+    const isSlotEmpty = (slot, idx) => {
+        if (idx === usedSlotIndex && slot) {
+            const boxQty = Number(slot.quantity ?? slot.count ?? 1);
+            if (boxQty <= 1) return true;
+        }
+        return slot === null || slot === undefined || (typeof slot === 'object' && Object.keys(slot).length === 0);
+    };
+
+    const hasEmptySlot = player.inventory.some((slot, idx) => idx >= 0 && idx < 50 && isSlotEmpty(slot, idx));
+
+    if (!hasEmptySlot) {
+        const logMsg = 'バッグがいっぱいのため宝箱を開けられません！';
+        console.warn(`⚠️ [TreasureChest] バッグ満杯のためオープン中止: player=${player.name || socket?.id || 'unknown'}, slotIndex=${usedSlotIndex}`);
+        if (typeof LOG !== 'undefined' && LOG.GRAY) {
+            LOG.GRAY(`⚠️ ${logMsg}`);
+        }
+        if (socket && typeof socket.emit === 'function') {
+            socket.emit('chat', {
+                id: 'SYSTEM_LOG',
+                name: '⚠️ 警告',
+                text: logMsg
+            });
+        }
+        return;
+    }
+
+    const gachaPool = [
+        { id: 213, category: 'consume' },
+        { id: 214, category: 'consume' },
+        { id: 215, category: 'consume' },
+        { id: 216, category: 'consume' },
+        { id: 217, category: 'consume' },
+        { id: 218, category: 'consume' },
+        { id: '101', category: 'sword' },
+        { id: '102', category: 'shield' }
+    ];
+
+    const randomPick = gachaPool[Math.floor(Math.random() * gachaPool.length)];
+    let wonItem = null;
+    let isEquipment = false;
+
+    if (randomPick.category === 'consume') {
+        const [rows] = await pool.query('SELECT * FROM item_consume_catalog WHERE item_id = ?', [randomPick.id]);
+        if (rows.length > 0) {
+            const item = rows[0];
+            wonItem = {
+                item_id: String(randomPick.id),
+                name: item.name,
+                type: item.name,
+                displayName: item.display_name,
+                imageName: item.image_name || item.name,
+                count: 1
+            };
+        }
+    } else if (randomPick.category === 'sword' || randomPick.category === 'shield') {
+        isEquipment = true;
+        const isSword = randomPick.category === 'sword';
+        const catalogId = isSword ? 101 : 102;
+        const [catalogRows] = await pool.query('SELECT * FROM item_equip_catalog WHERE item_id = ?', [catalogId]);
+        const dbCatalog = catalogRows.length > 0 ? catalogRows[0] : null;
+        const catalogBase = dbCatalog || ((typeof ITEM_CATALOG !== 'undefined' && ITEM_CATALOG[catalogId]) ? ITEM_CATALOG[catalogId] : null);
+
+        const stats = typeof identifyItem === 'function' ? identifyItem(randomPick.category) : {
+            atk: 0, def: 0, matk: 0, str: 0, dex: 0, int: 0, luk: 0, maxHp: 0, maxMp: 0
+        };
+
+        const finalAtk = (stats.atk !== undefined) ? stats.atk : (catalogBase ? catalogBase.atk : (isSword ? 15 : 0));
+        const finalDef = (stats.def !== undefined) ? stats.def : (catalogBase ? catalogBase.def : (isSword ? 0 : 10));
+        const finalMatk = (stats.matk !== undefined) ? stats.matk : (catalogBase ? catalogBase.matk : 0);
+        const finalStr = (stats.str !== undefined) ? stats.str : (catalogBase ? catalogBase.str : Math.floor(Math.random() * 3));
+        const finalDex = (stats.dex !== undefined) ? stats.dex : (catalogBase ? catalogBase.dex : Math.floor(Math.random() * 3));
+        const finalInt = (stats.int !== undefined) ? stats.int : (catalogBase ? catalogBase.int : 0);
+        const finalLuk = (stats.luk !== undefined) ? stats.luk : (catalogBase ? catalogBase.luk : 0);
+        const finalMaxHp = (stats.maxHp !== undefined) ? stats.maxHp : (catalogBase ? catalogBase.maxHp : 10);
+        const finalMaxMp = (stats.maxMp !== undefined) ? stats.maxMp : (catalogBase ? catalogBase.maxMp : 10);
+
+        const baseAtk = catalogBase ? (catalogBase.atk || 0) : 0;
+        const baseDef = catalogBase ? (catalogBase.def || 0) : 0;
+        const baseMatk = catalogBase ? (catalogBase.matk || 0) : 0;
+        const baseStr = catalogBase ? (catalogBase.str || 0) : 0;
+        const baseDex = catalogBase ? (catalogBase.dex || 0) : 0;
+        const baseInt = catalogBase ? (catalogBase.int || 0) : 0;
+        const baseLuk = catalogBase ? (catalogBase.luk || 0) : 0;
+        const baseMaxHp = catalogBase ? (catalogBase.maxHp || 0) : 0;
+        const baseMaxMp = catalogBase ? (catalogBase.maxMp || 0) : 0;
+
+        const totalFirstStats = baseAtk + baseDef + baseMatk + baseStr + baseDex + baseInt + baseLuk + Math.floor(baseMaxHp / 10) + Math.floor(baseMaxMp / 10);
+        const sumAllStats = finalAtk + finalDef + finalMatk + finalStr + finalDex + finalInt + finalLuk + Math.floor(finalMaxHp / 10) + Math.floor(finalMaxMp / 10);
+
+        wonItem = {
+            item_id: String(catalogId),
+            type: isSword ? 'sword' : 'shield',
+            name: isSword ? 'sword' : 'shield',
+            displayName: isSword ? "マニアックソード" : "トリシールド",
+            imageName: isSword ? "sword" : "shield",
+            count: 1,
+            isEquipped: 0,
+            lv: (catalogBase && catalogBase.lv !== undefined) ? catalogBase.lv : 50,
+            category: isSword ? 'sword' : 'shield',
+            totalUpgrade: 7,
+            star: 0,
+            successCount: 0,
+            failCount: 0,
+            atk: finalAtk, def: finalDef, matk: finalMatk,
+            str: finalStr, dex: finalDex, int: finalInt, luk: finalLuk,
+            maxHp: finalMaxHp, maxMp: finalMaxMp,
+            totalFirstStats,
+            totalALLStats: sumAllStats
+        };
+    }
+
+    if (!wonItem) return;
+
+    if (typeof LOG !== 'undefined' && LOG.GRAY) {
+        LOG.GRAY(`🎁 宝箱を開けたら ${wonItem.displayName} が出てきた！`);
+    }
+    console.log(`🎁 [TreasureChest] ${player.name || socket?.id || 'unknown'} が宝箱をオープン: ${wonItem.displayName} (id=${wonItem.item_id})`);
+
+    const targetDbId = player.dbId || player.id;
+
+    // 宝箱自体の個数を1減らす（残り1なら削除、2以上なら減算）
+    if (usedSlotIndex >= 0 && usedSlotIndex < 50 && player.inventory[usedSlotIndex]) {
+        const boxItem = player.inventory[usedSlotIndex];
+        const boxQty = Number(boxItem.quantity ?? boxItem.count ?? 1);
+        if (boxQty > 1) {
+            const nextBoxQty = boxQty - 1;
+            if (boxItem.quantity !== undefined) boxItem.quantity = nextBoxQty;
+            if (boxItem.count !== undefined) boxItem.count = nextBoxQty;
+            await pool.query(
+                'UPDATE user_inventory SET quantity = ? WHERE user_id = ? AND slot_index = ?',
+                [nextBoxQty, targetDbId, usedSlotIndex]
+            );
+        } else {
+            player.inventory[usedSlotIndex] = null;
+            await pool.query(
+                'DELETE FROM user_inventory WHERE user_id = ? AND slot_index = ?',
+                [targetDbId, usedSlotIndex]
+            );
+        }
+    }
+
+    let existingStackSlot = -1;
+    if (!isEquipment) {
+        const targetIdStr = String(randomPick.id);
+        for (let i = 0; i < 50; i++) {
+            const slotItem = player.inventory[i];
+            if (!slotItem || slotItem.equipment_id || slotItem.instanceId) continue;
+            const slotItemIdStr = String(slotItem.item_id || slotItem.id || slotItem.catalog_id || '');
+            if (slotItemIdStr === targetIdStr) {
+                existingStackSlot = i;
+                break;
+            }
+        }
+    }
+
+    let targetSlot = -1;
+    if (!isEquipment && existingStackSlot !== -1) {
+        targetSlot = existingStackSlot;
+        const slotItem = player.inventory[targetSlot];
+        const curQty = Number(slotItem.quantity ?? slotItem.count ?? 1);
+        const nextQty = curQty + wonItem.count;
+        if (slotItem.quantity !== undefined) slotItem.quantity = nextQty;
+        if (slotItem.count !== undefined) slotItem.count = nextQty;
+        await pool.query(
+            'UPDATE user_inventory SET quantity = quantity + ? WHERE user_id = ? AND slot_index = ?',
+            [wonItem.count, targetDbId, targetSlot]
+        );
+    } else {
+        for (let i = 0; i < 50; i++) {
+            if (!player.inventory[i]) {
+                targetSlot = i;
+                break;
+            }
+        }
+
+        if (targetSlot !== -1) {
+            if (isEquipment) {
+                const [eqResult] = await pool.query(`
+                    INSERT INTO equipment_instances (
+                        player_id, item_id, name, display_name, image_name, category,
+                        lv, str, dex, \`int\`, luk, maxHp, maxMp, atk, matk, def,
+                        moveSpeed, jumpPower, atkSpeed, star, maxStar,
+                        totalUpgrade, successCount, failCount,
+                        totalFirstStats, totalALLStats
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                `, [
+                    targetDbId, wonItem.item_id, wonItem.name, wonItem.displayName, wonItem.imageName, wonItem.category,
+                    wonItem.lv || 0, wonItem.str || 0, wonItem.dex || 0, wonItem.int || 0, wonItem.luk || 0,
+                    wonItem.maxHp || 0, wonItem.maxMp || 0, wonItem.atk || 0, wonItem.matk || 0, wonItem.def || 0,
+                    0, 0, 1, 0, 7, wonItem.totalUpgrade || 7, 0, 0,
+                    wonItem.totalFirstStats, wonItem.totalALLStats
+                ]);
+
+                wonItem.equipment_id = eqResult.insertId;
+                wonItem.slot_index = targetSlot;
+                player.inventory[targetSlot] = wonItem;
+
+                await pool.query(`
+                    INSERT INTO user_inventory (user_id, item_type, slot_index, item_id, quantity, is_equipped, equipment_id)
+                    VALUES (?, ?, ?, ?, 1, 0, ?)
+                `, [targetDbId, wonItem.type, targetSlot, wonItem.item_id, eqResult.insertId]);
+            } else {
+                wonItem.slot_index = targetSlot;
+                player.inventory[targetSlot] = wonItem;
+
+                await pool.query(`
+                    INSERT INTO user_inventory (user_id, item_type, slot_index, item_id, quantity, is_equipped)
+                    VALUES (?, ?, ?, ?, ?, 0)
+                    ON DUPLICATE KEY UPDATE
+                        quantity = quantity + VALUES(quantity),
+                        item_id = VALUES(item_id),
+                        item_type = VALUES(item_type)
+                `, [targetDbId, wonItem.type, targetSlot, wonItem.item_id, wonItem.count]);
+            }
+        }
+    }
+
+    if (targetSlot !== -1) {
+        const fixedInventoryArray = typeof loadUserInventory === 'function' ? await loadUserInventory(targetDbId) : null;
+        if (fixedInventoryArray) {
+            const fixedInventory = Array(50).fill(null);
+            fixedInventoryArray.forEach((invItem) => {
+                if (invItem.slot_index >= 0 && invItem.slot_index < 50) {
+                    fixedInventory[invItem.slot_index] = invItem;
+                }
+            });
+            player.inventory = fixedInventory;
+        }
+        socket.emit('inventory_update', player.inventory);
+    }
 }
 
 // 📌 自分とフレンド関係の人たち全員に「リストを更新して！」と伝える関数
@@ -7945,11 +8134,11 @@ async function loadItemCatalogFromDB() {
         // --- D. 🃏 モンスターカード (monster_card_catalog) の読み込み ---
         const [cardResults] = await pool.query("SELECT * FROM monster_card_catalog");
         // 停止 2026-9-24
-		//console.log("🔍 DBから取得したカード一覧:", cardResults);
+        //console.log("🔍 DBから取得したカード一覧:", cardResults);
 
         cardResults.forEach(row => {
             // 停止 2026-9-24
-			//console.log(`カード処理中 -> item_id: ${row.item_id}, monster_key: "${row.monster_key}", display_name: "${row.display_name}"`);
+            //console.log(`カード処理中 -> item_id: ${row.item_id}, monster_key: "${row.monster_key}", display_name: "${row.display_name}"`);
 
             formattedCatalog[row.item_id] = {
                 ...row,
@@ -7973,8 +8162,8 @@ async function loadItemCatalogFromDB() {
                 newItemDescriptions[row.monster_key] = row.description || "モンスターの生態が記された貴重なカード。";
             }
         });
-		
-		// --- E. 🎭 アバターアイテム (avatar_item_catalog) の読み込み ---
+        
+        // --- E. 🎭 アバターアイテム (avatar_item_catalog) の読み込み ---
         const newAvatarNames = {};
         const [avatarResults] = await pool.query("SELECT * FROM avatar_item_catalog");
 
@@ -8008,8 +8197,8 @@ async function loadItemCatalogFromDB() {
             newItemImages[avatarKey] = normalizedUrl;
             newItemDescriptions[avatarKey] = row.description || "キャラクターの頭部を丸く切り抜いたアバターアイテム。";
         });
-		
-		// --- F. 🏅 モンスター討伐の証 (monster_proof_catalog) の読み込み ---
+        
+        // --- F. 🏅 モンスター討伐の証 (monster_proof_catalog) の読み込み ---
         const newProofNames = {};
         const [proofResults] = await pool.query("SELECT * FROM monster_proof_catalog");
 
@@ -8057,8 +8246,8 @@ async function loadItemCatalogFromDB() {
             ...CONSUME_NAMES,
             ...ETC_NAMES,
             ...newCardNames, // 🌟 ここでサーバー側の名前リストにもカードを合流！
-			...newAvatarNames,
-			...newProofNames // 🌟 討伐の証も合流
+            ...newAvatarNames,
+            ...newProofNames // 🌟 討伐の証も合流
         };
 
         // --- 🌟 ITEM_NAMES 形式を動的に生成 ---
@@ -8433,8 +8622,8 @@ const DROP_DATABASE = {
 };
 
 const DROP_CHANCE_TABLES = {
-  "Drop_Monster1": { "drop_rate": 100, "exp": 80, "scroll30": 80, "proof_monster1": 80, "avatar_x11_y15": 80, "avatar_x07_y12": 80, "scroll60": 50, "normal_gold": 70, "avatar": 10, "pouch": 10 }, // 50%でドロップ、そのうち20%で金塊
-  "Drop_Monster2": { "drop_rate": 100, "normal_gold": 70, "shield": 5,　"sword": 5 },
+  "Drop_Monster1": { "drop_rate": 100, "sword_r5_07": 50, "ring_sakura": 50, "ring_emerald": 50, "shield": 80,　"sword": 80, "exp": 80, "scroll30_shield": 80, "scroll30_sword": 80, "avatar_x11_y15": 50, "proof_monster1": 80, "scroll60_shield": 50, "normal_gold": 70, "avatar": 10, "pouch": 10 }, // 50%でドロップ、そのうち20%で金塊
+  "Drop_Monster2": { "drop_rate": 100, "normal_gold": 70, "shield": 100,　"sword": 100, "avatar_x11_y15": 80, "avatar_x07_y12": 80 },
   "Drop_Monster3": { "drop_rate": 100, "normal_gold": 50 },
   "Drop_Monster4": { "drop_rate": 100, "normal_gold": 80, "treasure": 80, "sweets": 80, "shield": 20 },
   "Drop_Monster8": { "drop_rate": 100, "normal_gold": 50, "pouch_slime":50 },
@@ -9272,11 +9461,52 @@ function spawnDropItems(enemy, chId) {
             // アイテムの個別性能鑑定 (既存のロジック)
             const stats = identifyItem(type);
 
-            // 🌟 カタログ取得の判定をより確実に
-            const catalogId = (type === 'sword') ? 101 : (type === 'shield' ? 102 : null);
-            const catalogBase = (catalogId && typeof ITEM_CATALOG !== 'undefined' && ITEM_CATALOG[catalogId]) 
-                                ? ITEM_CATALOG[catalogId] 
+            // 🌟 カタログ取得の判定をより確実に（ラストソード 10035 / 剣 101 / 盾 102 / エメラルドリング 30005）
+            const typeLower = String(type || '').toLowerCase();
+            const isLastSwordDrop = (typeLower === 'sword_r5_07' || typeLower === '10035');
+            const isRingDrop = (typeLower === 'ring_emerald' || typeLower === 'ring' || typeLower.startsWith('ring_'));
+            const catalogId =
+                isLastSwordDrop ? 10035 :
+                (type === 'sword') ? 101 :
+                (type === 'shield') ? 102 :
+                isRingDrop ? 30005 :
+                null;
+            const catalogBase = (catalogId && typeof ITEM_CATALOG !== 'undefined' && (ITEM_CATALOG[catalogId] || ITEM_CATALOG[String(catalogId)]))
+                                ? (ITEM_CATALOG[catalogId] || ITEM_CATALOG[String(catalogId)])
                                 : null;
+
+            const initAtk = (stats.atk !== undefined) ? stats.atk : (catalogBase ? catalogBase.atk : 0);
+            const initDef = (stats.def !== undefined) ? stats.def : (catalogBase ? catalogBase.def : 0);
+            const initMatk = (stats.matk !== undefined) ? stats.matk : (catalogBase ? catalogBase.matk : 0);
+            const initStr = (stats.str !== undefined) ? stats.str : (catalogBase ? catalogBase.str : 0);
+            const initDex = (stats.dex !== undefined) ? stats.dex : (catalogBase ? catalogBase.dex : 0);
+            const initInt = (stats.int !== undefined) ? stats.int : (catalogBase ? catalogBase.int : 0);
+            const initLuk = (stats.luk !== undefined) ? stats.luk : (catalogBase ? catalogBase.luk : 0);
+            const initMaxHp = (stats.maxHp !== undefined) ? stats.maxHp : (catalogBase ? catalogBase.maxHp : 0);
+            const initMaxMp = (stats.maxMp !== undefined) ? stats.maxMp : (catalogBase ? catalogBase.maxMp : 0);
+
+            const calcInitialStatTotal = Math.floor(
+                (Number(initAtk) || 0) +
+                (Number(initDef) || 0) +
+                (Number(initMatk) || 0) +
+                (Number(initStr) || 0) +
+                (Number(initDex) || 0) +
+                (Number(initInt) || 0) +
+                (Number(initLuk) || 0) +
+                Math.floor((Number(initMaxHp) || 0) / 10) +
+                Math.floor((Number(initMaxMp) || 0) / 10)
+            );
+
+            const resolvedFirstStats = (
+                catalogBase &&
+                catalogBase.totalFirstStats !== undefined &&
+                catalogBase.totalFirstStats !== null &&
+                Number(catalogBase.totalFirstStats) !== 0
+            )
+                ? Math.floor(Number(catalogBase.totalFirstStats))
+                : calcInitialStatTotal;
+
+            const fallbackLv = isLastSwordDrop ? 20 : 50;
 
             // アイテムオブジェクトの組み立て
             const newItem = {
@@ -9292,9 +9522,9 @@ function spawnDropItems(enemy, chId) {
                 isEquipped: false,
 
                 // 🌟 ここで強制的に値を代入
-                lv: (catalogBase && catalogBase.lv !== undefined) ? catalogBase.lv : 50,
+                lv: (catalogBase && catalogBase.lv !== undefined) ? catalogBase.lv : fallbackLv,
                 
-				category: (catalogBase && catalogBase.category) ? catalogBase.category : (type === 'sword' ? "sword" : (type === 'shield' ? "shield" : "")),
+				category: (catalogBase && catalogBase.category) ? catalogBase.category : ((isLastSwordDrop || type === 'sword') ? "sword" : (type === 'shield' ? "shield" : "")),
 				totalUpgrade: (catalogBase && catalogBase.totalUpgrade !== undefined) ? catalogBase.totalUpgrade : 7,
                 star: (catalogBase && catalogBase.star !== undefined) ? catalogBase.star : 0,
                 successCount: 0,
@@ -9302,17 +9532,17 @@ function spawnDropItems(enemy, chId) {
                 isTradeable: (catalogBase && catalogBase.isTradeable !== undefined) ? catalogBase.isTradeable : true,
 
                 // ステータス (鑑定結果 stats を優先、なければカタログ)
-                atk: (stats.atk !== undefined) ? stats.atk : (catalogBase ? catalogBase.atk : 0),
-                def: (stats.def !== undefined) ? stats.def : (catalogBase ? catalogBase.def : 0),
-                matk: (stats.matk !== undefined) ? stats.matk : (catalogBase ? catalogBase.matk : 0),
+                atk: initAtk,
+                def: initDef,
+                matk: initMatk,
 
                 // 詳細ステータス (0で上書きされないよう慎重に代入)
-                str: (stats.str !== undefined) ? stats.str : (catalogBase ? catalogBase.str : 0),
-                dex: (stats.dex !== undefined) ? stats.dex : (catalogBase ? catalogBase.dex : 0),
-                int: (stats.int !== undefined) ? stats.int : (catalogBase ? catalogBase.int : 0),
-                luk: (stats.luk !== undefined) ? stats.luk : (catalogBase ? catalogBase.luk : 0),
-                maxHp: (stats.maxHp !== undefined) ? stats.maxHp : (catalogBase ? catalogBase.maxHp : 0),
-                maxMp: (stats.maxMp !== undefined) ? stats.maxMp : (catalogBase ? catalogBase.maxMp : 0),
+                str: initStr,
+                dex: initDex,
+                int: initInt,
+                luk: initLuk,
+                maxHp: initMaxHp,
+                maxMp: initMaxMp,
 
                 // 表示名と色
                 name: (type === 'sword' ? "剣" : (type === 'shield' ? "盾" : type)) + stats.qualityLabel,
@@ -9320,21 +9550,9 @@ function spawnDropItems(enemy, chId) {
 
                 phase: Math.random() * Math.PI * 2,
                 landed: false,
-                totalFirstStats: (catalogBase && catalogBase.totalFirstStats !== undefined) 
-                                     ? catalogBase.totalFirstStats 
-                                     : 0,
-                // 🌟 ステータス合算ロジックもそのまま維持
-                totalALLStats: (
-                    ((stats.atk !== undefined) ? stats.atk : (catalogBase ? catalogBase.atk : 0)) +
-                    ((stats.def !== undefined) ? stats.def : (catalogBase ? catalogBase.def : 0)) +
-                    ((stats.matk !== undefined) ? stats.matk : (catalogBase ? catalogBase.matk : 0)) +
-                    ((stats.str !== undefined) ? stats.str : (catalogBase ? catalogBase.str : 0)) +
-                    ((stats.dex !== undefined) ? stats.dex : (catalogBase ? catalogBase.dex : 0)) +
-                    ((stats.int !== undefined) ? stats.int : (catalogBase ? catalogBase.int : 0)) +
-                    ((stats.luk !== undefined) ? stats.luk : (catalogBase ? catalogBase.luk : 0)) +
-                    (((stats.maxHp !== undefined) ? stats.maxHp : (catalogBase ? catalogBase.maxHp : 0)) / 10) +
-                    (((stats.maxMp !== undefined) ? stats.maxMp : (catalogBase ? catalogBase.maxMp : 0)) / 10)
-                )
+                totalFirstStats: resolvedFirstStats,
+                // 🌟 ログイン時・インベントリ構築時とアルゴリズムを統一（Math.floor で端数切り捨て）
+                totalALLStats: calcInitialStatTotal
             };
 
             // 特殊処理（メダル・金塊・写真ドロップ）
@@ -9406,12 +9624,39 @@ function spawnDropItems(enemy, chId) {
 // :::IDENTIFY_ITEM::: 🔍 アイテム品質ランク決定・ステータス変動計算
 // ============================================================
 function identifyItem(type) {
-    const catalogId = (type === 'sword') ? 101 : (type === 'shield' ? 102 : null);
-    const base = (typeof ITEM_CATALOG !== 'undefined' && catalogId && ITEM_CATALOG[catalogId]) 
-                ? ITEM_CATALOG[catalogId] 
-                : { atk: 10, def: 0 };
+    const typeStr = String(type || '').toLowerCase();
 
-    if (type !== 'sword' && type !== 'shield') {
+    let catalogId = (typeStr === 'sword') ? 101 : (typeStr === 'shield' ? 102 : null);
+    let base = (typeof ITEM_CATALOG !== 'undefined' && catalogId && ITEM_CATALOG[catalogId])
+        ? ITEM_CATALOG[catalogId]
+        : null;
+
+    // 🌟 ITEM_CATALOG から name / category 一致で装備を検索（ring_emerald 等に対応）
+    if (!base && typeof ITEM_CATALOG !== 'undefined' && ITEM_CATALOG && typeof ITEM_CATALOG === 'object') {
+        const matchedEntry = Object.entries(ITEM_CATALOG).find(([id, entry]) => {
+            if (!entry || entry.isAvatar) return false;
+            const entryName = String(entry.name || '').toLowerCase();
+            const entryCat = String(entry.category || '').toLowerCase();
+            const entryMainCat = String(entry.mainCategory || '').toUpperCase();
+            return entryName === typeStr || (entryCat && entryCat === typeStr && entryMainCat === 'EQUIP');
+        });
+        if (matchedEntry) {
+            catalogId = matchedEntry[0];
+            base = matchedEntry[1];
+        }
+    }
+
+    if (!base) {
+        base = { atk: 10, def: 0 };
+    }
+
+    const isIdentifiableEquip =
+        typeStr === 'sword' ||
+        typeStr === 'shield' ||
+        typeStr === 'ring_emerald' ||
+        Boolean(base && base.mainCategory === 'EQUIP' && !base.isAvatar);
+
+    if (!isIdentifiableEquip) {
         return { ...base, itemColor: "#ffffff", qualityLabel: "" };
     }
 
@@ -9446,11 +9691,11 @@ function identifyItem(type) {
         if (baseVal > 0) {
             // HPとMPは10単位の重み(±50)、それ以外は1(±5)
             const multiplier = (key === 'maxHp' || key === 'maxMp') ? 10 : 1;
-            
+
             // -5.4 〜 +5.4 の範囲で少数をランダム生成
             const range = 5.4;
             const drift = (Math.random() * (range * 2) - range) * multiplier;
-            
+
             let newVal = baseVal + drift;
 
             // 整形処理
@@ -9469,9 +9714,9 @@ function identifyItem(type) {
     });
 
     // ログ出力（形式を完全維持）
-	// 2026-8-7停止
+    // 2026-8-7停止
     //LOG.ITEM(`🎁 [鑑定:${res.qualityLabel}] ${type} Atk:${res.atk} Matk:${res.matk || 0} Def:${res.def} Str:${res.str || 0} Dex:${res.dex || 0} Int:${res.int || 0} Luk:${res.luk || 0} HP:${res.maxHp || 0} MP:${res.maxMp || 0}`);
-    
+
     return res;
 }
 
@@ -10634,12 +10879,570 @@ if (isFatalBlow) {
 // ============================================================
 // :::HANDLE_PICKUP::: 📦 アイテム収集・スタック処理・DB永続化（ID＆カラム名 完全自動適応版）
 // ============================================================
+
+function isPickupCandidateInRange(player, it) {
+    if (!it || it.isPickedUp) return false;
+
+    let dx = Math.abs(player.x - it.x);
+    let dy = Math.abs(player.y - it.y);
+
+    if (!it.landed) {
+        dx = 0;
+        dy = 0;
+    }
+
+    return dx <= SETTINGS.ITEM.PICKUP_RANGE_X && dy <= SETTINGS.ITEM.PICKUP_RANGE_Y;
+}
+
+function canPickupInventoryItem(player, item) {
+    if (!player.inventory) player.inventory = Array(50).fill(null);
+
+    const itemNumId = Number(item.itemId || item.item_id || item.id || 0);
+    const isAvatarRange = (itemNumId >= 50000 && itemNumId < 60000) || String(item.type || '').startsWith('avatar_');
+    const isProofRange = (itemNumId >= 60000 && itemNumId < 70000) || String(item.type || '').startsWith('proof_');
+    const isScrollRange = (itemNumId >= 2000000 && itemNumId < 3000000) || String(item.type || '').toLowerCase().includes('scroll');
+    const isInventoryItem = inventoryTypes.has(item.type) || isAvatarRange || isProofRange || isScrollRange;
+
+    if (!isInventoryItem) {
+        return true;
+    }
+
+    let canPickupThis = false;
+    const category = isAvatarRange
+        ? 'AVATAR'
+        : (isProofRange ? 'ETC' : (isScrollRange ? 'USE' : itemCategories[item.type]));
+
+    // 🌟 消費アイテム(USE)とETC(ETC・討伐の証・強化書)は既存スロットと重ねられるかチェック（アバターは1個ずつ別スロット）
+    if (category === 'ETC' || category === 'USE') {
+        const stackIndex = player.inventory.findIndex(slot =>
+            slot &&
+            (
+                slot.type === item.type ||
+                (itemNumId > 0 && String(slot.item_id || slot.id || '') === String(itemNumId))
+            )
+        );
+        if (stackIndex !== -1) canPickupThis = true;
+    }
+
+    if (!canPickupThis) {
+        const emptySlotIndex = player.inventory.findIndex(slot =>
+            slot === null || slot === undefined || (typeof slot === 'object' && Object.keys(slot).length === 0)
+        );
+        if (emptySlotIndex !== -1) canPickupThis = true;
+    }
+
+    return canPickupThis;
+}
+
+function selectPickupTarget(player, socket, candidates, now) {
+    let targetItem = null;
+
+    for (const item of candidates) {
+        const isMonsterCard = item.type && (
+            item.type.toLowerCase().startsWith('monster') ||
+            item.isCard === true
+        );
+
+        const isPhotoDrop = item.type === 'photo_drop' || item.isPhoto === true;
+
+        if (isMonsterCard || isPhotoDrop) {
+            targetItem = item;
+            break;
+        }
+
+        if (canPickupInventoryItem(player, item)) {
+            targetItem = item;
+            break;
+        }
+    }
+
+    if (!targetItem) {
+        if (!player.lastBagWarningTime || (now - player.lastBagWarningTime > 3000)) {
+            player.lastBagWarningTime = now;
+            console.log(`[DEBUG] バッグがいっぱいで拾えません (${player.name || socket.id})`);
+            socket.emit('chat', {
+                id: 'SYSTEM_LOG',
+                name: '⚠️ 警告',
+                text: `バッグがいっぱいで拾えません！`
+            });
+        }
+        return null;
+    }
+
+    return targetItem;
+}
+
+function handlePhotoPickup(removedItem, player, socket, chId) {
+    const resolvedPhotoSrc = removedItem.photo_src || removedItem.photoSrc || '';
+    const photoName = removedItem.name || '拾った写真';
+    const pickedCount = Math.max(1, Number(removedItem.count || removedItem.quantity || removedItem.amount || 1));
+
+    if (typeof lastPickedItems !== 'undefined') {
+        lastPickedItems.push({
+            id: removedItem.id,
+            type: removedItem.type,
+            isPhoto: true,
+            category: 'photo',
+            photo_id: removedItem.photo_id || null,
+            photo_src: resolvedPhotoSrc,
+            photoSrc: resolvedPhotoSrc,
+            name: photoName,
+            iconUrl: removedItem.iconUrl || removedItem.icon_url || resolvedPhotoSrc || null,
+            icon_url: removedItem.iconUrl || removedItem.icon_url || resolvedPhotoSrc || null,
+            x: (removedItem.x && removedItem.x !== 0) ? removedItem.x : player.x,
+            y: (removedItem.y && removedItem.y !== 0) ? removedItem.y : player.y,
+            pickerId: socket.id,
+            ch: chId
+        });
+    }
+
+    socket.emit('play_item_sound');
+    socket.emit('pickup_photo', {
+        photo_id: removedItem.photo_id || null,
+        photo_name: photoName,
+        photo_src: resolvedPhotoSrc
+    });
+    socket.emit('item_pickup_log', {
+        amount: pickedCount,
+        itemName: photoName
+    });
+    socket.emit('chat', {
+        id: 'SYSTEM_LOG',
+        name: '📷 写真',
+        text: `${photoName} を拾いました！`
+    });
+
+    if (typeof sendState === 'function') sendState();
+}
+
+async function handleMonsterCardPickup(removedItem, player, socket, chId) {
+    // 🌟 正しくプレイヤー自身のデータベースID（dbId または id）を特定する
+    const dbUserId = player.dbId || player.db_id || player.userId || (typeof player.id === 'number' ? player.id : null);
+
+    if (!dbUserId) {
+        console.error("❌ [Pickup Error] プレイヤーのデータベースIDが特定できません:", player.name);
+        return;
+    }
+
+    // 🌟 【自動復元セーフガード】
+    if (!player.cardCollection || typeof player.cardCollection !== 'object' || Object.keys(player.cardCollection).length === 0) {
+        // 停止 2026-9-24
+        //console.log(`⚠️ [Card Guard] プレイヤー ${player.name || socket.id} (DB_ID: ${dbUserId}) の cardCollection が消失しているため、DBから再ロードします。`);
+        player.cardCollection = {};
+        try {
+            // 🌟 カラム名エラーを絶対に起こさないよう 'SELECT *' で全取得し、JS側で柔軟にマッピングする
+            const [rows] = await pool.query(
+                'SELECT * FROM player_monster_cards WHERE user_id = ?',
+                [dbUserId]
+            );
+            for (const row of rows) {
+                // どんなカラム名で保存されていても対応できるようにフォールバック
+                const mKey = row.monster_key || row.monster_name || row.monster_id || row.monster;
+                const rank = row.card_rank || row.rank;
+
+                if (!mKey || !rank) continue;
+
+                if (!player.cardCollection[mKey]) {
+                    player.cardCollection[mKey] = {};
+                }
+                player.cardCollection[mKey][rank] = {
+                    count: row.count || 1,
+                    unlocked: Boolean(row.unlocked !== undefined ? row.unlocked : true),
+                    firstAcquiredTime: row.first_acquired_time || row.created_at || Date.now()
+                };
+            }
+            // 停止 2026-9-24
+            //console.log(`✨ [Card Guard] DBからの動的再ロード完了: 取得レコード数: ${rows.length}`);
+        } catch (err) {
+            console.error("❌ カード自動復元DBエラー:", err);
+        }
+    }
+
+    const monsterKey = removedItem.monsterKey || removedItem.type.toLowerCase();
+
+    // 🌟 落ちているカードに指定されたランクがあれば維持（新規ドロップ等未指定時のみ1〜6を等確率抽選）
+    const rawRank = (removedItem.cardRank !== undefined && removedItem.cardRank !== null)
+        ? removedItem.cardRank
+        : ((removedItem.rank !== undefined && removedItem.rank !== null) ? removedItem.rank : null);
+    const parsedRank = rawRank !== null ? Number(rawRank) : NaN;
+    const cardRank = (!Number.isNaN(parsedRank) && parsedRank >= 1 && parsedRank <= 6)
+        ? parsedRank
+        : (Math.floor(Math.random() * 6) + 1);
+
+    const pickupCount = Math.max(1, Number(removedItem.count || removedItem.amount || 1));
+
+    const rankNames = { 1: 'ブロンズ', 2: 'シルバー', 3: 'ゴールド', 4: 'プラチナ', 5: 'ダイヤモンド', 6: '虹' };
+    const rankName = rankNames[cardRank] || `Rank ${cardRank}`;
+
+    if (!player.cardCollection[monsterKey]) {
+        player.cardCollection[monsterKey] = {};
+    }
+    if (!player.cardCollection[monsterKey][cardRank]) {
+        player.cardCollection[monsterKey][cardRank] = {
+            count: 0,
+            unlocked: true,
+            firstAcquiredTime: Date.now()
+        };
+    }
+    player.cardCollection[monsterKey][cardRank].count =
+        (player.cardCollection[monsterKey][cardRank].count || 0) + pickupCount;
+    player.cardCollection[monsterKey][cardRank].unlocked = true;
+
+    // データベースへ保存する処理
+    if (typeof saveMonsterCardToDB === 'function') {
+        await saveMonsterCardToDB(player, monsterKey, cardRank, pickupCount);
+    } else {
+        const nowTime = Date.now();
+        await pool.query(`
+            INSERT INTO player_monster_cards 
+            (user_id, monster_key, card_rank, count, unlocked, first_acquired_time, last_acquired_time) 
+            VALUES (?, ?, ?, ?, 1, ?, ?)
+            ON DUPLICATE KEY UPDATE 
+            count = count + ?, 
+            unlocked = 1,
+            last_acquired_time = VALUES(last_acquired_time)
+        `, [dbUserId, monsterKey, cardRank, pickupCount, nowTime, nowTime, pickupCount]).catch(err => {
+            console.error("❌ カードDB保存エラー:", err);
+        });
+    }
+
+    const totalRankCount = player.cardCollection[monsterKey][cardRank].count;
+    console.log(`[Card Pickup] 🃏 ${player.name || socket.id} が ${monsterKey} の 【${rankName}】 を ${pickupCount}枚 取得！ (当該ランク所持数: ${totalRankCount})`);
+
+    if (typeof lastPickedItems !== 'undefined') {
+        const resolvedMonsterKey = monsterKey || removedItem.monsterKey || removedItem.name || null;
+        const resolvedCardName = removedItem.name || resolvedMonsterKey || removedItem.type;
+        const resolvedIconUrl = removedItem.iconUrl || removedItem.icon_url || (
+            resolvedMonsterKey
+                ? `/card_assets/${String(resolvedMonsterKey).charAt(0).toUpperCase() + String(resolvedMonsterKey).slice(1)}.png`
+                : null
+        );
+
+        lastPickedItems.push({
+            type: removedItem.type,
+            monsterKey: resolvedMonsterKey,
+            name: resolvedCardName,
+            iconUrl: resolvedIconUrl,
+            icon_url: resolvedIconUrl,
+            x: (removedItem.x && removedItem.x !== 0) ? removedItem.x : player.x,
+            y: (removedItem.y && removedItem.y !== 0) ? removedItem.y : player.y,
+            pickerId: socket.id,
+            totalALLStats: removedItem.totalALLStats || 0,
+            totalFirstStats: removedItem.totalFirstStats || 0,
+            ch: chId,
+            // 🌟 ここでカードのランク・ID・モンスター識別情報をエフェクト側に引き渡す！
+            cardRank: cardRank,
+            rank: cardRank,
+            cardId: removedItem.cardId || true
+        });
+    }
+
+    socket.emit('play_item_sound');
+    socket.emit('card_collection_update', player.cardCollection);
+    socket.emit('chat', {
+        id: 'SYSTEM_LOG',
+        name: '🃏 図鑑',
+        text: `${removedItem.name || 'モンスターカード'} [${rankName}]${pickupCount > 1 ? ` x${pickupCount}` : ''} をMonster Bookに登録しました！（累計: ${totalRankCount}枚）`
+    });
+
+    // 🌟 【新規追加】画面上のフローティングログ等で使える専用ログイベントを送信
+    socket.emit('card_pickup_log', {
+        monsterName: removedItem.name || 'モンスターカード',
+        rankName: rankName,
+        cardRank: cardRank,
+        count: totalRankCount,
+        pickedCount: pickupCount
+    });
+
+    if (typeof sendState === 'function') sendState();
+}
+
+async function resolveInventoryCatalogInfo(removedItem, isAvatarRange, isProofRange, isScrollRange) {
+    const reqItemId = String(removedItem.itemId || removedItem.item_id || removedItem.id || removedItem.type);
+    let catalogItemId = removedItem.itemId || removedItem.item_id || removedItem.id || null;
+    let catalogType = removedItem.type;
+    let correctName = SERVER_ITEM_NAMES[removedItem.type] || removedItem.displayName || removedItem.display_name || removedItem.name || 'アイテム';
+    let correctPrice = removedItem.price || 10;
+    let avatarMeta = null;
+    let proofMeta = null;
+    let equipCatalogRow = null;
+
+    try {
+        let [rows] = await pool.query('SELECT item_id, price, name, display_name FROM item_consume_catalog WHERE item_id = ? OR name = ?', [reqItemId, removedItem.type]);
+        if (rows.length === 0) {
+            [rows] = await pool.query('SELECT item_id, price, name, display_name FROM item_etc_catalog WHERE item_id = ? OR name = ?', [reqItemId, removedItem.type]);
+        }
+        if (rows.length === 0) {
+            [rows] = await pool.query('SELECT * FROM item_equip_catalog WHERE item_id = ? OR name = ? OR category = ?', [reqItemId, removedItem.type, removedItem.type]);
+            if (rows.length > 0) {
+                equipCatalogRow = rows[0];
+            }
+        }
+        if (rows.length === 0 || isAvatarRange) {
+            const [avatarRows] = await pool.query(
+                'SELECT item_id, avatar_key, display_name, description, icon_url, crop_x, crop_y, crop_scale FROM avatar_item_catalog WHERE item_id = ? OR avatar_key = ?',
+                [reqItemId, removedItem.type]
+            );
+            if (avatarRows.length > 0) {
+                avatarMeta = avatarRows[0];
+                rows = [{
+                    item_id: avatarMeta.item_id,
+                    price: 0,
+                    name: avatarMeta.avatar_key,
+                    display_name: avatarMeta.display_name
+                }];
+            }
+        }
+        if (rows.length === 0 || isProofRange) {
+            const [proofRows] = await pool.query(
+                'SELECT item_id, proof_key, display_name, description, icon_url, crop_x, crop_y, crop_scale FROM monster_proof_catalog WHERE item_id = ? OR proof_key = ?',
+                [reqItemId, removedItem.type]
+            );
+            if (proofRows.length > 0) {
+                proofMeta = proofRows[0];
+                rows = [{
+                    item_id: proofMeta.item_id,
+                    price: 0,
+                    name: proofMeta.proof_key,
+                    display_name: proofMeta.display_name
+                }];
+            }
+        }
+
+        if (rows.length > 0) {
+            if (rows[0].item_id !== undefined && rows[0].item_id !== null) {
+                catalogItemId = String(rows[0].item_id);
+            }
+            if (rows[0].name) {
+                catalogType = rows[0].name;
+            }
+            correctPrice = rows[0].price !== undefined ? rows[0].price : correctPrice;
+            correctName = rows[0].display_name || rows[0].name || correctName;
+        }
+    } catch (dbErr) {
+        console.error("⚠️ カタログからの価格・名称取得エラー:", dbErr);
+    }
+
+    const resolvedItemId = avatarMeta
+        ? String(avatarMeta.item_id)
+        : (proofMeta ? String(proofMeta.item_id) : String(catalogItemId || reqItemId));
+    const resolvedType = avatarMeta
+        ? avatarMeta.avatar_key
+        : (proofMeta ? proofMeta.proof_key : (catalogType || removedItem.type || resolvedItemId));
+    const resolvedIsAvatar = isAvatarRange || Boolean(avatarMeta) || String(resolvedType || '').startsWith('avatar_');
+    const resolvedIsProof = isProofRange || Boolean(proofMeta) || String(resolvedType || '').startsWith('proof_');
+    const category = resolvedIsAvatar
+        ? 'AVATAR'
+        : (resolvedIsProof ? 'ETC' : (isScrollRange ? 'USE' : (itemCategories[resolvedType] || itemCategories[removedItem.type] || (equipCatalogRow ? 'EQUIP' : 'USE'))));
+
+    return {
+        resolvedItemId,
+        resolvedType,
+        correctName,
+        correctPrice,
+        avatarMeta,
+        proofMeta,
+        equipCatalogRow,
+        category
+    };
+}
+
+function buildPickedInventoryEntry(removedItem, catalogInfo, emptySlotIndex, actualCount) {
+    const {
+        resolvedItemId,
+        resolvedType,
+        correctName,
+        correctPrice,
+        avatarMeta,
+        proofMeta,
+        equipCatalogRow,
+        category
+    } = catalogInfo;
+
+    const isEquipItem = category === 'EQUIP' || Boolean(equipCatalogRow) || resolvedType === 'sword' || resolvedType === 'shield' || Boolean(removedItem.equipment_id);
+    const baseCatalog = equipCatalogRow || ((typeof ITEM_CATALOG !== 'undefined' && ITEM_CATALOG[resolvedItemId]) ? ITEM_CATALOG[resolvedItemId] : null) || {};
+
+    const resolvedAtk = (removedItem.atk !== undefined) ? removedItem.atk : (baseCatalog.atk !== undefined ? baseCatalog.atk : (resolvedType === 'sword' ? 10 : 0));
+    const resolvedDef = (removedItem.def !== undefined) ? removedItem.def : (baseCatalog.def !== undefined ? baseCatalog.def : (resolvedType === 'shield' ? 5 : 0));
+    const resolvedMatk = (removedItem.matk !== undefined) ? removedItem.matk : (baseCatalog.matk ?? 0);
+    const resolvedStr = (removedItem.str !== undefined) ? removedItem.str : (baseCatalog.str ?? 0);
+    const resolvedDex = (removedItem.dex !== undefined) ? removedItem.dex : (baseCatalog.dex ?? 0);
+    const resolvedInt = (removedItem.int !== undefined) ? removedItem.int : (baseCatalog.int ?? 0);
+    const resolvedLuk = (removedItem.luk !== undefined) ? removedItem.luk : (baseCatalog.luk ?? 0);
+    const resolvedMaxHp = (removedItem.maxHp !== undefined) ? removedItem.maxHp : (baseCatalog.maxHp ?? baseCatalog.max_hp ?? 0);
+    const resolvedMaxMp = (removedItem.maxMp !== undefined) ? removedItem.maxMp : (baseCatalog.maxMp ?? baseCatalog.max_mp ?? 0);
+
+    const baseFirstStats =
+        Number(baseCatalog.atk || 0) +
+        Number(baseCatalog.def || 0) +
+        Number(baseCatalog.matk || 0) +
+        Number(baseCatalog.str || 0) +
+        Number(baseCatalog.dex || 0) +
+        Number(baseCatalog.int || 0) +
+        Number(baseCatalog.luk || 0) +
+        Math.floor(Number(baseCatalog.maxHp ?? baseCatalog.max_hp ?? 0) / 10) +
+        Math.floor(Number(baseCatalog.maxMp ?? baseCatalog.max_mp ?? 0) / 10);
+
+    const currentAllStats =
+        Number(resolvedAtk || 0) +
+        Number(resolvedDef || 0) +
+        Number(resolvedMatk || 0) +
+        Number(resolvedStr || 0) +
+        Number(resolvedDex || 0) +
+        Number(resolvedInt || 0) +
+        Number(resolvedLuk || 0) +
+        Math.floor(Number(resolvedMaxHp || 0) / 10) +
+        Math.floor(Number(resolvedMaxMp || 0) / 10);
+
+    const resolvedTotalFirstStats = (removedItem.totalFirstStats !== undefined)
+        ? removedItem.totalFirstStats
+        : (removedItem.total_first_stats !== undefined ? removedItem.total_first_stats : (baseFirstStats || currentAllStats));
+    const resolvedTotalAllStats = (removedItem.totalALLStats !== undefined)
+        ? removedItem.totalALLStats
+        : (removedItem.total_all_stats !== undefined ? removedItem.total_all_stats : currentAllStats);
+
+    const resolvedLv = removedItem.lv ?? removedItem.reqLv ?? removedItem.req_lv ?? baseCatalog.lv ?? baseCatalog.reqLv ?? baseCatalog.req_lv;
+    const resolvedReqStr = removedItem.reqStr ?? removedItem.req_str ?? baseCatalog.reqStr ?? baseCatalog.req_str;
+    const resolvedReqDex = removedItem.reqDex ?? removedItem.req_dex ?? baseCatalog.reqDex ?? baseCatalog.req_dex;
+    const resolvedReqInt = removedItem.reqInt ?? removedItem.req_int ?? baseCatalog.reqInt ?? baseCatalog.req_int;
+    const resolvedReqLuk = removedItem.reqLuk ?? removedItem.req_luk ?? baseCatalog.reqLuk ?? baseCatalog.req_luk;
+    const resolvedReqPop = removedItem.reqPop ?? removedItem.req_pop ?? baseCatalog.reqPop ?? baseCatalog.req_pop;
+    const resolvedReqJob = removedItem.reqJob ?? removedItem.req_job ?? baseCatalog.reqJob ?? baseCatalog.req_job;
+
+    // 🌟 フィールド上の座標・物理プロパティ(x, y, vx, vy等)を除き、装備REQ・First項目も含めて標準形式で格納
+    return {
+        item_id: resolvedItemId,
+        id: resolvedItemId,
+        instanceId: removedItem.instanceId || null,
+        equipment_id: removedItem.equipment_id || null,
+        db_id: removedItem.db_id || null,
+        slot_index: emptySlotIndex,
+        type: resolvedType,
+        name: resolvedType,
+        imageName: removedItem.imageName || removedItem.image_name || baseCatalog.image_name || resolvedType,
+        category: removedItem.category || baseCatalog.category || (isEquipItem ? resolvedType : undefined),
+        display_name: correctName,
+        displayName: correctName,
+        price: correctPrice,
+        count: actualCount,
+        quantity: actualCount,
+        isEquipped: false,
+        ...(isEquipItem || removedItem.atk !== undefined ? { atk: resolvedAtk } : {}),
+        ...(isEquipItem || removedItem.def !== undefined ? { def: resolvedDef } : {}),
+        ...(isEquipItem || removedItem.matk !== undefined ? { matk: resolvedMatk } : {}),
+        ...(isEquipItem || removedItem.str !== undefined ? { str: resolvedStr } : {}),
+        ...(isEquipItem || removedItem.dex !== undefined ? { dex: resolvedDex } : {}),
+        ...(isEquipItem || removedItem.int !== undefined ? { int: resolvedInt } : {}),
+        ...(isEquipItem || removedItem.luk !== undefined ? { luk: resolvedLuk } : {}),
+        ...(isEquipItem || removedItem.maxHp !== undefined ? { maxHp: resolvedMaxHp } : {}),
+        ...(isEquipItem || removedItem.maxMp !== undefined ? { maxMp: resolvedMaxMp } : {}),
+        ...(resolvedLv !== undefined ? { lv: resolvedLv, reqLv: resolvedLv } : {}),
+        ...(resolvedReqStr !== undefined ? { reqStr: resolvedReqStr } : {}),
+        ...(resolvedReqDex !== undefined ? { reqDex: resolvedReqDex } : {}),
+        ...(resolvedReqInt !== undefined ? { reqInt: resolvedReqInt } : {}),
+        ...(resolvedReqLuk !== undefined ? { reqLuk: resolvedReqLuk } : {}),
+        ...(resolvedReqPop !== undefined ? { reqPop: resolvedReqPop } : {}),
+        ...(resolvedReqJob !== undefined ? { reqJob: resolvedReqJob } : {}),
+        ...(isEquipItem || removedItem.totalFirstStats !== undefined || removedItem.total_first_stats !== undefined
+            ? { totalFirstStats: resolvedTotalFirstStats, totalALLStats: resolvedTotalAllStats }
+            : {}),
+        ...(isEquipItem || removedItem.star !== undefined ? { star: removedItem.star ?? 0 } : {}),
+        ...(isEquipItem || removedItem.maxStar !== undefined ? { maxStar: removedItem.maxStar ?? baseCatalog.maxStar ?? 7 } : {}),
+        ...(isEquipItem || removedItem.totalUpgrade !== undefined ? { totalUpgrade: removedItem.totalUpgrade ?? baseCatalog.totalUpgrade ?? 7 } : {}),
+        ...(isEquipItem || removedItem.successCount !== undefined ? { successCount: removedItem.successCount ?? 0 } : {}),
+        ...(isEquipItem || removedItem.failCount !== undefined ? { failCount: removedItem.failCount ?? 0 } : {}),
+        ...(removedItem.moveSpeed !== undefined ? { moveSpeed: removedItem.moveSpeed } : {}),
+        ...(removedItem.jumpPower !== undefined ? { jumpPower: removedItem.jumpPower } : {}),
+        ...(removedItem.atkSpeed !== undefined ? { atkSpeed: removedItem.atkSpeed } : {}),
+        ...(avatarMeta ? {
+            description: avatarMeta.description,
+            iconUrl: avatarMeta.icon_url
+                ? (avatarMeta.icon_url.startsWith('/') ? avatarMeta.icon_url : `/${avatarMeta.icon_url}`)
+                : '/char_assets/11/11/Idle/Characters-Character11-Idle_00.png',
+            isCircleIcon: true,
+            cropX: avatarMeta.crop_x ?? 0.5,
+            cropY: avatarMeta.crop_y ?? 0.25,
+            cropScale: avatarMeta.crop_scale ?? 1.5
+        } : {}),
+        ...(proofMeta ? {
+            description: proofMeta.description,
+            iconUrl: proofMeta.icon_url
+                ? (proofMeta.icon_url.startsWith('/') ? proofMeta.icon_url : `/${proofMeta.icon_url}`)
+                : '/char_assets_enemy/Monster1/Idle/tile000.png',
+            isCircleIcon: true,
+            cropX: proofMeta.crop_x ?? 0.5,
+            cropY: proofMeta.crop_y ?? 0.5,
+            cropScale: proofMeta.crop_scale ?? 1.5
+        } : {})
+    };
+}
+
+async function handleStandardInventoryPickup(removedItem, player, socket, isAvatarRange, isProofRange, isScrollRange) {
+    let stacked = false;
+    const actualCount = Math.max(1, Number(removedItem.count || removedItem.quantity || removedItem.amount || 1));
+
+    const catalogInfo = await resolveInventoryCatalogInfo(removedItem, isAvatarRange, isProofRange, isScrollRange);
+    const { resolvedItemId, resolvedType, correctName, correctPrice, category } = catalogInfo;
+
+    // 🌟 消費アイテム(USE)・ETC(ETC・討伐の証・強化書)のみ既存スロットへ束ねる（アバターは1個ずつ別スロット）
+    if (category === 'ETC' || category === 'USE') {
+        const stackIndex = player.inventory.findIndex(slot =>
+            slot &&
+            (
+                slot.type === resolvedType ||
+                slot.type === removedItem.type ||
+                (resolvedItemId && String(slot.item_id || slot.id || '') === resolvedItemId)
+            )
+        );
+        if (stackIndex !== -1) {
+            const nextCount = Number(player.inventory[stackIndex].count ?? player.inventory[stackIndex].quantity ?? 0) + actualCount;
+            player.inventory[stackIndex].count = nextCount;
+            player.inventory[stackIndex].quantity = nextCount;
+            player.inventory[stackIndex].slot_index = stackIndex;
+            stacked = true;
+
+            player.inventory[stackIndex].price = correctPrice;
+            player.inventory[stackIndex].display_name = correctName;
+            player.inventory[stackIndex].displayName = correctName;
+            if (resolvedItemId) {
+                player.inventory[stackIndex].item_id = resolvedItemId;
+                player.inventory[stackIndex].id = resolvedItemId;
+            }
+
+            await Promise.resolve(saveInventoryToDB(player, player.inventory[stackIndex], stackIndex));
+            socket.emit('item_pickup_log', { amount: actualCount, itemName: correctName });
+        }
+    }
+
+    if (!stacked) {
+        const emptySlotIndex = player.inventory.findIndex(slot =>
+            slot === null || slot === undefined || (typeof slot === 'object' && Object.keys(slot).length === 0)
+        );
+
+        if (emptySlotIndex !== -1) {
+            player.inventory[emptySlotIndex] = buildPickedInventoryEntry(removedItem, catalogInfo, emptySlotIndex, actualCount);
+
+            await Promise.resolve(saveInventoryToDB(player, player.inventory[emptySlotIndex], emptySlotIndex));
+            socket.emit('item_pickup_log', { amount: actualCount, itemName: correctName });
+
+            if (emptySlotIndex >= 10) {
+                console.log(`[DEBUG] ${correctName} がバッグ（スロット ${emptySlotIndex}）に移動しました！`);
+                socket.emit('chat', {
+                    id: 'SYSTEM_LOG',
+                    name: '📦 バッグ',
+                    text: `${correctName} をバッグに移動しました！`
+                });
+            }
+        }
+    }
+}
+
 async function handlePickup(socket) {
     try {
         const player = players[socket.id];
         if (!player) return;
 
-		// 停止 2026-9-24
+        // 停止 2026-9-24
         //console.log(`--- [DEBUG: Pickup開始] Player: ${player.name || socket.id} ---`);
 
         const chId = player.channel || 1;
@@ -10648,8 +11451,8 @@ async function handlePickup(socket) {
         const now = Date.now();
         if (player.lastPickupTime && (now - player.lastPickupTime < 150)) {
             // 停止 2026-9-24
-			//console.log("DEBUG: クールタイム中のためスキップ");
-            return; 
+            //console.log("DEBUG: クールタイム中のためスキップ");
+            return;
         }
 
         if (!currentItems || currentItems.length === 0) return;
@@ -10657,16 +11460,7 @@ async function handlePickup(socket) {
         // ------------------------------------------------------------
         // 🌟 足元にある拾える候補アイテムをすべて抽出
         // ------------------------------------------------------------
-        const candidates = currentItems.filter(it => {
-            if (it.isPickedUp) return false;
-
-            let dx = Math.abs(player.x - it.x);
-            let dy = Math.abs(player.y - it.y);
-
-            if (!it.landed) { dx = 0; dy = 0; }
-
-            return dx <= SETTINGS.ITEM.PICKUP_RANGE_X && dy <= SETTINGS.ITEM.PICKUP_RANGE_Y;
-        });
+        const candidates = currentItems.filter(it => isPickupCandidateInRange(player, it));
 
         if (candidates.length === 0) {
             console.log("DEBUG: 拾える範囲にアイテムがありません");
@@ -10676,72 +11470,8 @@ async function handlePickup(socket) {
         // ------------------------------------------------------------
         // 🌟 重なっている中から「実際に拾えるもの」を一つ選ぶ
         // ------------------------------------------------------------
-        let targetItem = null;
-
-        for (const item of candidates) {
-            const isMonsterCard = item.type && (
-                item.type.toLowerCase().startsWith('monster') || 
-                item.isCard === true
-            );
-
-            const isPhotoDrop = item.type === 'photo_drop' || item.isPhoto === true;
-
-            if (isMonsterCard || isPhotoDrop) {
-                targetItem = item;
-                break;
-            }
-
-            const itemNumId = Number(item.itemId || item.item_id || 0);
-            const isAvatarRange = (itemNumId >= 50000 && itemNumId < 60000) || String(item.type || '').startsWith('avatar_');
-            const isProofRange = (itemNumId >= 60000 && itemNumId < 70000) || String(item.type || '').startsWith('proof_');
-            const isInventoryItem = inventoryTypes.has(item.type) || isAvatarRange || isProofRange;
-
-            if (isInventoryItem) {
-                if (!player.inventory) player.inventory = Array(50).fill(null);
-
-                let canPickupThis = false;
-                const category = isAvatarRange
-                    ? 'AVATAR'
-                    : (isProofRange ? 'ETC' : itemCategories[item.type]);
-
-                // 🌟 消費アイテム(USE)とETC(ETC・討伐の証)は既存スロットと重ねられるかチェック（アバターは1個ずつ別スロット）
-                if (category === 'ETC' || category === 'USE') {
-                    const stackIndex = player.inventory.findIndex(slot =>
-                        slot &&
-                        slot.type === item.type
-                    );
-                    if (stackIndex !== -1) canPickupThis = true;
-                }
-
-                if (!canPickupThis) {
-                    const emptySlotIndex = player.inventory.findIndex(slot => 
-                        slot === null || slot === undefined || (typeof slot === 'object' && Object.keys(slot).length === 0)
-                    );
-                    if (emptySlotIndex !== -1) canPickupThis = true;
-                }
-
-                if (canPickupThis) {
-                    targetItem = item;
-                    break;
-                }
-            } else {
-                targetItem = item;
-                break;
-            }
-        }
-
-        if (!targetItem) {
-            if (!player.lastBagWarningTime || (now - player.lastBagWarningTime > 3000)) {
-                player.lastBagWarningTime = now;
-                console.log(`[DEBUG] バッグがいっぱいで拾えません (${player.name || socket.id})`);
-                socket.emit('chat', {
-                id: 'SYSTEM_LOG',
-                name: '⚠️ 警告',
-                text: `バッグがいっぱいで拾えません！`
-            });
-            }
-            return;
-        }
+        const targetItem = selectPickupTarget(player, socket, candidates, now);
+        if (!targetItem) return;
 
         targetItem.isPickedUp = true;
         player.lastPickupTime = now;
@@ -10750,197 +11480,26 @@ async function handlePickup(socket) {
         if (idx !== -1) {
             const removedItem = currentItems.splice(idx, 1)[0];
             if (!removedItem) return;
-			
-			// ============================================================
+
+            // ============================================================
             // 🌟 写真ドロップ専用の処理
             // ============================================================
             const isPhotoDrop = removedItem.type === 'photo_drop' || removedItem.isPhoto === true;
             if (isPhotoDrop) {
-                const resolvedPhotoSrc = removedItem.photo_src || removedItem.photoSrc || '';
-                if (typeof lastPickedItems !== 'undefined') {
-                    lastPickedItems.push({
-                        id: removedItem.id,
-                        type: removedItem.type,
-                        isPhoto: true,
-                        category: 'photo',
-                        photo_id: removedItem.photo_id || null,
-                        photo_src: resolvedPhotoSrc,
-                        photoSrc: resolvedPhotoSrc,
-                        name: removedItem.name || '拾った写真',
-                        iconUrl: removedItem.iconUrl || removedItem.icon_url || resolvedPhotoSrc || null,
-                        icon_url: removedItem.iconUrl || removedItem.icon_url || resolvedPhotoSrc || null,
-                        x: (removedItem.x && removedItem.x !== 0) ? removedItem.x : player.x,
-                        y: (removedItem.y && removedItem.y !== 0) ? removedItem.y : player.y,
-                        pickerId: socket.id,
-                        ch: chId
-                    });
-                }
-
-                socket.emit('play_item_sound');
-                socket.emit('pickup_photo', {
-                    photo_id: removedItem.photo_id || null,
-                    photo_name: removedItem.name || '拾った写真',
-                    photo_src: resolvedPhotoSrc
-                });
-                socket.emit('chat', {
-                    id: 'SYSTEM_LOG',
-                    name: '📷 写真',
-                    text: `${removedItem.name || '写真'} を拾いました！`
-                });
-
-                if (typeof sendState === 'function') sendState();
+                handlePhotoPickup(removedItem, player, socket, chId);
                 return;
             }
-
 
             // ============================================================
             // 🌟 モンスターカード専用の処理（完全防御型セーフガード）
             // ============================================================
             const isMonsterCard = removedItem.type && (
-                removedItem.type.toLowerCase().startsWith('monster') || 
+                removedItem.type.toLowerCase().startsWith('monster') ||
                 removedItem.isCard === true
             );
 
             if (isMonsterCard) {
-                // 🌟 正しくプレイヤー自身のデータベースID（dbId または id）を特定する
-                const dbUserId = player.dbId || player.db_id || player.userId || (typeof player.id === 'number' ? player.id : null);
-
-                if (!dbUserId) {
-                    console.error("❌ [Pickup Error] プレイヤーのデータベースIDが特定できません:", player.name);
-                    return;
-                }
-
-                // 🌟 【自動復元セーフガード】
-                if (!player.cardCollection || typeof player.cardCollection !== 'object' || Object.keys(player.cardCollection).length === 0) {
-                    // 停止 2026-9-24
-					//console.log(`⚠️ [Card Guard] プレイヤー ${player.name || socket.id} (DB_ID: ${dbUserId}) の cardCollection が消失しているため、DBから再ロードします。`);
-                    player.cardCollection = {};
-                    try {
-                        // 🌟 カラム名エラーを絶対に起こさないよう 'SELECT *' で全取得し、JS側で柔軟にマッピングする
-                        const [rows] = await pool.query(
-                            'SELECT * FROM player_monster_cards WHERE user_id = ?',
-                            [dbUserId]
-                        );
-                        for (const row of rows) {
-                            // どんなカラム名で保存されていても対応できるようにフォールバック
-                            const mKey = row.monster_key || row.monster_name || row.monster_id || row.monster;
-                            const rank = row.card_rank || row.rank;
-
-                            if (!mKey || !rank) continue;
-
-                            if (!player.cardCollection[mKey]) {
-                                player.cardCollection[mKey] = {};
-                            }
-                            player.cardCollection[mKey][rank] = {
-                                count: row.count || 1,
-                                unlocked: Boolean(row.unlocked !== undefined ? row.unlocked : true),
-                                firstAcquiredTime: row.first_acquired_time || row.created_at || Date.now()
-                            };
-                        }
-						// 停止 2026-9-24
-                        //console.log(`✨ [Card Guard] DBからの動的再ロード完了: 取得レコード数: ${rows.length}`);
-                    } catch (err) {
-                        console.error("❌ カード自動復元DBエラー:", err);
-                    }
-                }
-
-                const monsterKey = removedItem.monsterKey || removedItem.type.toLowerCase();
-
-                // 🌟 落ちているカードに指定されたランクがあれば維持（新規ドロップ等未指定時のみ1〜6を等確率抽選）
-                const rawRank = (removedItem.cardRank !== undefined && removedItem.cardRank !== null)
-                    ? removedItem.cardRank
-                    : ((removedItem.rank !== undefined && removedItem.rank !== null) ? removedItem.rank : null);
-                const parsedRank = rawRank !== null ? Number(rawRank) : NaN;
-                const cardRank = (!Number.isNaN(parsedRank) && parsedRank >= 1 && parsedRank <= 6)
-                    ? parsedRank
-                    : (Math.floor(Math.random() * 6) + 1);
-
-                const pickupCount = Math.max(1, Number(removedItem.count || removedItem.amount || 1));
-
-                const rankNames = { 1: 'ブロンズ', 2: 'シルバー', 3: 'ゴールド', 4: 'プラチナ', 5: 'ダイヤモンド', 6: '虹' };
-                const rankName = rankNames[cardRank] || `Rank ${cardRank}`;
-
-                if (!player.cardCollection[monsterKey]) {
-                    player.cardCollection[monsterKey] = {};
-                }
-                if (!player.cardCollection[monsterKey][cardRank]) {
-                    player.cardCollection[monsterKey][cardRank] = {
-                        count: 0,
-                        unlocked: true,
-                        firstAcquiredTime: Date.now()
-                    };
-                }
-                player.cardCollection[monsterKey][cardRank].count =
-                    (player.cardCollection[monsterKey][cardRank].count || 0) + pickupCount;
-                player.cardCollection[monsterKey][cardRank].unlocked = true;
-
-                // データベースへ保存する処理
-                if (typeof saveMonsterCardToDB === 'function') {
-                    await saveMonsterCardToDB(player, monsterKey, cardRank, pickupCount);
-                } else {
-                    const nowTime = Date.now();
-                    await pool.query(`
-                        INSERT INTO player_monster_cards 
-                        (user_id, monster_key, card_rank, count, unlocked, first_acquired_time, last_acquired_time) 
-                        VALUES (?, ?, ?, ?, 1, ?, ?)
-                        ON DUPLICATE KEY UPDATE 
-                        count = count + ?, 
-                        unlocked = 1,
-                        last_acquired_time = VALUES(last_acquired_time)
-                    `, [dbUserId, monsterKey, cardRank, pickupCount, nowTime, nowTime, pickupCount]).catch(err => {
-                        console.error("❌ カードDB保存エラー:", err);
-                    });
-                }
-
-                const totalRankCount = player.cardCollection[monsterKey][cardRank].count;
-                console.log(`[Card Pickup] 🃏 ${player.name || socket.id} が ${monsterKey} の 【${rankName}】 を ${pickupCount}枚 取得！ (当該ランク所持数: ${totalRankCount})`);
-
-                if (typeof lastPickedItems !== 'undefined') {
-                    const resolvedMonsterKey = monsterKey || removedItem.monsterKey || removedItem.name || null;
-                    const resolvedCardName = removedItem.name || resolvedMonsterKey || removedItem.type;
-                    const resolvedIconUrl = removedItem.iconUrl || removedItem.icon_url || (
-                        resolvedMonsterKey
-                            ? `/card_assets/${String(resolvedMonsterKey).charAt(0).toUpperCase() + String(resolvedMonsterKey).slice(1)}.png`
-                            : null
-                    );
-
-                    lastPickedItems.push({
-                        type: removedItem.type,
-                        monsterKey: resolvedMonsterKey,
-                        name: resolvedCardName,
-                        iconUrl: resolvedIconUrl,
-                        icon_url: resolvedIconUrl,
-                        x: (removedItem.x && removedItem.x !== 0) ? removedItem.x : player.x,
-                        y: (removedItem.y && removedItem.y !== 0) ? removedItem.y : player.y,
-                        pickerId: socket.id,
-                        totalALLStats: removedItem.totalALLStats || 0,
-                        totalFirstStats: removedItem.totalFirstStats || 0,
-                        ch: chId,
-                        // 🌟 ここでカードのランク・ID・モンスター識別情報をエフェクト側に引き渡す！
-                        cardRank: cardRank,
-                        rank: cardRank,
-                        cardId: removedItem.cardId || true
-                    });
-                }
-
-                socket.emit('play_item_sound');
-                socket.emit('card_collection_update', player.cardCollection);
-                socket.emit('chat', {
-                    id: 'SYSTEM_LOG',
-                    name: '🃏 図鑑',
-                    text: `${removedItem.name || 'モンスターカード'} [${rankName}]${pickupCount > 1 ? ` x${pickupCount}` : ''} をMonster Bookに登録しました！（累計: ${totalRankCount}枚）`
-                });
-
-				// 🌟 【新規追加】画面上のフローティングログ等で使える専用ログイベントを送信
-                socket.emit('card_pickup_log', {
-                    monsterName: removedItem.name || 'モンスターカード',
-                    rankName: rankName,
-                    cardRank: cardRank,
-                    count: totalRankCount,
-                    pickedCount: pickupCount
-                });
-
-                if (typeof sendState === 'function') sendState();
+                await handleMonsterCardPickup(removedItem, player, socket, chId);
                 return;
             }
             // ============================================================
@@ -10978,161 +11537,14 @@ async function handlePickup(socket) {
                 });
             }
 
-            const removedNumId = Number(removedItem.itemId || removedItem.item_id || 0);
+            const removedNumId = Number(removedItem.itemId || removedItem.item_id || removedItem.id || 0);
             const isAvatarRange = (removedNumId >= 50000 && removedNumId < 60000) || String(removedItem.type || '').startsWith('avatar_');
             const isProofRange = (removedNumId >= 60000 && removedNumId < 70000) || String(removedItem.type || '').startsWith('proof_');
-            const isInventoryItem = inventoryTypes.has(removedItem.type) || isAvatarRange || isProofRange;
+            const isScrollRange = (removedNumId >= 2000000 && removedNumId < 3000000) || String(removedItem.type || '').toLowerCase().includes('scroll');
+            const isInventoryItem = inventoryTypes.has(removedItem.type) || isAvatarRange || isProofRange || isScrollRange;
 
             if (isInventoryItem) {
-                let stacked = false;
-                const actualCount = removedItem.count || removedItem.amount || 1;
-                
-                const reqItemId = String(removedItem.itemId || removedItem.item_id || removedItem.type);
-                let catalogItemId = removedItem.itemId || removedItem.item_id || null;
-                let correctName = SERVER_ITEM_NAMES[removedItem.type] || removedItem.name || 'アイテム';
-                let correctPrice = removedItem.price || 10;
-                let avatarMeta = null;
-                let proofMeta = null;
-
-                try {
-                    let [rows] = await pool.query('SELECT item_id, price, name, display_name FROM item_consume_catalog WHERE item_id = ? OR name = ?', [reqItemId, removedItem.type]);
-                    if (rows.length === 0) {
-                        [rows] = await pool.query('SELECT item_id, price, name, display_name FROM item_etc_catalog WHERE item_id = ? OR name = ?', [reqItemId, removedItem.type]);
-                    }
-                    if (rows.length === 0) {
-                        [rows] = await pool.query('SELECT item_id, price, name, display_name FROM item_equip_catalog WHERE item_id = ? OR name = ? OR category = ?', [reqItemId, removedItem.type, removedItem.type]);
-                    }
-                    if (rows.length === 0 || isAvatarRange) {
-                        const [avatarRows] = await pool.query(
-                            'SELECT item_id, avatar_key, display_name, description, icon_url, crop_x, crop_y, crop_scale FROM avatar_item_catalog WHERE item_id = ? OR avatar_key = ?',
-                            [reqItemId, removedItem.type]
-                        );
-                        if (avatarRows.length > 0) {
-                            avatarMeta = avatarRows[0];
-                            rows = [{
-                                item_id: avatarMeta.item_id,
-                                price: 0,
-                                name: avatarMeta.avatar_key,
-                                display_name: avatarMeta.display_name
-                            }];
-                        }
-                    }
-                    if (rows.length === 0 || isProofRange) {
-                        const [proofRows] = await pool.query(
-                            'SELECT item_id, proof_key, display_name, description, icon_url, crop_x, crop_y, crop_scale FROM monster_proof_catalog WHERE item_id = ? OR proof_key = ?',
-                            [reqItemId, removedItem.type]
-                        );
-                        if (proofRows.length > 0) {
-                            proofMeta = proofRows[0];
-                            rows = [{
-                                item_id: proofMeta.item_id,
-                                price: 0,
-                                name: proofMeta.proof_key,
-                                display_name: proofMeta.display_name
-                            }];
-                        }
-                    }
-
-                    if (rows.length > 0) {
-                        if (rows[0].item_id !== undefined && rows[0].item_id !== null) {
-                            catalogItemId = String(rows[0].item_id);
-                        }
-                        correctPrice = rows[0].price !== undefined ? rows[0].price : correctPrice;
-                        correctName = rows[0].display_name || rows[0].name || correctName;
-                    }
-                } catch (dbErr) {
-                    console.error("⚠️ カタログからの価格・名称取得エラー:", dbErr);
-                }
-
-                const resolvedItemId = avatarMeta
-                    ? String(avatarMeta.item_id)
-                    : (proofMeta ? String(proofMeta.item_id) : (catalogItemId || reqItemId));
-                const resolvedType = avatarMeta
-                    ? avatarMeta.avatar_key
-                    : (proofMeta ? proofMeta.proof_key : removedItem.type);
-                const resolvedIsAvatar = isAvatarRange || Boolean(avatarMeta) || String(resolvedType || '').startsWith('avatar_');
-                const resolvedIsProof = isProofRange || Boolean(proofMeta) || String(resolvedType || '').startsWith('proof_');
-                const category = resolvedIsAvatar
-                    ? 'AVATAR'
-                    : (resolvedIsProof ? 'ETC' : (itemCategories[resolvedType] || itemCategories[removedItem.type]));
-
-                // 🌟 消費アイテム(USE)・ETC(ETC・討伐の証)のみ既存スロットへ束ねる（アバターは1個ずつ別スロット）
-                if (category === 'ETC' || category === 'USE') {
-                    const stackIndex = player.inventory.findIndex(slot =>
-                        slot &&
-                        (slot.type === resolvedType || slot.type === removedItem.type)
-                    );
-                    if (stackIndex !== -1) {
-                        player.inventory[stackIndex].count = (player.inventory[stackIndex].count || 0) + actualCount;
-                        stacked = true;
-                        
-                        player.inventory[stackIndex].price = correctPrice;
-                        player.inventory[stackIndex].display_name = correctName;
-                        player.inventory[stackIndex].displayName = correctName;
-                        if (resolvedItemId) {
-                            player.inventory[stackIndex].item_id = resolvedItemId;
-                            player.inventory[stackIndex].id = resolvedItemId;
-                        }
-
-                        saveInventoryToDB(player, player.inventory[stackIndex], stackIndex);
-                        socket.emit('item_pickup_log', { amount: actualCount, itemName: correctName });
-                    }
-                }
-
-                if (!stacked) {
-                    let emptySlotIndex = player.inventory.findIndex(slot => 
-                        slot === null || slot === undefined || (typeof slot === 'object' && Object.keys(slot).length === 0)
-                    );
-
-                    if (emptySlotIndex !== -1) {
-                        player.inventory[emptySlotIndex] = { 
-                            ...removedItem,
-                            item_id: resolvedItemId,
-                            id: resolvedItemId,
-                            instanceId: removedItem.instanceId || null,
-                            type: resolvedType,
-                            name: resolvedType,
-                            display_name: correctName,
-                            displayName: correctName,
-                            price: correctPrice,
-                            count: actualCount,
-                            atk: (removedItem.atk !== undefined) ? removedItem.atk : ((removedItem.type === 'sword') ? 10 : 0), 
-                            def: (removedItem.def !== undefined) ? removedItem.def : ((removedItem.type === 'shield') ? 5 : 0),
-                            ...(avatarMeta ? {
-                                description: avatarMeta.description,
-                                iconUrl: avatarMeta.icon_url
-                                    ? (avatarMeta.icon_url.startsWith('/') ? avatarMeta.icon_url : `/${avatarMeta.icon_url}`)
-                                    : '/char_assets/11/11/Idle/Characters-Character11-Idle_00.png',
-                                isCircleIcon: true,
-                                cropX: avatarMeta.crop_x ?? 0.5,
-                                cropY: avatarMeta.crop_y ?? 0.25,
-                                cropScale: avatarMeta.crop_scale ?? 1.5
-                            } : {}),
-                            ...(proofMeta ? {
-                                description: proofMeta.description,
-                                iconUrl: proofMeta.icon_url
-                                    ? (proofMeta.icon_url.startsWith('/') ? proofMeta.icon_url : `/${proofMeta.icon_url}`)
-                                    : '/char_assets_enemy/Monster1/Idle/tile000.png',
-                                isCircleIcon: true,
-                                cropX: proofMeta.crop_x ?? 0.5,
-                                cropY: proofMeta.crop_y ?? 0.5,
-                                cropScale: proofMeta.crop_scale ?? 1.5
-                            } : {})
-                        };
-
-                        saveInventoryToDB(player, player.inventory[emptySlotIndex], emptySlotIndex);
-                        socket.emit('item_pickup_log', { amount: actualCount, itemName: correctName });
-
-                        if (emptySlotIndex >= 10) {
-                            console.log(`[DEBUG] ${correctName} がバッグ（スロット ${emptySlotIndex}）に移動しました！`);
-                            socket.emit('chat', {
-                                id: 'SYSTEM_LOG',
-                                name: '📦 バッグ',
-                                text: `${correctName} をバッグに移動しました！`
-                            });
-                        }
-                    }
-                }
+                await handleStandardInventoryPickup(removedItem, player, socket, isAvatarRange, isProofRange, isScrollRange);
             } else if (!(removedItem.type === 'medal1' || removedItem.goldValue)) {
                 player.score = (player.score || 0) + (removedItem.type === 'money3' ? 100 : 10);
             }
@@ -11243,23 +11655,9 @@ async function loadPlayerCardCollection(player, dbUserId) {
 // :::SAVE_INV::: 💾 インベントリDB永続化・ID紐付け・装備品管理
 // ============================================================
 function saveInventoryToDB(player, itemData, slotIdx) {
-    // 🔍 [TRACE:START] 関数の入り口でプレイヤーオブジェクトの全容を把握
-	// 停止 2026-9-24
-    //console.log(`[SAVE_TRACE:1] saveInventoryToDB開始 -------------------------`);
-    //console.log(`[SAVE_TRACE:1-INFO] Slot:${slotIdx}, ItemType:${itemData.type}`);
-    /*
-	console.log(`[SAVE_TRACE:1-CHECK] Playerオブジェクトの状態:`, {
-        dbId: player.dbId,
-        db_id: player.db_id,
-        id: player.id,
-        group: player.group,
-        name: player.name
-    });
-	*/
-	
     // 🚨 UserID特定ロジック
     const userId = player.dbId || player.db_id || (typeof player.id === 'number' ? player.id : null);
-    
+
     if (!userId) {
         console.error(`[SAVE_TRACE:ERR] !!! userIdの特定に失敗しました !!!`);
         console.error(`[SAVE_TRACE:ERR] 原因: player.dbId も player.db_id も数値ではありません。`);
@@ -11267,46 +11665,90 @@ function saveInventoryToDB(player, itemData, slotIdx) {
         return;
     }
 
-	// 停止 2026-9-24
-    //console.log(`[SAVE_TRACE:1-RESULT] 採用UserID: ${userId} (Type: ${typeof userId})`);
+    const rawId = itemData.item_id ?? itemData.itemId ?? itemData.id ?? null;
+    const numId = Number(rawId);
+    const type = String(itemData.type || '').toLowerCase();
+    const itemCat = String(itemData.category || itemData.item_type || '').toLowerCase();
 
-    const type = String(itemData.type).toLowerCase();
+    const isSword = (numId === 101 || type === 'sword' || itemCat === 'sword');
+    const isShield = (numId === 102 || type === 'shield' || itemCat === 'shield');
+    const isRing = (numId === 30005 || type === 'ring_emerald' || type === 'ring' || itemCat === 'ring');
 
-    // ⚔️ 1. 装備品（sword / shield / equip）の判定
-    if (type === 'sword' || type === 'shield') {
-        
+    // ⚔️ 1. 装備品（剣 101 / 盾 102 / 指輪 30005）の判定
+    if (isSword || isShield || isRing) {
+
         // 🌟 追加ロジック: 既存IDの確認（拾い直し対応）
         const existingInstanceId = itemData.instanceId || itemData.db_id;
 
         if (existingInstanceId) {
             console.log(`[SAVE_TRACE:2-REUSE] 既存のInstanceID(${existingInstanceId})を検出しました。新規INSERTをスキップします。`);
-            
-            // 既存IDをそのまま使ってインベントリ情報を更新(所有権移動)
             upsertUserInventory(userId, slotIdx, itemData, existingInstanceId);
-            return; 
+            return;
         }
 
         console.log(`[SAVE_TRACE:2] 装備品ルート(新規)確定 - INSERT準備開始`);
-        
-        // 🌟 【修正箇所】保存する item_id を数値（文字列）に変換
-        let dbItemId = type;
-        if (type === 'sword') dbItemId = '101';
-        else if (type === 'shield') dbItemId = '102';
 
-        // 🌟 【修正箇所】「剣」「盾」ではなく正式なカタログ名称を決定して保存する
+        let dbItemId = rawId !== null && rawId !== undefined ? String(rawId) : type;
         let resolvedName = itemData.name;
-        let resolvedDisplayName = itemData.displayName;
+        let resolvedDisplayName = itemData.displayName || itemData.display_name;
+        let resolvedImageName = itemData.imageName || itemData.image_name;
+        let resolvedCategory = itemData.category || itemCat;
 
-        if (dbItemId === '101' || type === 'sword') {
-            resolvedName = "sword";
-            resolvedDisplayName = "マニアックソード";
-        } else if (dbItemId === '102' || type === 'shield') {
-            resolvedName = "shield";
-            resolvedDisplayName = "トリシールド";
-        } else {
-            resolvedName = itemData.name || type;
-            resolvedDisplayName = itemData.displayName || itemData.name || (type === 'sword' ? "マニアックソード" : (type === 'shield' ? "トリシールド" : "アイテム"));
+        if (isSword) {
+            dbItemId = '101';
+            resolvedName = 'sword';
+            resolvedDisplayName = itemData.displayName || itemData.display_name || 'マニアックソード';
+            resolvedImageName = resolvedImageName || 'sword';
+            resolvedCategory = 'sword';
+        } else if (isShield) {
+            dbItemId = '102';
+            resolvedName = 'shield';
+            resolvedDisplayName = itemData.displayName || itemData.display_name || 'トリシールド';
+            resolvedImageName = resolvedImageName || 'shield';
+            resolvedCategory = 'shield';
+        } else if (isRing) {
+            dbItemId = (rawId !== null && rawId !== undefined && String(rawId) !== '') ? String(rawId) : '30005';
+            resolvedName = itemData.name || 'ring_emerald';
+            resolvedDisplayName = itemData.displayName || itemData.display_name || 'エメラルドリング';
+            resolvedImageName = resolvedImageName || 'ring_emerald';
+            resolvedCategory = 'ring';
         }
+
+        const catalogEntry =
+            (typeof ITEM_CATALOG !== 'undefined' && ITEM_CATALOG && ITEM_CATALOG[dbItemId]) ||
+            null;
+
+        const pAtk = Number(itemData.atk ?? catalogEntry?.atk ?? 0) || 0;
+        const pMatk = Number(itemData.matk ?? catalogEntry?.matk ?? 0) || 0;
+        const pDef = Number(itemData.def ?? catalogEntry?.def ?? 0) || 0;
+        const pStr = Number(itemData.str ?? catalogEntry?.str ?? 0) || 0;
+        const pDex = Number(itemData.dex ?? catalogEntry?.dex ?? 0) || 0;
+        const pInt = Number(itemData.int ?? catalogEntry?.int ?? 0) || 0;
+        const pLuk = Number(itemData.luk ?? catalogEntry?.luk ?? 0) || 0;
+        const pMaxHp = Number(itemData.maxHp ?? itemData.max_hp ?? catalogEntry?.maxHp ?? 0) || 0;
+        const pMaxMp = Number(itemData.maxMp ?? itemData.max_mp ?? catalogEntry?.maxMp ?? 0) || 0;
+
+        const computedStatSum = (
+            pAtk +
+            pMatk +
+            pDef +
+            pStr +
+            pDex +
+            pInt +
+            pLuk +
+            Math.floor(pMaxHp / 10) +
+            Math.floor(pMaxMp / 10)
+        );
+
+        const rawFirstCandidate = itemData.totalFirstStats ?? itemData.total_first_stats ?? catalogEntry?.totalFirstStats ?? null;
+        const pTotalFirstStats = (rawFirstCandidate !== null && rawFirstCandidate !== undefined && Number(rawFirstCandidate) !== 0)
+            ? (Number(rawFirstCandidate) || 0)
+            : computedStatSum;
+
+        const rawAllCandidate = itemData.totalALLStats ?? itemData.total_all_stats ?? catalogEntry?.totalALLStats ?? null;
+        const pTotalALLStats = (rawAllCandidate !== null && rawAllCandidate !== undefined && Number(rawAllCandidate) !== 0)
+            ? (Number(rawAllCandidate) || 0)
+            : computedStatSum;
 
         const eqSql = `INSERT INTO equipment_instances (
             player_id, item_id, name, display_name, image_name, 
@@ -11316,34 +11758,32 @@ function saveInventoryToDB(player, itemData, slotIdx) {
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 
         const eqParams = [
-            Number(userId),                                    // player_id
-            String(dbItemId),                                  // 🌟 修正した item_id (101 or 102)
-            String(resolvedName),                              // 🌟 正しいシステム名 ("sword" or "shield")
-            String(resolvedDisplayName),                       // 🌟 正しい表示名 ("マニアックソード" or "トリシールド")
-            String(itemData.imageName || type),                // image_name
-            type,                                              // category
-            Number(itemData.atk) || 0, 
-            Number(itemData.matk) || 0, 
-            Number(itemData.def) || 0, 
-            Number(itemData.str) || 0, 
-            Number(itemData.dex) || 0, 
-            Number(itemData.int) || 0, 
-            Number(itemData.luk) || 0,
-            Number(itemData.maxHp) || 0, 
-            Number(itemData.maxMp) || 0,
-            Number(itemData.totalFirstStats) || 0, 
-            Number(itemData.totalALLStats) || 0
+            Number(userId),                                                                                    // player_id
+            String(dbItemId),                                                                                  // item_id
+            String(resolvedName),                                                                              // name
+            String(resolvedDisplayName),                                                                       // display_name
+            String(resolvedImageName || resolvedName),                                                         // image_name
+            String(resolvedCategory),                                                                          // category
+            pAtk,
+            pMatk,
+            pDef,
+            pStr,
+            pDex,
+            pInt,
+            pLuk,
+            pMaxHp,
+            pMaxMp,
+            pTotalFirstStats,
+            pTotalALLStats
         ];
-		
-		console.log("📝 【INSERT直前パラメータ確認】", {
+
+        console.log("📝 【INSERT直前パラメータ確認】", {
             item_id: dbItemId,
             name: resolvedName,
             display_name: resolvedDisplayName,
-            category: type,
+            category: resolvedCategory,
             def: eqParams[8]
         });
-
-        console.log(`[SAVE_TRACE:3] equipment_instancesへのpool.query実行直前 - ItemID: ${dbItemId}`);
 
         console.log(`[SAVE_TRACE:3] equipment_instancesへのpool.query実行直前 - ItemID: ${dbItemId}`);
         console.log(`[SAVE_TRACE:3-PARAM_CHECK] player_id(FirstParam): ${eqParams[0]}`);
@@ -11362,7 +11802,7 @@ function saveInventoryToDB(player, itemData, slotIdx) {
             .then(([result]) => {
                 isResponded = true;
                 clearTimeout(safetyNet);
-                
+
                 const newEquipmentId = result.insertId;
                 console.log(`[SAVE_TRACE:4] equipment_instances保存成功! NewInstanceID: ${newEquipmentId}`);
 
@@ -11388,9 +11828,6 @@ function saveInventoryToDB(player, itemData, slotIdx) {
 
     } else {
         // 🍎 2. 消費・ETC（装備品以外）
-		// 停止 2026-9-24
-        //console.log(`[SAVE_TRACE:2-ELSE] 非装備品ルート - 💡直接upsertUserInventoryへ移行`);
-        //console.log(`[SAVE_TRACE:2-ELSE-INFO] User:${userId}, Slot:${slotIdx}, Type:${type}`);
         upsertUserInventory(userId, slotIdx, itemData, null);
     }
 }
@@ -11421,16 +11858,17 @@ async function loadUserInventory(userId) {
         const inventory = await Promise.all(rows.map(async (row) => {
             const itemId = row.item_id;
 
-            // 🌟 1. 各カタログテーブルから display_name と price を検索
+            // 🌟 1. 各カタログテーブルから display_name と price（および装備lv）を検索
             let resolvedDisplayName = row.display_name || null;
             let resolvedPrice = 0;
+            let catalogLv = null;
             let avatarMeta = null;
             let proofMeta = null;
 
             if (itemId) {
                 const [consumeRows] = await pool.query('SELECT display_name, price FROM item_consume_catalog WHERE item_id = ?', [itemId]);
                 const [etcRows]     = await pool.query('SELECT display_name, price FROM item_etc_catalog WHERE item_id = ?', [itemId]);
-                const [equipRows]   = await pool.query('SELECT display_name, price FROM item_equip_catalog WHERE item_id = ?', [itemId]);
+                const [equipRows]   = await pool.query('SELECT display_name, price, lv FROM item_equip_catalog WHERE item_id = ?', [itemId]);
                 const [avatarRows]  = await pool.query(
                     'SELECT avatar_key, display_name, description, icon_url, crop_x, crop_y, crop_scale FROM avatar_item_catalog WHERE item_id = ?',
                     [itemId]
@@ -11444,6 +11882,9 @@ async function loadUserInventory(userId) {
                 if (catalogData) {
                     resolvedDisplayName = resolvedDisplayName || catalogData.display_name;
                     resolvedPrice = catalogData.price || 0;
+                }
+                if (equipRows[0] && equipRows[0].lv !== undefined && equipRows[0].lv !== null) {
+                    catalogLv = Number(equipRows[0].lv);
                 }
                 if (avatarRows[0]) {
                     avatarMeta = avatarRows[0];
@@ -11461,6 +11902,12 @@ async function loadUserInventory(userId) {
                 fallbackName = 'おいしいケーキ';
             } // (必要に応じて他の特殊なアイテムもここに追加可能)
 
+            // 🌟 equipment_instances.lv が未設定または 0 の場合は item_equip_catalog.lv を優先
+            const rowLvNum = (row.lv !== undefined && row.lv !== null) ? Number(row.lv) : null;
+            const resolvedLv = (rowLvNum !== null && rowLvNum > 0)
+                ? rowLvNum
+                : (catalogLv !== null ? catalogLv : (rowLvNum ?? 0));
+
             const item = {
                 slot_index: row.slot_index,
                 type: avatarMeta ? avatarMeta.avatar_key : (proofMeta ? proofMeta.proof_key : row.item_type),
@@ -11472,6 +11919,7 @@ async function loadUserInventory(userId) {
                 equipment_id: row.equipment_id,
                 displayName: resolvedDisplayName || fallbackName, // 🌟 カタログが取れなくても日本語名になる！
                 price: resolvedPrice,
+                ...(catalogLv !== null ? { lv: resolvedLv, reqLv: resolvedLv } : {}),
                 ...(avatarMeta ? {
                     description: avatarMeta.description,
                     iconUrl: avatarMeta.icon_url
@@ -11512,7 +11960,8 @@ async function loadUserInventory(userId) {
                 item.maxHp = row.maxHp;
                 item.maxMp = row.maxMp;
 
-                item.lv = row.lv || 0;
+                item.lv = resolvedLv;
+                item.reqLv = resolvedLv;
                 item.totalUpgrade = row.totalUpgrade ?? 7;
                 item.successCount = row.successCount ?? 0;
                 item.failCount = row.failCount ?? 0;

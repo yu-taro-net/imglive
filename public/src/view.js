@@ -3734,6 +3734,22 @@ function updateProfileEquipment(p) {
     const container = document.getElementById("profile-equip-slots");
     if (!container) return;
 
+    // 最新の hero 状態があれば優先して参照（プロフィール再オープン時の古いスナップショット巻き戻し防止）
+    const latestHero = (typeof hero !== 'undefined' && hero && typeof hero === 'object')
+        ? hero
+        : ((typeof window !== 'undefined' && window.hero && typeof window.hero === 'object') ? window.hero : null);
+
+    const targetPlayer = latestHero
+        ? Object.assign({}, p || {}, latestHero, {
+            inventory: Array.isArray(latestHero.inventory)
+                ? latestHero.inventory
+                : (p && Array.isArray(p.inventory) ? p.inventory : []),
+            equipment: (latestHero.equipment && typeof latestHero.equipment === 'object')
+                ? latestHero.equipment
+                : (p && p.equipment)
+        })
+        : p;
+
     // 一旦中身をクリア
     container.innerHTML = "";
 
@@ -3801,8 +3817,8 @@ function updateProfileEquipment(p) {
         // ============================================================
         let equippedItem = null;
 
-        if (p && Array.isArray(p.inventory)) {
-            equippedItem = p.inventory.find(inv => {
+        if (targetPlayer && Array.isArray(targetPlayer.inventory)) {
+            equippedItem = targetPlayer.inventory.find(inv => {
                 if (!inv || typeof inv !== 'object') return false;
                 const isEq = inv.isEquipped === true || inv.is_equipped === 1 || inv.is_equipped === true;
                 if (!isEq) return false;
@@ -3812,8 +3828,8 @@ function updateProfileEquipment(p) {
             });
         }
 
-        if (!equippedItem && p && p.equipment && typeof p.equipment === 'object') {
-            const eqEntries = Array.isArray(p.equipment) ? p.equipment : Object.values(p.equipment);
+        if (!equippedItem && targetPlayer && targetPlayer.equipment && typeof targetPlayer.equipment === 'object') {
+            const eqEntries = Array.isArray(targetPlayer.equipment) ? targetPlayer.equipment : Object.values(targetPlayer.equipment);
             equippedItem = eqEntries.find(eq => {
                 if (!eq || typeof eq !== 'object') return false;
                 const eqType = String(eq.item_type || eq.type || eq.name || "").toLowerCase();
@@ -3914,7 +3930,6 @@ function updateProfileEquipment(p) {
         container.appendChild(slotEl);
     });
 }
-
 
 // カードBOOK側と完全に同じ「左上が切れた」角切り＆角丸パス生成関数
 function _profileCardPath(ctx, x, y, w, h, cut, radius) {
@@ -5866,6 +5881,48 @@ socket.on('inventory_update', (data) => {
     const newInventory = Array.isArray(data) ? data : (data && data.inventory ? data.inventory : null);
 
     if (newInventory) {
+        const statKeysForFirst = ['str', 'dex', 'int', 'luk', 'maxHp', 'maxMp', 'atk', 'matk', 'def', 'pdef', 'mdef'];
+        const equipTypesSet = new Set(['sword', 'weapon', 'shield', 'cape', 'cloak', 'ring', 'pendant', 'necklace', 'belt', 'helmet', 'armor', 'gloves', 'shoes']);
+
+        newInventory.forEach(item => {
+            if (!item || typeof item !== 'object') return;
+            const itemIdNum = Number(item.item_id ?? item.itemId ?? item.id ?? 0);
+            const itemTypeLower = String(item.type || item.item_type || "").toLowerCase();
+            const itemCatLower = String(item.category || "").toLowerCase();
+
+            const isEquipLike = (
+                itemIdNum === 10035 ||
+                itemIdNum === 30005 ||
+                equipTypesSet.has(itemTypeLower) ||
+                equipTypesSet.has(itemCatLower) ||
+                itemTypeLower.startsWith('sword_') ||
+                itemTypeLower.startsWith('ring_') ||
+                itemTypeLower.startsWith('shield_')
+            );
+
+            if (isEquipLike) {
+                const rawFirst = item.totalFirstStats ?? item.total_first_stats;
+                const firstNum = Number(rawFirst);
+                if (rawFirst === undefined || rawFirst === null || Number.isNaN(firstNum) || firstNum === 0) {
+                    const computedFirst = statKeysForFirst.reduce((acc, key) => {
+                        const rawVal = item[key] ?? (key === 'maxHp' ? item.max_hp : (key === 'maxMp' ? item.max_mp : undefined));
+                        const numVal = Number(rawVal);
+                        if (rawVal === undefined || rawVal === null || rawVal === '' || Number.isNaN(numVal)) {
+                            return acc;
+                        }
+                        if (key === 'maxHp' || key === 'maxMp') {
+                            return acc + Math.floor(numVal / 10);
+                        }
+                        return acc + numVal;
+                    }, 0);
+
+                    if (computedFirst !== 0) {
+                        item.totalFirstStats = computedFirst;
+                    }
+                }
+            }
+        });
+
         // 1. 表示用のバッファを更新
         if (typeof inventoryVisualBuffer !== 'undefined') {
             inventoryVisualBuffer = newInventory;
@@ -5900,19 +5957,28 @@ socket.on('inventory_update', (data) => {
             // インベントリから装備中（isEquipped または is_equipped === 1）のものを探してセット
             newInventory.forEach(item => {
                 if (item && (item.isEquipped === true || item.is_equipped === 1 || item.is_equipped === true)) {
+                    const itemIdNum = Number(item.item_id ?? item.itemId ?? item.id ?? 0);
                     const itemType = String(item.type || item.item_type || "").toLowerCase();
+                    const itemCat = String(item.category || "").toLowerCase();
 
-                    if (itemType === 'sword' || itemType === 'weapon') {
+                    if (
+                        itemIdNum === 10035 ||
+                        itemType === 'sword' ||
+                        itemType === 'weapon' ||
+                        itemType.startsWith('sword_') ||
+                        itemCat === 'sword' ||
+                        itemCat === 'weapon'
+                    ) {
                         targetHero.equipment.weapon = item;
-                    } else if (itemType === 'shield') {
+                    } else if (itemType === 'shield' || itemCat === 'shield') {
                         targetHero.equipment.shield = item;
-                    } else if (itemType === 'pendant' || itemType === 'necklace') {
+                    } else if (itemType === 'pendant' || itemType === 'necklace' || itemCat === 'pendant') {
                         targetHero.equipment.pendant = item;
-                    } else if (itemType === 'belt') {
+                    } else if (itemType === 'belt' || itemCat === 'belt') {
                         targetHero.equipment.belt = item;
-                    } else if (itemType === 'ring') {
+                    } else if (itemIdNum === 30005 || itemType === 'ring' || itemType.startsWith('ring_') || itemCat === 'ring') {
                         targetHero.equipment.ring = item;
-                    } else if (itemType === 'cape' || itemType === 'cloak') {
+                    } else if (itemType === 'cape' || itemType === 'cloak' || itemCat === 'cape') {
                         targetHero.equipment.cape = item;
                     }
                 }
@@ -9530,51 +9596,95 @@ function drawItemTooltip(ctx, slot, mouseX, mouseY, hero) {
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
 
-    // 装備判定の拡張
-    const isEquipment = (
-        slot.type === 'sword' || 
-        slot.type === 'shield' || 
-        slot.type === 'cape' || 
-        ['sword', 'shield', 'cape', 'helmet', 'armor', 'gloves', 'shoes'].includes(slot.item_type)
+    const catalogId = slot.item_id || slot.itemId || slot.id;
+    const catalogEntry =
+        (catalogId && typeof ITEM_CATALOG !== 'undefined' && ITEM_CATALOG[catalogId]) ||
+        (slot.type && typeof ITEM_CONFIG !== 'undefined' && ITEM_CONFIG[slot.type]) ||
+        null;
+
+    const slotTypeStr = String(slot.type || slot.name || slot.imageName || slot.image_name || catalogEntry?.name || '').toLowerCase();
+    const slotCatStr = String(slot.category || slot.item_type || catalogEntry?.category || '').toLowerCase();
+
+    // 🌟 片手剣判定（sword / sword_r5_07 などの sword_ プレフィックス / category === 'sword'）
+    const isOneHandSword = (
+        slot.type === 'sword' ||
+        slotCatStr === 'sword' ||
+        slotTypeStr === 'sword' ||
+        slotTypeStr.startsWith('sword_')
     );
-    
+
+    const isRingItem = (
+        slotTypeStr === 'ring' ||
+        slotTypeStr.startsWith('ring_') ||
+        slotCatStr === 'ring'
+    );
+
+    // 装備判定の拡張（片手剣・指輪・防具類を装備扱いにする）
+    const isEquipment = (
+        isOneHandSword ||
+        slot.type === 'shield' ||
+        slot.type === 'cape' ||
+        isRingItem ||
+        ['sword', 'shield', 'cape', 'ring', 'helmet', 'armor', 'gloves', 'shoes'].includes(slot.item_type) ||
+        ['sword', 'shield', 'cape', 'ring', 'helmet', 'armor', 'gloves', 'shoes'].includes(slot.category) ||
+        String(catalogEntry?.mainCategory || '').toUpperCase() === 'EQUIP'
+    );
+
     // --- 🌟 動的ステータス計算ロジック ---
     let totalFirstStats = slot.totalFirstStats;
     let totalALLStats = slot.totalALLStats;
     const statKeys = ['str', 'dex', 'int', 'luk', 'maxHp', 'maxMp', 'atk', 'matk', 'def', 'pdef', 'mdef'];
 
-    if (isEquipment) {
-        if (totalFirstStats === undefined && typeof ITEM_CATALOG !== 'undefined') {
-            const catalogItem = ITEM_CATALOG[slot.id || slot.item_id];
-            if (catalogItem) {
-                totalFirstStats = statKeys.reduce((acc, key) => {
-                    let val = (catalogItem[key] || 0);
-                    if (key === 'maxHp' || key === 'maxMp') val = val / 10;
-                    return acc + val;
-                }, 0);
-            }
+    // slot に個別ステータスがない場合、カタログ値から補完
+    const effectiveStats = {};
+    statKeys.forEach(key => {
+        const rawSlotVal = slot[key];
+        if (rawSlotVal !== undefined && rawSlotVal !== null && rawSlotVal !== '') {
+            effectiveStats[key] = rawSlotVal;
+        } else if (catalogEntry && catalogEntry[key] !== undefined && catalogEntry[key] !== null) {
+            effectiveStats[key] = catalogEntry[key];
+        } else {
+            effectiveStats[key] = 0;
         }
-        // 🌟 強化などで slot のステータスが増えたときも反映されるよう現在値から再計算
+    });
+
+    if (isEquipment) {
+        if (totalFirstStats === undefined && catalogEntry) {
+            totalFirstStats = statKeys.reduce((acc, key) => {
+                let val = (Number(catalogEntry[key]) || 0);
+                if (key === 'maxHp' || key === 'maxMp') val = Math.floor(val / 10);
+                return acc + val;
+            }, 0);
+        }
+        // 🌟 強化などでステータスが増えたときも反映されるよう現在値から再計算（整数切り捨て）
         totalALLStats = statKeys.reduce((acc, key) => {
-            let val = (parseInt(slot[key]) || 0);
-            if (key === 'maxHp' || key === 'maxMp') val = val / 10;
+            let val = (parseInt(effectiveStats[key], 10) || 0);
+            if (key === 'maxHp' || key === 'maxMp') val = Math.floor(val / 10);
             return acc + val;
         }, 0);
     }
 
     // --- ランク・名称解決 ---
-    let reqLevel = (slot.lv !== undefined) ? parseInt(slot.lv) : 7;
-    let starCount = (slot.star !== undefined) ? parseInt(slot.star) : 0;
-    let successCount = (slot.successCount !== undefined) ? parseInt(slot.successCount) : 0;
-    
+    let reqLevel = (slot.lv !== undefined && slot.lv !== null)
+        ? parseInt(slot.lv, 10)
+        : ((catalogEntry && catalogEntry.lv !== undefined && catalogEntry.lv !== null) ? parseInt(catalogEntry.lv, 10) : 7);
+    let starCount = (slot.star !== undefined) ? parseInt(slot.star, 10) : 0;
+    let successCount = (slot.successCount !== undefined) ? parseInt(slot.successCount, 10) : 0;
+
     // 分類名の解決
     let categoryName = "装備";
     if (isEquipment) {
-        const catMap = { 
-            "weapon1": "武器", "shield1": "盾", "armor1": "防具", 
-            "cape": "マント", "helmet": "兜", "gloves": "手袋", "shoes": "靴" 
+        const catMap = {
+            "weapon1": "武器", "shield1": "盾", "armor1": "防具",
+            "cape": "マント", "ring": "指輪", "helmet": "兜", "gloves": "手袋", "shoes": "靴"
         };
-        categoryName = catMap[slot.category] || catMap[slot.item_type] || slot.categoryName || (slot.type === 'sword' ? "片手剣" : (slot.type === 'cape' ? "マント" : "装備"));
+        categoryName =
+            (isOneHandSword ? "片手剣" : null) ||
+            catMap[slot.category] ||
+            catMap[slot.item_type] ||
+            catMap[catalogEntry?.category] ||
+            slot.categoryName ||
+            (isRingItem ? "指輪" : (slot.type === 'cape' ? "マント" : "装備"));
     } else {
         const itemCat = (typeof itemCategories !== 'undefined') ? itemCategories[slot.type] : slot.category;
         if (itemCat === 'ETC') categoryName = "ETC";
@@ -9583,15 +9693,14 @@ function drawItemTooltip(ctx, slot, mouseX, mouseY, hero) {
     }
 
     let baseItemName = slot.displayName || slot.display_name;
-    const genericNames = ['盾', '剣', 'マント', 'sword', 'shield', 'cape', 'アイテム'];
+    const genericNames = ['盾', '剣', 'マント', '指輪', 'sword', 'shield', 'cape', 'ring', 'アイテム'];
 
     if (!baseItemName || genericNames.includes(baseItemName)) {
-        const catalogId = slot.item_id || slot.itemId || slot.id;
-        if (typeof ITEM_CATALOG !== 'undefined' && catalogId && ITEM_CATALOG[catalogId]) {
-            baseItemName = ITEM_CATALOG[catalogId].display_name || ITEM_CATALOG[catalogId].name;
+        if (catalogEntry) {
+            baseItemName = catalogEntry.display_name || catalogEntry.displayName || catalogEntry.name;
         } else if (slot.type === 'cape') {
             baseItemName = "イデタチのマント";
-        } else if (slot.type === 'sword') {
+        } else if (isOneHandSword) {
             baseItemName = "マニアックソード";
         } else if (slot.type === 'shield') {
             baseItemName = "トリシールド";
@@ -9612,7 +9721,7 @@ function drawItemTooltip(ctx, slot, mouseX, mouseY, hero) {
     let glowColor = null;
 
     if (isEquipment && totalALLStats !== undefined && totalFirstStats !== undefined) {
-        const bonus = totalALLStats - totalFirstStats;
+        const bonus = Math.floor(totalALLStats) - Math.floor(totalFirstStats);
         if (bonus >= 30) { displayColor = "#ff0000"; glowColor = displayColor; }
         else if (bonus >= 25) { displayColor = "#00ff00"; glowColor = displayColor; }
         else if (bonus >= 20) { displayColor = "#ffff00"; glowColor = displayColor; }
@@ -9631,15 +9740,15 @@ function drawItemTooltip(ctx, slot, mouseX, mouseY, hero) {
     }
 
     let activeStats = isEquipment ? statKeys.filter(k => {
-        let val = parseInt(slot[k]);
-        return !isNaN(val) && val !== 0; 
+        let val = parseInt(effectiveStats[k], 10);
+        return !isNaN(val) && val !== 0;
     }) : [];
 
     // --- 📐 レイアウト定数（ポップ拡大版） ---
-    let padding = 20;      
-    let iconSize = 72;     
-    let lineHeight = 22;   
-    let boxWidth = 330;    
+    let padding = 20;
+    let iconSize = 72;
+    let lineHeight = 22;
+    let boxWidth = 330;
 
     // 通常アイテム説明文の折り返し行数を概算
     const wrapTooltipText = (text, maxWidth, fontStr) => {
@@ -9670,31 +9779,31 @@ function drawItemTooltip(ctx, slot, mouseX, mouseY, hero) {
     let currentHeight = padding;
 
     if (isEquipment) {
-        if (starCount > 0) currentHeight += 18; 
-        currentHeight += iconSize;             
-        currentHeight += 14;                   
-        currentHeight += 24;                   
-        currentHeight += 20;                   
-        currentHeight += 12;                   
-        
+        if (starCount > 0) currentHeight += 18;
+        currentHeight += iconSize;
+        currentHeight += 14;
+        currentHeight += 24;
+        currentHeight += 20;
+        currentHeight += 12;
+
         // REQ系行数 (REQ LEV, REQ First, REQ ALL, BONUS)
-        let reqLinesCount = 1; 
+        let reqLinesCount = 1;
         if (totalFirstStats !== undefined) reqLinesCount++;
         if (totalALLStats !== undefined) reqLinesCount++;
         if (totalALLStats !== undefined && totalFirstStats !== undefined) reqLinesCount++;
         currentHeight += (reqLinesCount * lineHeight + 10);
 
-        currentHeight += 12;                   
+        currentHeight += 12;
         // ステータス行数
         currentHeight += (activeStats.length * lineHeight);
-        
-        currentHeight += 12;                   
-        currentHeight += 22;                   
+
+        currentHeight += 12;
+        currentHeight += 22;
     } else {
         currentHeight += iconSize;
         currentHeight += 14;
         currentHeight += 24;
-        currentHeight += statusLines.length * lineHeight + 6; 
+        currentHeight += statusLines.length * lineHeight + 6;
     }
 
     let boxHeight = currentHeight + padding;
@@ -9710,15 +9819,15 @@ function drawItemTooltip(ctx, slot, mouseX, mouseY, hero) {
     // --- 🖼️ ウィンドウ背景の描画 ---
     ctx.save();
     let bgGrad = ctx.createLinearGradient(popupX, popupY, popupX, popupY + boxHeight);
-    bgGrad.addColorStop(0, "rgba(15, 20, 30, 0.96)"); 
-    bgGrad.addColorStop(1, "rgba(8, 11, 16, 0.98)"); 
+    bgGrad.addColorStop(0, "rgba(15, 20, 30, 0.96)");
+    bgGrad.addColorStop(1, "rgba(8, 11, 16, 0.98)");
     ctx.fillStyle = bgGrad;
 
     ctx.beginPath();
-    if (typeof ctx.roundRect === 'function') { 
-        ctx.roundRect(popupX, popupY, boxWidth, boxHeight, 10); 
-    } else { 
-        ctx.rect(popupX, popupY, boxWidth, boxHeight); 
+    if (typeof ctx.roundRect === 'function') {
+        ctx.roundRect(popupX, popupY, boxWidth, boxHeight, 10);
+    } else {
+        ctx.rect(popupX, popupY, boxWidth, boxHeight);
     }
     ctx.fill();
 
@@ -9788,12 +9897,6 @@ function drawItemTooltip(ctx, slot, mouseX, mouseY, hero) {
         let margin = 6;
         let imgX = iconSlotX + margin, imgY = iconSlotY + margin;
         let imgW = iconSize - (margin * 2), imgH = iconSize - (margin * 2);
-
-        const catalogId = slot.item_id || slot.itemId || slot.id;
-        const catalogEntry =
-            (catalogId && typeof ITEM_CATALOG !== 'undefined' && ITEM_CATALOG[catalogId]) ||
-            (slot.type && typeof ITEM_CONFIG !== 'undefined' && ITEM_CONFIG[slot.type]) ||
-            null;
 
         const numericId = Number(catalogId || catalogEntry?.item_id || 0);
         const keyName = String(slot.type || slot.name || catalogEntry?.name || '');
@@ -9899,9 +10002,9 @@ function drawItemTooltip(ctx, slot, mouseX, mouseY, hero) {
         }
         // BONUS
         if (totalALLStats !== undefined && totalFirstStats !== undefined) {
-            let bonus = totalALLStats - totalFirstStats;
+            let bonus = Math.floor(totalALLStats) - Math.floor(totalFirstStats);
             ctx.fillStyle = displayColor;
-            ctx.fillText(`BONUS：${(bonus >= 0 ? "+" : "") + Math.round(bonus * 10) / 10}`, centerX, cursorY);
+            ctx.fillText(`BONUS：${(bonus >= 0 ? "+" : "") + bonus}`, centerX, cursorY);
             cursorY += lineHeight;
         }
 
@@ -9918,16 +10021,16 @@ function drawItemTooltip(ctx, slot, mouseX, mouseY, hero) {
 
         cursorY += 12;
 
-        // --- アクティブステータス (例: LUK ：+2, 物理防御力：+6) ---
+        // --- アクティブステータス (例: STR：+1, 攻撃力：+10) ---
         activeStats.forEach(key => {
-            let labelMap = { 
-                str: "STR", dex: "DEX", int: "INT", luk: "LUK", 
-                maxHp: "最大HP", maxMp: "最大MP", 
-                atk: "攻撃力", matk: "魔力", def: "物理防御力", 
-                pdef: "物理防御力", mdef: "魔法防御力" 
+            let labelMap = {
+                str: "STR", dex: "DEX", int: "INT", luk: "LUK",
+                maxHp: "最大HP", maxMp: "最大MP",
+                atk: "攻撃力", matk: "魔力", def: "物理防御力",
+                pdef: "物理防御力", mdef: "魔法防御力"
             };
             let label = labelMap[key] || key.toUpperCase();
-            let val = slot[key];
+            let val = effectiveStats[key];
             let valStr = (val > 0 ? `+${val}` : `${val}`);
 
             ctx.fillStyle = '#f8fafc';
@@ -9953,7 +10056,7 @@ function drawItemTooltip(ctx, slot, mouseX, mouseY, hero) {
         let used = (slot.successCount || 0) + (slot.failCount || 0);
         let remainUpgrade = Math.max(0, total - used);
 
-        ctx.font = 'bold 12px sans-serif'; 
+        ctx.font = 'bold 12px sans-serif';
         ctx.fillStyle = '#facc15';
         ctx.fillText(`アップグレード可能回数：${remainUpgrade}`, centerX, cursorY);
 
@@ -10031,7 +10134,50 @@ function drawStatusWindow() {
     ctx.font = "bold 12px 'Segoe UI', Tahoma, sans-serif";
     ctx.fillStyle = "#f8fafc";
     ctx.textAlign = "left";
+    ctx.textBaseline = "alphabetic";
     ctx.fillText("📊 Character Status", win.x + 12, win.y + 23);
+
+    // 最前面ウィンドウ判定
+    const isStatusPriority = (() => {
+        const overStats = (mouseX >= win.x && mouseX <= win.x + win.w && mouseY >= win.y && mouseY <= win.y + win.h);
+        const topWindow = windowStack[windowStack.length - 1];
+        return overStats && topWindow === "status";
+    })();
+
+    if (!window.hoverFlags) window.hoverFlags = {};
+
+    // 🌟 右上の閉じるボタン（バツボタン：×）の描画
+    const closeBtnSize = 20;
+    const closeBtnX = win.x + win.w - closeBtnSize - 8;
+    const closeBtnY = win.y + 8;
+    const isCloseHover = isStatusPriority && (
+        mouseX >= closeBtnX && mouseX <= closeBtnX + closeBtnSize &&
+        mouseY >= closeBtnY && mouseY <= closeBtnY + closeBtnSize
+    );
+
+    if (isCloseHover) {
+        canvas.style.cursor = "pointer";
+        if (!window.hoverFlags.statusClose) {
+            if (typeof playMouseOver1Sound === 'function') playMouseOver1Sound();
+            window.hoverFlags.statusClose = true;
+        }
+    } else {
+        window.hoverFlags.statusClose = false;
+    }
+
+    ctx.fillStyle = isCloseHover ? "rgba(239, 68, 68, 0.85)" : "rgba(51, 65, 85, 0.7)";
+    ctx.strokeStyle = isCloseHover ? "#f87171" : "#64748b";
+    ctx.lineWidth = 1;
+    ctx.fillRect(closeBtnX, closeBtnY, closeBtnSize, closeBtnSize);
+    ctx.strokeRect(closeBtnX, closeBtnY, closeBtnSize, closeBtnSize);
+
+    ctx.fillStyle = "#f8fafc";
+    ctx.font = "bold 13px 'Segoe UI', Tahoma, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("×", closeBtnX + closeBtnSize / 2, closeBtnY + closeBtnSize / 2 + 0.5);
+    ctx.textAlign = "left";
+    ctx.textBaseline = "alphabetic";
 
     // --- 2カラム用のレイアウト設定 ---
     const startY = win.y + 62;
@@ -10100,15 +10246,6 @@ function drawStatusWindow() {
         hero.speed || 5.0,
         hero.jumpPower || 10.0
     ];
-
-    // 最前面ウィンドウ判定
-    const isStatusPriority = (() => {
-        const overStats = (mouseX >= win.x && mouseX <= win.x + win.w && mouseY >= win.y && mouseY <= win.y + win.h);
-        const topWindow = windowStack[windowStack.length - 1];
-        return overStats && topWindow === "status";
-    })();
-
-    if (!window.hoverFlags) window.hoverFlags = {};
 
     // --- 1. カラム1（左側）の描画 ＆ ステータス行の「+1」ボタン配置 ---
     col1Labels.forEach((label, i) => {
@@ -10370,6 +10507,69 @@ function calculatePlayerVisuals(p, g, isMe) {
 function renderPlayerSprite(ctx, p, img, vData) {
     if (!img || !img.complete) return;
 
+    const drawFocusBrackets = (target, timeMs = performance.now(), options = {}) => {
+        if (!ctx || !target) return;
+
+        const x = target.x ?? (target.cx - (target.width || 48) / 2);
+        const y = target.y ?? (target.cy - (target.height || 48) / 2);
+        const w = target.width ?? 48;
+        const h = target.height ?? 48;
+
+        const pulse = Math.sin(timeMs * 0.008) * 1.5;
+        const pad = (options.padding ?? 3) + pulse;
+
+        const left = x - pad;
+        const top = y - pad;
+        const right = x + w + pad;
+        const bottom = y + h + pad;
+
+        const bracketLen = Math.max(8, Math.min(w, h) * 0.26);
+        const mainColor = options.color ?? '#ffd166';
+        const shadowColor = options.shadowColor ?? 'rgba(0, 10, 20, 0.85)';
+
+        ctx.save();
+        ctx.lineCap = 'square';
+        ctx.lineJoin = 'miter';
+
+        ctx.fillStyle = options.fillColor ?? 'rgba(255, 209, 102, 0.08)';
+        ctx.fillRect(left, top, right - left, bottom - top);
+
+        const strokeBrackets = (lineWidth, strokeStyle, glowBlur = 0, glowColor = mainColor) => {
+            ctx.lineWidth = lineWidth;
+            ctx.strokeStyle = strokeStyle;
+            ctx.shadowBlur = glowBlur;
+            ctx.shadowColor = glowColor;
+
+            ctx.beginPath();
+            // 左上 ⌜
+            ctx.moveTo(left, top + bracketLen);
+            ctx.lineTo(left, top);
+            ctx.lineTo(left + bracketLen, top);
+
+            // 右上 ⌝
+            ctx.moveTo(right - bracketLen, top);
+            ctx.lineTo(right, top);
+            ctx.lineTo(right, top + bracketLen);
+
+            // 左下 ⌞
+            ctx.moveTo(left, bottom - bracketLen);
+            ctx.lineTo(left, bottom);
+            ctx.lineTo(left + bracketLen, bottom);
+
+            // 右下 ⌟
+            ctx.moveTo(right - bracketLen, bottom);
+            ctx.lineTo(right, bottom);
+            ctx.lineTo(right, bottom - bracketLen);
+
+            ctx.stroke();
+        };
+
+        strokeBrackets(4, shadowColor, 0);
+        strokeBrackets(2, mainColor, 10, mainColor);
+
+        ctx.restore();
+    };
+
     ctx.save();
 
     // --- 🌟 無敵状態（ゴッドモード）なら半透明にする ---
@@ -10395,6 +10595,71 @@ function renderPlayerSprite(ctx, p, img, vData) {
     }
 
     ctx.restore();
+
+    // 🎯 プレイヤー（自キャラ・他ユーザー）オンマウス時の鍵かっこ枠描画（余白除外）
+    if (
+        typeof mouseX === 'number' &&
+        typeof mouseY === 'number' &&
+        vData &&
+        typeof vData.drawX === 'number' &&
+        typeof vData.drawY === 'number' &&
+        typeof vData.drawW === 'number' &&
+        typeof vData.drawH === 'number'
+    ) {
+        const isOverOnlineList = (
+            typeof window.isPointInOnlineList === 'function' &&
+            window.isPointInOnlineList(mouseX, mouseY)
+        );
+
+        if (!isOverOnlineList) {
+            let left = vData.drawX;
+            let right = vData.drawX + vData.drawW;
+            let top = vData.drawY;
+            let bottom = vData.drawY + vData.drawH;
+
+            const boundsRatio = (typeof getSpriteOpaqueBoundsRatio === 'function')
+                ? getSpriteOpaqueBoundsRatio(img)
+                : null;
+
+            if (boundsRatio) {
+                const shouldFlip = (p.dir === -1);
+                const rLeft = shouldFlip ? (1 - boundsRatio.right) : boundsRatio.left;
+                const rRight = shouldFlip ? (1 - boundsRatio.left) : boundsRatio.right;
+
+                left = Math.round(vData.drawX + vData.drawW * rLeft);
+                right = Math.round(vData.drawX + vData.drawW * rRight);
+                top = Math.round(vData.drawY + vData.drawH * boundsRatio.top);
+                bottom = Math.round(vData.drawY + vData.drawH * boundsRatio.bottom);
+            } else {
+                left = Math.round(left);
+                right = Math.round(right);
+                top = Math.round(top);
+                bottom = Math.round(bottom);
+            }
+
+            if (mouseX >= left && mouseX <= right && mouseY >= top && mouseY <= bottom) {
+                const isSelf = (typeof hero !== 'undefined' && p === hero) || Boolean(p.isMe);
+                drawFocusBrackets(
+                    {
+                        x: left,
+                        y: top,
+                        width: Math.max(8, right - left),
+                        height: Math.max(8, bottom - top)
+                    },
+                    performance.now(),
+                    isSelf
+                        ? {
+                            color: '#ffd166',
+                            fillColor: 'rgba(255, 209, 102, 0.08)'
+                        }
+                        : {
+                            color: '#7ef9a9',
+                            fillColor: 'rgba(126, 249, 169, 0.08)'
+                        }
+                );
+            }
+        }
+    }
 }
 
 /**
@@ -11033,6 +11298,69 @@ function applyEnemyAuraEffect(auraType, drawFunction) {
     drawFunction();
 }
 
+function drawMonsterFocusBrackets(ctx, target, timeMs = performance.now(), options = {}) {
+    if (!ctx || !target) return;
+
+    const x = target.x ?? (target.cx - (target.width || 48) / 2);
+    const y = target.y ?? (target.cy - (target.height || 48) / 2);
+    const w = target.width ?? 48;
+    const h = target.height ?? 48;
+
+    const pulse = Math.sin(timeMs * 0.008) * 1.5;
+    const pad = (options.padding ?? 5) + pulse;
+
+    const left = x - pad;
+    const top = y - pad;
+    const right = x + w + pad;
+    const bottom = y + h + pad;
+
+    const bracketLen = Math.max(8, Math.min(w, h) * 0.26);
+    const mainColor = options.color ?? '#5ef2ff';
+    const shadowColor = options.shadowColor ?? 'rgba(0, 10, 20, 0.85)';
+
+    ctx.save();
+    ctx.lineCap = 'square';
+    ctx.lineJoin = 'miter';
+
+    ctx.fillStyle = options.fillColor ?? 'rgba(94, 242, 255, 0.06)';
+    ctx.fillRect(left, top, right - left, bottom - top);
+
+    const strokeBrackets = (lineWidth, strokeStyle, glowBlur = 0, glowColor = mainColor) => {
+        ctx.lineWidth = lineWidth;
+        ctx.strokeStyle = strokeStyle;
+        ctx.shadowBlur = glowBlur;
+        ctx.shadowColor = glowColor;
+
+        ctx.beginPath();
+        // 左上 ⌜
+        ctx.moveTo(left, top + bracketLen);
+        ctx.lineTo(left, top);
+        ctx.lineTo(left + bracketLen, top);
+
+        // 右上 ⌝
+        ctx.moveTo(right - bracketLen, top);
+        ctx.lineTo(right, top);
+        ctx.lineTo(right, top + bracketLen);
+
+        // 左下 ⌞
+        ctx.moveTo(left, bottom - bracketLen);
+        ctx.lineTo(left, bottom);
+        ctx.lineTo(left + bracketLen, bottom);
+
+        // 右下 ⌟
+        ctx.moveTo(right - bracketLen, bottom);
+        ctx.lineTo(right, bottom);
+        ctx.lineTo(right, bottom - bracketLen);
+
+        ctx.stroke();
+    };
+
+    strokeBrackets(4, shadowColor, 0);
+    strokeBrackets(2, mainColor, 10, mainColor);
+
+    ctx.restore();
+}
+
 // ============================================================
 // :::DRAW_ENEMIES::: 👾 敵キャラクターの全軍レンダリング管理
 // ============================================================
@@ -11277,27 +11605,46 @@ baseY = (typeLower === 'monster3' || en.y > VIEW_CONFIG.groundThreshold)
 
     if (isOverOnlineList) {
         window._hoveredEnemyInfo = null;
-    }
+    } else if (typeof mouseX === 'number' && typeof mouseY === 'number' && Array.isArray(window._enemyHitBoxes)) {
+        // マウス座標が現在フレームのどのモンスターエリア内にあるかを毎フレーム再判定
+        // 重なり時は手前に描画された敵を優先するため後ろから検索
+        let hitBox = null;
+        for (let i = window._enemyHitBoxes.length - 1; i >= 0; i--) {
+            const box = window._enemyHitBoxes[i];
+            if (
+                box &&
+                mouseX >= box.left &&
+                mouseX <= box.right &&
+                mouseY >= box.top &&
+                mouseY <= box.bottom
+            ) {
+                hitBox = box;
+                break;
+            }
+        }
 
-    // 🔍 オンマウス中のモンスターの当たり判定枠だけを薄く表示（デバッグ用）
-    if (!isOverOnlineList && window._hoveredEnemyInfo && Array.isArray(window._enemyHitBoxes)) {
-        const hoveredBox = window._enemyHitBoxes.find(
-            (box) =>
-                box.name === window._hoveredEnemyInfo.name &&
-                Math.abs(box.left - window._hoveredEnemyInfo.left) < 2 &&
-                Math.abs(box.top - window._hoveredEnemyInfo.top) < 2
-        );
-        if (hoveredBox) {
-            ctx.save();
-            ctx.strokeStyle = "rgba(0, 255, 180, 0.5)";
-            ctx.lineWidth = 1;
-            ctx.strokeRect(
-                hoveredBox.left,
-                hoveredBox.top,
-                hoveredBox.right - hoveredBox.left,
-                hoveredBox.bottom - hoveredBox.top
+        if (hitBox) {
+            window._hoveredEnemyInfo = {
+                name: hitBox.name,
+                left: hitBox.left,
+                right: hitBox.right,
+                top: hitBox.top,
+                bottom: hitBox.bottom
+            };
+
+            // 🎯 オンマウス中のモンスターに四方鉤括弧（フォーカス枠）を描画
+            drawMonsterFocusBrackets(
+                ctx,
+                {
+                    x: hitBox.left,
+                    y: hitBox.top,
+                    width: hitBox.right - hitBox.left,
+                    height: hitBox.bottom - hitBox.top
+                },
+                performance.now()
             );
-            ctx.restore();
+        } else {
+            window._hoveredEnemyInfo = null;
         }
     }
 
@@ -11341,7 +11688,6 @@ baseY = (typeLower === 'monster3' || en.y > VIEW_CONFIG.groundThreshold)
         ctx.restore();
     }
 }
-
 
 // 🌟 スプライト画像の透明余白を除いた実描画領域（比率）を取得・キャッシュする関数
 function getSpriteOpaqueBoundsRatio(img) {
@@ -13290,22 +13636,736 @@ async function loadItemCatalogFromDB() {
 
 
 // ============================================================
+// 🃏 モンスターカード描画ヘルパー
+// ============================================================
+function drawMonsterCardDrop(ctx, item, img, isImageSafe, pulse, frame) {
+    ctx.imageSmoothingEnabled = false;
+
+    const cardW = 32;
+    const cardH = 44;
+
+    const cardX = -cardW / 2;
+    const cardY = -cardH / 2;
+    const cutSize = 5;
+    const outerRadius = 2;
+
+    const makeRoundedBevelPath = (x, y, w, h, cut, r) => {
+        ctx.beginPath();
+        ctx.moveTo(x, y + cut);
+        ctx.lineTo(x + cut, y);
+        ctx.lineTo(x + w - r, y);
+        ctx.arcTo(x + w, y, x + w, y + r, r);
+        ctx.lineTo(x + w, y + h - r);
+        ctx.arcTo(x + w, y + h, x + w - r, y + h, r);
+        ctx.lineTo(x + r, y + h);
+        ctx.arcTo(x, y + h, x, y + h - r, r);
+        ctx.closePath();
+    };
+
+    const rank = Number(item.cardRank ?? item.rank ?? 1);
+
+    let theme = {
+        glowColor: "#f59e0b",
+        lightBorder: "#fef08a",
+        gradTop: "#fde047",
+        gradMid: "#eab308",
+        gradBottom: "#a16207",
+        innerTop: "#fef3c7",
+        innerMid: "#fde68a",
+        innerBottom: "#d1c4a9",
+        isDiamond: false,
+        isPlatinum: false,
+        isRainbow: false
+    };
+
+    if (rank === 1) {
+        theme = { glowColor: "#b45309", lightBorder: "#fed7aa", gradTop: "#fb923c", gradMid: "#c2410c", gradBottom: "#7c2d12", innerTop: "#ffedd5", innerMid: "#fed7aa", innerBottom: "#c2410c", isDiamond: false, isPlatinum: false, isRainbow: false };
+    } else if (rank === 2) {
+        theme = { glowColor: "#94a3b8", lightBorder: "#e2e8f0", gradTop: "#cbd5e1", gradMid: "#64748b", gradBottom: "#334155", innerTop: "#f1f5f9", innerMid: "#cbd5e1", innerBottom: "#64748b", isDiamond: false, isPlatinum: false, isRainbow: false };
+    } else if (rank === 3) {
+        theme = { glowColor: "#f59e0b", lightBorder: "#fef08a", gradTop: "#fde047", gradMid: "#eab308", gradBottom: "#a16207", innerTop: "#fef3c7", innerMid: "#fde68a", innerBottom: "#d1c4a9", isDiamond: false, isPlatinum: false, isRainbow: false };
+    } else if (rank === 4) {
+        theme = { glowColor: "#e2e8f0", lightBorder: "#ffffff", gradTop: "#ffffff", gradMid: "#cbd5e1", gradBottom: "#64748b", innerTop: "#ffffff", innerMid: "#e2e8f0", innerBottom: "#cbd5e1", isDiamond: false, isPlatinum: true, isRainbow: false };
+    } else if (rank === 5) {
+        theme = { glowColor: "#6ee7b7", lightBorder: "#ffffff", gradTop: "#7dd3fc", gradMid: "#0d9488", gradBottom: "#042f2e", innerTop: "#ffffff", innerMid: "#2dd4bf", innerBottom: "#0f766e", isDiamond: true, isPlatinum: false, isRainbow: false };
+    } else if (rank >= 6) {
+        const hue = ((frame || 0) * 3) % 360;
+        theme = {
+            glowColor: `hsl(${hue}, 100%, 65%)`,
+            lightBorder: "#ffffff",
+            gradTop: `hsl(${hue}, 90%, 75%)`,
+            gradMid: `hsl(${(hue + 60) % 360}, 90%, 50%)`,
+            gradBottom: `hsl(${(hue + 120) % 360}, 90%, 30%)`,
+            innerTop: "#ffffff",
+            innerMid: `hsl(${hue}, 70%, 90%)`,
+            innerBottom: `hsl(${(hue + 60) % 360}, 50%, 80%)`,
+            isDiamond: false,
+            isPlatinum: false,
+            isRainbow: true
+        };
+    }
+
+    ctx.save();
+    ctx.strokeStyle = theme.glowColor;
+    ctx.lineWidth = 3.5;
+    ctx.globalAlpha = 0.35 + pulse * 0.12;
+    makeRoundedBevelPath(cardX - 1, cardY - 1, cardW + 2, cardH + 2, cutSize + 1, outerRadius + 1);
+    ctx.stroke();
+
+    ctx.lineWidth = 2;
+    ctx.globalAlpha = 0.6 + pulse * 0.15;
+    makeRoundedBevelPath(cardX - 0.5, cardY - 0.5, cardW + 1, cardH + 1, cutSize, outerRadius);
+    ctx.stroke();
+    ctx.restore();
+
+    const frameGrad = ctx.createLinearGradient(cardX, cardY, cardX, cardY + cardH);
+    if (theme.isRainbow) {
+        frameGrad.addColorStop(0.00, "rgba(255, 120, 120, 1.0)");
+        frameGrad.addColorStop(0.16, "rgba(255, 200, 90,  1.0)");
+        frameGrad.addColorStop(0.33, "rgba(255, 255, 120, 1.0)");
+        frameGrad.addColorStop(0.50, "rgba(90,  255, 150, 1.0)");
+        frameGrad.addColorStop(0.66, "rgba(90,  230, 255, 1.0)");
+        frameGrad.addColorStop(0.83, "rgba(200, 120, 255, 1.0)");
+        frameGrad.addColorStop(1.00, "rgba(255, 120, 210, 1.0)");
+    } else if (theme.isDiamond) {
+        frameGrad.addColorStop(0.00, "#7dd3fc");
+        frameGrad.addColorStop(0.50, "#0284c7");
+        frameGrad.addColorStop(1.00, "#0369a1");
+    } else {
+        frameGrad.addColorStop(0, theme.gradTop);
+        frameGrad.addColorStop(0.5, theme.gradMid);
+        frameGrad.addColorStop(1, theme.gradBottom);
+    }
+
+    ctx.fillStyle = frameGrad;
+    makeRoundedBevelPath(cardX, cardY, cardW, cardH, cutSize, outerRadius);
+    ctx.fill();
+
+    ctx.lineWidth = 1.0;
+    ctx.strokeStyle = theme.lightBorder;
+    makeRoundedBevelPath(cardX, cardY, cardW, cardH, cutSize, outerRadius);
+    ctx.stroke();
+
+    const innerMargin = 1.5;
+    const innerX = cardX + innerMargin;
+    const innerY = cardY + innerMargin;
+    const innerW = cardW - innerMargin * 2;
+    const innerH = cardH - innerMargin * 2;
+    const innerCut = Math.max(0, cutSize - innerMargin);
+    const innerRadius = Math.max(0, outerRadius - innerMargin);
+
+    const makeInnerRoundedBevelPath = (x, y, w, h, cut, r) => {
+        ctx.beginPath();
+        if (cut > 0) {
+            ctx.moveTo(x, y + cut);
+            ctx.lineTo(x + cut, y);
+        } else {
+            ctx.moveTo(x, y);
+        }
+        ctx.lineTo(x + w - r, y);
+        if (r > 0) ctx.arcTo(x + w, y, x + w, y + r, r);
+        else ctx.lineTo(x + w, y);
+        ctx.lineTo(x + w, y + h - r);
+        if (r > 0) ctx.arcTo(x + w, y + h, x + w - r, y + h, r);
+        else ctx.lineTo(x + w, y + h);
+        ctx.lineTo(x + r, y + h);
+        if (r > 0) ctx.arcTo(x, y + h, x, y + h - r, r);
+        else ctx.lineTo(x, y + h);
+        ctx.closePath();
+    };
+
+    const innerGrad = ctx.createLinearGradient(innerX + innerW, innerY, innerX, innerY + innerH);
+    if (theme.isRainbow) {
+        innerGrad.addColorStop(0.00, "rgba(255, 120, 120, 1.0)");
+        innerGrad.addColorStop(0.16, "rgba(255, 200, 90,  1.0)");
+        innerGrad.addColorStop(0.33, "rgba(255, 255, 120, 1.0)");
+        innerGrad.addColorStop(0.50, "rgba(90,  255, 150, 1.0)");
+        innerGrad.addColorStop(0.66, "rgba(90,  230, 255, 1.0)");
+        innerGrad.addColorStop(0.83, "rgba(200, 120, 255, 1.0)");
+        innerGrad.addColorStop(1.00, "rgba(255, 120, 210, 1.0)");
+    } else if (theme.isDiamond) {
+        innerGrad.addColorStop(0.00, "#e0f2fe");
+        innerGrad.addColorStop(0.25, "#bae6fd");
+        innerGrad.addColorStop(0.50, "#38bdf8");
+        innerGrad.addColorStop(0.75, "#0284c7");
+        innerGrad.addColorStop(1.00, "#0369a1");
+    } else {
+        innerGrad.addColorStop(0, theme.innerTop);
+        innerGrad.addColorStop(0.5, theme.innerMid);
+        innerGrad.addColorStop(1, theme.innerBottom);
+    }
+
+    ctx.fillStyle = innerGrad;
+    makeInnerRoundedBevelPath(innerX, innerY, innerW, innerH, innerCut, innerRadius);
+    ctx.fill();
+
+    if (isImageSafe) {
+        ctx.save();
+        makeInnerRoundedBevelPath(innerX, innerY, innerW, innerH, innerCut, innerRadius);
+        ctx.clip();
+
+        const imgWidth = img.naturalWidth || img.width;
+        const imgHeight = img.naturalHeight || img.height;
+        const imgAspect = imgWidth / imgHeight;
+
+        const centerX_img = Math.round(innerX + innerW / 2);
+        const centerY_img = Math.round(innerY + innerH / 2);
+        ctx.translate(centerX_img, centerY_img);
+        ctx.scale(-1, 1);
+
+        const baseSize = Math.min(innerW, innerH);
+        let drawImgW, drawImgH;
+        if (imgAspect > 1) {
+            drawImgW = Math.round(baseSize * 1.35);
+            drawImgH = Math.round(drawImgW / imgAspect);
+        } else if (imgAspect < 1) {
+            drawImgH = Math.round(baseSize * 1.40);
+            drawImgW = Math.round(drawImgH * imgAspect);
+        } else {
+            drawImgW = Math.round(baseSize * 1.35);
+            drawImgH = Math.round(baseSize * 1.35);
+        }
+
+        ctx.drawImage(
+            img,
+            -Math.round(drawImgW / 2),
+            -Math.round(drawImgH / 2),
+            drawImgW,
+            drawImgH
+        );
+
+        ctx.restore();
+    }
+
+    if (theme.isDiamond) {
+        ctx.save();
+        makeInnerRoundedBevelPath(innerX, innerY, innerW, innerH, innerCut, innerRadius);
+        ctx.clip();
+
+        const shineGrad = ctx.createLinearGradient(innerX + innerW * 0.9, innerY + innerH * 0.1, innerX + innerW * 0.1, innerY + innerH * 0.9);
+        shineGrad.addColorStop(0.00, "rgba(255, 255, 255, 0.0)");
+        shineGrad.addColorStop(0.25, "rgba(255, 255, 255, 0.02)");
+        shineGrad.addColorStop(0.40, "rgba(255, 255, 255, 0.30)");
+        shineGrad.addColorStop(0.50, "rgba(255, 255, 255, 0.60)");
+        shineGrad.addColorStop(0.60, "rgba(255, 255, 255, 0.30)");
+        shineGrad.addColorStop(0.75, "rgba(255, 255, 255, 0.02)");
+        shineGrad.addColorStop(1.00, "rgba(255, 255, 255, 0.0)");
+
+        ctx.fillStyle = shineGrad;
+        ctx.fillRect(innerX, innerY, innerW, innerH);
+        ctx.restore();
+    }
+
+    if (theme.isRainbow) {
+        ctx.save();
+        ctx.shadowColor = "rgba(255, 255, 255, 0.7)";
+        ctx.shadowBlur = 18;
+        ctx.shadowOffsetX = 0;
+        ctx.shadowOffsetY = 0;
+
+        makeInnerRoundedBevelPath(innerX, innerY, innerW, innerH, innerCut, innerRadius);
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.45)";
+        ctx.lineWidth = 1.0;
+        ctx.stroke();
+        ctx.restore();
+    }
+
+    if (theme.isPlatinum) {
+        ctx.save();
+        makeInnerRoundedBevelPath(innerX, innerY, innerW, innerH, innerCut, innerRadius);
+        ctx.clip();
+
+        const platShine = ctx.createLinearGradient(innerX, innerY, innerX + innerW, innerY + innerH);
+        platShine.addColorStop(0.00, "rgba(255, 255, 255, 0.35)");
+        platShine.addColorStop(0.35, "rgba(255, 255, 255, 0.45)");
+        platShine.addColorStop(0.55, "rgba(255, 255, 255, 0.10)");
+        platShine.addColorStop(1.00, "rgba(255, 255, 255, 0.0)");
+
+        ctx.fillStyle = platShine;
+        ctx.fillRect(innerX, innerY, innerW, innerH);
+        ctx.restore();
+    }
+
+    ctx.save();
+    makeRoundedBevelPath(cardX, cardY, cardW, cardH, cutSize, outerRadius);
+    ctx.clip();
+
+    const sheenGrad = ctx.createLinearGradient(cardX, cardY, cardX + cardW, cardY + cardH);
+    sheenGrad.addColorStop(0, "rgba(255, 255, 255, 0.40)");
+    sheenGrad.addColorStop(0.3, "rgba(255, 255, 255, 0.0)");
+    sheenGrad.addColorStop(1, "rgba(255, 255, 255, 0.0)");
+
+    ctx.fillStyle = sheenGrad;
+    ctx.fillRect(cardX, cardY, cardW, cardH);
+    ctx.restore();
+
+    const dropCount = Number(item.count || 1);
+    if (dropCount > 1) {
+        ctx.save();
+        const badgeText = `x${dropCount}`;
+        ctx.font = "bold 9px 'Segoe UI', sans-serif";
+        const textW = ctx.measureText(badgeText).width;
+        const bw = Math.max(18, textW + 8);
+        const bh = 13;
+        const bx = (cardW / 2) - bw + 2;
+        const by = (cardH / 2) - bh + 2;
+
+        ctx.fillStyle = "rgba(15, 23, 42, 0.88)";
+        ctx.strokeStyle = "rgba(251, 191, 36, 0.85)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        if (ctx.roundRect) {
+            ctx.roundRect(bx, by, bw, bh, 3);
+        } else {
+            ctx.rect(bx, by, bw, bh);
+        }
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = "#fef08a";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(badgeText, bx + bw / 2, by + bh / 2 + 0.5);
+        ctx.restore();
+    }
+}
+
+// ============================================================
+// 📷 写真ドロップ描画ヘルパー（Select_FX_5_Sheet_Blue.png 4x4 枠拡大版）
+// ============================================================
+function drawPhotoDropItem(ctx, item, drawSize, pulse, offset, frame) {
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+
+    const circleSize = drawSize;
+    const radius = circleSize / 2;
+
+    const rawPhotoSrc = item.photo_src || item.photoSrc || '';
+    const resolvedPhotoSrc = rawPhotoSrc
+        ? (typeof normalizePhotoSrc === 'function' ? normalizePhotoSrc(rawPhotoSrc) : String(rawPhotoSrc))
+        : '';
+
+    let photoImg = null;
+    if (resolvedPhotoSrc) {
+        if (!window.photoDropImageCache) window.photoDropImageCache = {};
+        if (!window.photoDropImageCache[resolvedPhotoSrc]) {
+            const pImg = new Image();
+            if (!resolvedPhotoSrc.startsWith('data:') && resolvedPhotoSrc.startsWith('http')) {
+                try {
+                    const urlObj = new URL(resolvedPhotoSrc);
+                    if (urlObj.origin === window.location.origin) {
+                        pImg.crossOrigin = 'anonymous';
+                    }
+                } catch (_) {}
+            }
+            pImg.onload = () => {
+                pImg._photoReady = true;
+            };
+            pImg.onerror = () => {
+                pImg._photoError = true;
+            };
+            pImg.src = resolvedPhotoSrc;
+            window.photoDropImageCache[resolvedPhotoSrc] = pImg;
+        }
+        photoImg = window.photoDropImageCache[resolvedPhotoSrc];
+    }
+
+    const hasPhotoImg = Boolean(
+        photoImg &&
+        !photoImg._photoError &&
+        photoImg.complete &&
+        typeof photoImg.naturalWidth === 'number' &&
+        photoImg.naturalWidth > 0 &&
+        typeof photoImg.naturalHeight === 'number' &&
+        photoImg.naturalHeight > 0
+    );
+
+    // 🌟 4x4 スプライトシート（Select_FX_5_Sheet_Blue.png）枠拡大版
+    const blueSheetSrc = '//imglive.net/item_assets/Select_FX_5_Sheet_Blue.png';
+    if (!window.itemImageCache) window.itemImageCache = {};
+    if (!window.itemImageCache[blueSheetSrc]) {
+        const sheetImg = new Image();
+        sheetImg.crossOrigin = "anonymous";
+        sheetImg.src = blueSheetSrc;
+        window.itemImageCache[blueSheetSrc] = sheetImg;
+    }
+    const blueSheetImg = window.itemImageCache[blueSheetSrc];
+
+    if (
+        blueSheetImg &&
+        blueSheetImg.complete &&
+        typeof blueSheetImg.naturalWidth === 'number' &&
+        blueSheetImg.naturalWidth > 0 &&
+        typeof blueSheetImg.naturalHeight === 'number' &&
+        blueSheetImg.naturalHeight > 0
+    ) {
+        const cols = 4;
+        const rows = 4;
+        const totalFrames = cols * rows;
+        item._photoEffectTick = (item._photoEffectTick || 0) + 1;
+
+        const phaseOffset = Math.abs(Math.floor(Number(offset) || 0));
+        const animFrame = (Math.floor(item._photoEffectTick / 2) + phaseOffset) % totalFrames;
+
+        const col = animFrame % cols;
+        const row = Math.floor(animFrame / cols);
+        const cellW = blueSheetImg.naturalWidth / cols;
+        const cellH = blueSheetImg.naturalHeight / rows;
+        const effectSize = circleSize * 2.1;
+
+        ctx.save();
+        ctx.rotate(-(item.angle || 0));
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = 0.78;
+        ctx.drawImage(
+            blueSheetImg,
+            col * cellW,
+            row * cellH,
+            cellW,
+            cellH,
+            -effectSize / 2,
+            -effectSize / 2,
+            effectSize,
+            effectSize
+        );
+        ctx.restore();
+    }
+
+    ctx.save();
+    const outerGlow = ctx.createRadialGradient(0, 0, radius * 0.65, 0, 0, radius + 9 + pulse * 3);
+    outerGlow.addColorStop(0, `rgba(125, 211, 252, ${0.28 + pulse * 0.14})`);
+    outerGlow.addColorStop(0.65, `rgba(167, 243, 208, ${0.16 + pulse * 0.10})`);
+    outerGlow.addColorStop(1, "rgba(125, 211, 252, 0)");
+    ctx.fillStyle = outerGlow;
+    ctx.beginPath();
+    ctx.arc(0, 0, radius + 12, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(0, 0, radius, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(15, 23, 42, 0.82)";
+    ctx.fill();
+    ctx.closePath();
+    ctx.clip();
+
+    if (hasPhotoImg) {
+        const natW = photoImg.naturalWidth;
+        const natH = photoImg.naturalHeight;
+        const coverScale = Math.max(circleSize / natW, circleSize / natH);
+        const imgDrawW = natW * coverScale;
+        const imgDrawH = natH * coverScale;
+        ctx.drawImage(photoImg, -imgDrawW / 2, -imgDrawH / 2, imgDrawW, imgDrawH);
+    } else {
+        ctx.font = `${Math.max(12, Math.round(circleSize * 0.42))}px sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText('📷', 0, 0.5);
+    }
+
+    const glossGrad = ctx.createLinearGradient(0, -radius, 0, radius * 0.55);
+    glossGrad.addColorStop(0, "rgba(255, 255, 255, 0.30)");
+    glossGrad.addColorStop(0.45, "rgba(255, 255, 255, 0.06)");
+    glossGrad.addColorStop(1, "rgba(255, 255, 255, 0)");
+    ctx.fillStyle = glossGrad;
+    ctx.fillRect(-radius, -radius, circleSize, circleSize);
+    ctx.restore();
+
+    const ringGrad = ctx.createLinearGradient(-radius, -radius, radius, radius);
+    ringGrad.addColorStop(0, "#e0f2fe");
+    ringGrad.addColorStop(0.5, "#38bdf8");
+    ringGrad.addColorStop(1, "#bae6fd");
+
+    ctx.save();
+    ctx.shadowColor = `rgba(56, 189, 248, ${0.45 + pulse * 0.25})`;
+    ctx.shadowBlur = 7 + pulse * 3;
+    ctx.beginPath();
+    ctx.arc(0, 0, radius, 0, Math.PI * 2);
+    ctx.strokeStyle = ringGrad;
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+
+    ctx.shadowBlur = 0;
+    ctx.beginPath();
+    ctx.arc(0, 0, Math.max(1, radius - 2.2), 0, Math.PI * 2);
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.35)";
+    ctx.lineWidth = 0.8;
+    ctx.stroke();
+    ctx.restore();
+
+    const sparkleAlpha = 0.45 + 0.55 * Math.sin((frame || 0) * 0.14 + offset);
+    const sx = -radius * 0.62;
+    const sy = -radius * 0.62;
+    const sr = 3.0 + pulse * 0.8;
+    ctx.save();
+    ctx.globalAlpha = sparkleAlpha;
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.moveTo(sx, sy - sr);
+    ctx.quadraticCurveTo(sx, sy, sx + sr, sy);
+    ctx.quadraticCurveTo(sx, sy, sx, sy + sr);
+    ctx.quadraticCurveTo(sx, sy, sx - sr, sy);
+    ctx.quadraticCurveTo(sx, sy, sx, sy - sr);
+    ctx.fill();
+    ctx.restore();
+
+    ctx.imageSmoothingEnabled = false;
+}
+
+// ============================================================
+// 🟢 アバター・通常アイテム描画ヘルパー
+// ============================================================
+function drawAvatarOrStandardDrop(ctx, item, img, isImageSafe, isAvatarItem, drawSize, halfSize, pulse, offset, frame, rawConfig, config) {
+    if (isImageSafe) {
+        if (isAvatarItem) {
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = 'high';
+
+            const circleSize = drawSize;
+            const radius = circleSize / 2;
+            const cropX = Number(item.cropX ?? item.crop_x ?? 0.5);
+            const cropY = Number(item.cropY ?? item.crop_y ?? 0.6);
+            const cropScale = Number(item.cropScale ?? item.crop_scale ?? 3);
+
+            const circleSheetSrc = '//imglive.net/item_assets/Circle1_Sheet_Yellow.png';
+            if (!window.itemImageCache) window.itemImageCache = {};
+            if (!window.itemImageCache[circleSheetSrc]) {
+                const sheetImg = new Image();
+                sheetImg.crossOrigin = "anonymous";
+                sheetImg.src = circleSheetSrc;
+                window.itemImageCache[circleSheetSrc] = sheetImg;
+            }
+            const circleSheetImg = window.itemImageCache[circleSheetSrc];
+
+            if (
+                circleSheetImg &&
+                circleSheetImg.complete &&
+                typeof circleSheetImg.naturalWidth === 'number' &&
+                circleSheetImg.naturalWidth > 0 &&
+                typeof circleSheetImg.naturalHeight === 'number' &&
+                circleSheetImg.naturalHeight > 0
+            ) {
+                const cols = 5;
+                const rows = 5;
+                const totalFrames = cols * rows;
+                item._avatarEffectTick = (item._avatarEffectTick || 0) + 1;
+
+                const phaseOffset = Math.abs(Math.floor(Number(offset) || 0));
+                const animFrame = (Math.floor(item._avatarEffectTick / 2) + phaseOffset) % totalFrames;
+
+                const col = animFrame % cols;
+                const row = Math.floor(animFrame / cols);
+                const cellW = circleSheetImg.naturalWidth / cols;
+                const cellH = circleSheetImg.naturalHeight / rows;
+                const effectSize = circleSize * 1.65;
+
+                ctx.save();
+                ctx.rotate(-item.angle);
+                ctx.globalCompositeOperation = 'lighter';
+                ctx.globalAlpha = 0.78;
+                ctx.drawImage(
+                    circleSheetImg,
+                    col * cellW,
+                    row * cellH,
+                    cellW,
+                    cellH,
+                    -effectSize / 2,
+                    -effectSize / 2,
+                    effectSize,
+                    effectSize
+                );
+                ctx.restore();
+            }
+
+            ctx.save();
+            const outerGlow = ctx.createRadialGradient(0, 0, radius * 0.7, 0, 0, radius + 9 + pulse * 3.5);
+            outerGlow.addColorStop(0, `rgba(253, 224, 71, ${0.26 + pulse * 0.14})`);
+            outerGlow.addColorStop(0.6, `rgba(125, 211, 252, ${0.18 + pulse * 0.12})`);
+            outerGlow.addColorStop(1, "rgba(125, 211, 252, 0)");
+            ctx.fillStyle = outerGlow;
+            ctx.beginPath();
+            ctx.arc(0, 0, radius + 12, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(0, 0, radius, 0, Math.PI * 2);
+            ctx.fillStyle = "rgba(15, 23, 42, 0.72)";
+            ctx.fill();
+            ctx.closePath();
+            ctx.clip();
+
+            const natW = img.naturalWidth || circleSize;
+            const natH = img.naturalHeight || circleSize;
+            const imgDrawW = circleSize * cropScale;
+            const imgDrawH = circleSize * cropScale * (natH / natW);
+            const imgDrawX = -imgDrawW * cropX;
+            const imgDrawY = -imgDrawH * cropY;
+
+            ctx.drawImage(img, imgDrawX, imgDrawY, imgDrawW, imgDrawH);
+
+            const glossGrad = ctx.createLinearGradient(0, -radius, 0, radius * 0.55);
+            glossGrad.addColorStop(0, "rgba(255, 255, 255, 0.34)");
+            glossGrad.addColorStop(0.45, "rgba(255, 255, 255, 0.08)");
+            glossGrad.addColorStop(1, "rgba(255, 255, 255, 0)");
+            ctx.fillStyle = glossGrad;
+            ctx.fillRect(-radius, -radius, circleSize, circleSize);
+            ctx.restore();
+
+            const ringGrad = ctx.createLinearGradient(-radius, -radius, radius, radius);
+            ringGrad.addColorStop(0, "#fef08a");
+            ringGrad.addColorStop(0.5, "#f59e0b");
+            ringGrad.addColorStop(1, "#fde047");
+
+            ctx.save();
+            ctx.shadowColor = `rgba(251, 191, 36, ${0.45 + pulse * 0.25})`;
+            ctx.shadowBlur = 7 + pulse * 3;
+            ctx.beginPath();
+            ctx.arc(0, 0, radius, 0, Math.PI * 2);
+            ctx.strokeStyle = ringGrad;
+            ctx.lineWidth = 2.2;
+            ctx.stroke();
+
+            ctx.shadowBlur = 0;
+            ctx.beginPath();
+            ctx.arc(0, 0, Math.max(1, radius - 2.2), 0, Math.PI * 2);
+            ctx.strokeStyle = "rgba(255, 255, 255, 0.35)";
+            ctx.lineWidth = 0.8;
+            ctx.stroke();
+            ctx.restore();
+
+            const sparkleAlpha = 0.45 + 0.55 * Math.sin((frame || 0) * 0.14 + offset);
+            const sx = -radius * 0.62;
+            const sy = -radius * 0.62;
+            const sr = 3.2 + pulse * 0.8;
+            ctx.save();
+            ctx.globalAlpha = sparkleAlpha;
+            ctx.fillStyle = "#ffffff";
+            ctx.beginPath();
+            ctx.moveTo(sx, sy - sr);
+            ctx.quadraticCurveTo(sx, sy, sx + sr, sy);
+            ctx.quadraticCurveTo(sx, sy, sx, sy + sr);
+            ctx.quadraticCurveTo(sx, sy, sx - sr, sy);
+            ctx.quadraticCurveTo(sx, sy, sx, sy - sr);
+            ctx.fill();
+            ctx.restore();
+
+            ctx.imageSmoothingEnabled = false;
+        } else {
+            const targetHeight = drawSize;
+            const targetWidth = targetHeight * (img.naturalWidth / img.naturalHeight);
+
+            let glowColor = null;
+            if ((item.type === 'sword' || item.type === 'shield') &&
+                item.totalALLStats !== undefined &&
+                item.totalFirstStats !== undefined) {
+
+                const bonus = item.totalALLStats - item.totalFirstStats;
+
+                if (bonus >= 30) {
+                    glowColor = "#ff0000";
+                } else if (bonus >= 25) {
+                    glowColor = "#00ff00";
+                } else if (bonus >= 20) {
+                    glowColor = "#ffff00";
+                } else if (bonus >= 15) {
+                    glowColor = "#ff00ff";
+                } else if (bonus >= 10) {
+                    glowColor = "#00ccff";
+                }
+            }
+
+            ctx.imageSmoothingEnabled = true;
+
+            if (glowColor) {
+                ctx.save();
+                ctx.shadowBlur = 20 + pulse * 5;
+                ctx.shadowColor = glowColor;
+                ctx.shadowOffsetX = 0;
+                ctx.shadowOffsetY = 0;
+                ctx.drawImage(img, -targetWidth / 2, -targetHeight / 2, targetWidth, targetHeight);
+
+                ctx.shadowBlur = 5;
+                ctx.drawImage(img, -targetWidth / 2, -targetHeight / 2, targetWidth, targetHeight);
+                ctx.restore();
+            } else {
+                ctx.save();
+                ctx.shadowBlur = 8 + pulse * 4;
+                ctx.shadowColor = "rgba(254, 240, 138, 0.55)";
+                ctx.shadowOffsetX = 0;
+                ctx.shadowOffsetY = 0;
+                ctx.drawImage(img, -targetWidth / 2, -targetHeight / 2, targetWidth, targetHeight);
+                ctx.restore();
+            }
+
+            ctx.imageSmoothingEnabled = false;
+        }
+
+        const dropCount = Number(item.count || 1);
+        if (dropCount > 1) {
+            ctx.save();
+            const badgeText = `x${dropCount}`;
+            ctx.font = "bold 9px 'Segoe UI', sans-serif";
+            const textW = ctx.measureText(badgeText).width;
+            const bw = Math.max(18, textW + 8);
+            const bh = 13;
+            const bx = halfSize - bw + 2;
+            const by = halfSize - bh + 2;
+
+            ctx.fillStyle = "rgba(15, 23, 42, 0.88)";
+            ctx.strokeStyle = "rgba(251, 191, 36, 0.85)";
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            if (ctx.roundRect) {
+                ctx.roundRect(bx, by, bw, bh, 3);
+            } else {
+                ctx.rect(bx, by, bw, bh);
+            }
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.fillStyle = "#fef08a";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(badgeText, bx + bw / 2, by + bh / 2 + 0.5);
+            ctx.restore();
+        }
+    } else {
+        if (item.type && (item.type.toLowerCase().includes('monster') || item.type === 'monster_card' || item.cardId)) {
+            console.warn(`⚠️ [Item Fallback Debug] アイテム '${item.type}' (名前: ${item.name}) が黄色い四角で描画されました。`, {
+                configExists: !!rawConfig,
+                configSrc: config.src,
+                imgExists: !!img,
+                imgComplete: img ? img.complete : 'N/A',
+                imgSrc: img ? img.src : 'N/A',
+                naturalWidth: img ? img.naturalWidth : 'N/A',
+                naturalHeight: img ? img.naturalHeight : 'N/A'
+            });
+        }
+
+        ctx.fillStyle = "#ffd700";
+        ctx.fillRect(-8, -8, 16, 16);
+    }
+}
+
+// ============================================================
 // :::DRAW_ITEMS::: 💎 フィールド上のドロップアイテム描画 (丸枠＆アイテム感マシマシ版)
 // ============================================================
 function drawItems(items, frame) {
     if (!items || !Array.isArray(items)) return;
 
     items.forEach(item => {
-        if (item.isPickedUp) return; 
+        if (item.isPickedUp) return;
 
         ctx.save();
-        
-        // 1. 浮遊アニメーション＆脈動
+
         const offset = item.id || (item.x + item.y);
         const pulse = 0.5 + 0.5 * Math.sin((frame || 0) * 0.08 + offset);
         const floatY = item.landed ? -Math.abs(Math.sin(frame * VIEW_CONFIG.item.floatSpeed + offset) * VIEW_CONFIG.item.floatAmplitude) : 0;
 
-        // 🌟 カード＆写真＆アバターアイテム判定
         const numericItemId = Number(item.item_id || item.itemId || 0);
         const isMonsterCard = Boolean(
             item.cardId ||
@@ -13326,8 +14386,7 @@ function drawItems(items, frame) {
             String(item.type || '').startsWith('avatar_')
         );
 
-        // 2. 座標とサイズの準備（アバター＆写真アイテムは地面でも大きめに表示）
-        const baseDrawSize = VIEW_CONFIG.item.drawSize || 32; // 32
+        const baseDrawSize = VIEW_CONFIG.item.drawSize || 32;
         const drawSize = (isAvatarItem || isPhotoDrop)
             ? Number(item.dropSize || item.iconSize || (isPhotoDrop ? 42 : 44))
             : baseDrawSize;
@@ -13336,10 +14395,8 @@ function drawItems(items, frame) {
         const centerX = item.x + halfSize;
         const centerY = item.y + halfSize;
 
-        // 3. 移動と描画
         ctx.translate(centerX, centerY + floatY);
 
-        // 2. 回転の処理
         if (item.rotateSpeed && item.rotateSpeed !== 0 && !item.landed) {
             item.angle = (item.angle || 0) - item.rotateSpeed;
             ctx.rotate(item.angle);
@@ -13348,13 +14405,12 @@ function drawItems(items, frame) {
             ctx.rotate(0);
         }
 
-        // 🌟 【完全防御】ITEM_CONFIGに登録がなくても絶対にエラーにさせない
         const rawConfig = ITEM_CONFIG[item.type];
-        const config = rawConfig || { 
-            name: item.type, 
-            display_name: item.name || "不明なアイテム", 
-            src: "", 
-            isAnimated: false 
+        const config = rawConfig || {
+            name: item.type,
+            display_name: item.name || "不明なアイテム",
+            src: "",
+            isAnimated: false
         };
 
         let img = null;
@@ -13392,7 +14448,6 @@ function drawItems(items, frame) {
                 img = window.itemImageCache[resolvedSrc];
             }
         } else if (isPhotoDrop) {
-            // 1. item に photo_src が無ければ、クライアント側で持っている写真一覧から補完する
             let rawPhotoSrc = item.photo_src || item.photoSrc || '';
             if (!rawPhotoSrc && Array.isArray(window.clientPhotoPool) && window.clientPhotoPool.length > 0) {
                 const validPool = window.clientPhotoPool.filter(p => p && p.photo_src);
@@ -13403,7 +14458,6 @@ function drawItems(items, frame) {
                     if (picked.photo_name) item.name = picked.photo_name;
                     if (picked.photo_id) item.photo_id = picked.photo_id;
 
-                    // 🌟 地面に描いた写真と拾うときの写真を一致させるため、サーバー側アイテムへ同期
                     if (!item._syncedPhotoSrc && typeof socket !== 'undefined' && socket && item.id) {
                         item._syncedPhotoSrc = true;
                         socket.emit('sync_photo_drop_src', {
@@ -13416,7 +14470,6 @@ function drawItems(items, frame) {
                 }
             }
 
-            // まだ写真一覧が1件もない場合は、一度だけサーバーへ写真データを要求する
             if (!rawPhotoSrc && !window._photoPoolRequested && typeof socket !== 'undefined' && socket) {
                 window._photoPoolRequested = true;
                 socket.emit('request_photo_data');
@@ -13449,691 +14502,22 @@ function drawItems(items, frame) {
 
         if (!img && typeof sprites !== 'undefined' && sprites.items && config.name && sprites.items[config.name]) {
             img = config.isAnimated && Array.isArray(sprites.items[config.name])
-                    ? sprites.items[config.name][Math.floor((frame + (offset * 10)) / 10) % 10] 
-                    : sprites.items[config.name];
+                ? sprites.items[config.name][Math.floor((frame + (offset * 10)) / 10) % 10]
+                : sprites.items[config.name];
         }
 
-        // 🌟 一時的なロード中や壊れた状態の遮断
-        const isImageSafe = img && 
-                            img.complete && 
-                            typeof img.naturalWidth === 'number' && 
-                            img.naturalWidth > 0 && 
-                            img.naturalHeight > 0;
+        const isImageSafe = img &&
+            img.complete &&
+            typeof img.naturalWidth === 'number' &&
+            img.naturalWidth > 0 &&
+            img.naturalHeight > 0;
 
         if (isMonsterCard) {
-            // --- 🃏 フィールド上のモンスターカード（画像未完了でも黄色四角にせずカード枠を描画） ---
-            ctx.imageSmoothingEnabled = false; // ドット絵をシャープに保つ
-
-            const cardW = 32;  
-            const cardH = 44;
-
-            const cardX = -cardW / 2;
-            const cardY = -cardH / 2;
-            const cutSize = 5;  
-            const outerRadius = 2;  
-
-            const makeRoundedBevelPath = (x, y, w, h, cut, r) => {
-                ctx.beginPath();
-                ctx.moveTo(x, y + cut);
-                ctx.lineTo(x + cut, y);
-                ctx.lineTo(x + w - r, y);
-                ctx.arcTo(x + w, y, x + w, y + r, r);
-                ctx.lineTo(x + w, y + h - r);
-                ctx.arcTo(x + w, y + h, x + w - r, y + h, r);
-                ctx.lineTo(x + r, y + h);
-                ctx.arcTo(x, y + h, x, y + h - r, r);
-                ctx.closePath();
-            };
-
-            const rank = Number(item.cardRank ?? item.rank ?? 1);
-
-            let theme = {
-                glowColor: "#f59e0b",      
-                lightBorder: "#fef08a",    
-                gradTop: "#fde047",        
-                gradMid: "#eab308",        
-                gradBottom: "#a16207",     
-                innerTop: "#fef3c7",       
-                innerMid: "#fde68a",       
-                innerBottom: "#d1c4a9",
-                isDiamond: false,
-                isPlatinum: false,
-                isRainbow: false
-            };
-
-            if (rank === 1) {
-                theme = { glowColor: "#b45309", lightBorder: "#fed7aa", gradTop: "#fb923c", gradMid: "#c2410c", gradBottom: "#7c2d12", innerTop: "#ffedd5", innerMid: "#fed7aa", innerBottom: "#c2410c", isDiamond: false, isPlatinum: false, isRainbow: false };
-            } else if (rank === 2) {
-                theme = { glowColor: "#94a3b8", lightBorder: "#e2e8f0", gradTop: "#cbd5e1", gradMid: "#64748b", gradBottom: "#334155", innerTop: "#f1f5f9", innerMid: "#cbd5e1", innerBottom: "#64748b", isDiamond: false, isPlatinum: false, isRainbow: false };
-            } else if (rank === 3) {
-                theme = { glowColor: "#f59e0b", lightBorder: "#fef08a", gradTop: "#fde047", gradMid: "#eab308", gradBottom: "#a16207", innerTop: "#fef3c7", innerMid: "#fde68a", innerBottom: "#d1c4a9", isDiamond: false, isPlatinum: false, isRainbow: false };
-            } else if (rank === 4) {
-                theme = { glowColor: "#e2e8f0", lightBorder: "#ffffff", gradTop: "#ffffff", gradMid: "#cbd5e1", gradBottom: "#64748b", innerTop: "#ffffff", innerMid: "#e2e8f0", innerBottom: "#cbd5e1", isDiamond: false, isPlatinum: true, isRainbow: false };
-            } else if (rank === 5) {
-                theme = { glowColor: "#6ee7b7", lightBorder: "#ffffff", gradTop: "#7dd3fc", gradMid: "#0d9488", gradBottom: "#042f2e", innerTop: "#ffffff", innerMid: "#2dd4bf", innerBottom: "#0f766e", isDiamond: true, isPlatinum: false, isRainbow: false };
-            } else if (rank >= 6) {
-                const hue = ((frame || 0) * 3) % 360;
-                theme = {
-                    glowColor: `hsl(${hue}, 100%, 65%)`,
-                    lightBorder: "#ffffff",
-                    gradTop: `hsl(${hue}, 90%, 75%)`,
-                    gradMid: `hsl(${(hue + 60) % 360}, 90%, 50%)`,
-                    gradBottom: `hsl(${(hue + 120) % 360}, 90%, 30%)`,
-                    innerTop: "#ffffff",
-                    innerMid: `hsl(${hue}, 70%, 90%)`,
-                    innerBottom: `hsl(${(hue + 60) % 360}, 50%, 80%)`,
-                    isDiamond: false,
-                    isPlatinum: false,
-                    isRainbow: true
-                };
-            }
-
-            // 0. 外側の輝き・グロー演出
-            ctx.save();
-            ctx.strokeStyle = theme.glowColor;
-            ctx.lineWidth = 3.5;
-            ctx.globalAlpha = 0.35 + pulse * 0.12;
-            makeRoundedBevelPath(cardX - 1, cardY - 1, cardW + 2, cardH + 2, cutSize + 1, outerRadius + 1);
-            ctx.stroke();
-
-            ctx.lineWidth = 2;
-            ctx.globalAlpha = 0.6 + pulse * 0.15;
-            makeRoundedBevelPath(cardX - 0.5, cardY - 0.5, cardW + 1, cardH + 1, cutSize, outerRadius);
-            ctx.stroke();
-            ctx.restore();
-
-            // 1. フレーム（枠）のグラデーション描画
-            const frameGrad = ctx.createLinearGradient(cardX, cardY, cardX, cardY + cardH);
-            if (theme.isRainbow) {
-                frameGrad.addColorStop(0.00, "rgba(255, 120, 120, 1.0)");
-                frameGrad.addColorStop(0.16, "rgba(255, 200, 90,  1.0)");
-                frameGrad.addColorStop(0.33, "rgba(255, 255, 120, 1.0)");
-                frameGrad.addColorStop(0.50, "rgba(90,  255, 150, 1.0)");
-                frameGrad.addColorStop(0.66, "rgba(90,  230, 255, 1.0)");
-                frameGrad.addColorStop(0.83, "rgba(200, 120, 255, 1.0)");
-                frameGrad.addColorStop(1.00, "rgba(255, 120, 210, 1.0)");
-            } else if (theme.isDiamond) {
-                frameGrad.addColorStop(0.00, "#7dd3fc");
-                frameGrad.addColorStop(0.50, "#0284c7");
-                frameGrad.addColorStop(1.00, "#0369a1");
-            } else {
-                frameGrad.addColorStop(0, theme.gradTop); 
-                frameGrad.addColorStop(0.5, theme.gradMid); 
-                frameGrad.addColorStop(1, theme.gradBottom); 
-            }
-            
-            ctx.fillStyle = frameGrad;
-            makeRoundedBevelPath(cardX, cardY, cardW, cardH, cutSize, outerRadius);
-            ctx.fill();
-
-            ctx.lineWidth = 1.0;
-            ctx.strokeStyle = theme.lightBorder;
-            makeRoundedBevelPath(cardX, cardY, cardW, cardH, cutSize, outerRadius);
-            ctx.stroke();
-
-            // 2. 内側エリアの生成
-            const innerMargin = 1.5; 
-            const innerX = cardX + innerMargin;
-            const innerY = cardY + innerMargin;
-            const innerW = cardW - innerMargin * 2;
-            const innerH = cardH - innerMargin * 2;
-            const innerCut = Math.max(0, cutSize - innerMargin);
-            const innerRadius = Math.max(0, outerRadius - innerMargin);
-
-            const makeInnerRoundedBevelPath = (x, y, w, h, cut, r) => {
-                ctx.beginPath();
-                if (cut > 0) {
-                    ctx.moveTo(x, y + cut);
-                    ctx.lineTo(x + cut, y);
-                } else {
-                    ctx.moveTo(x, y);
-                }
-                ctx.lineTo(x + w - r, y);
-                if (r > 0) ctx.arcTo(x + w, y, x + w, y + r, r);
-                else ctx.lineTo(x+w,y);
-                ctx.lineTo(x + w, y + h - r);
-                if (r > 0) ctx.arcTo(x + w, y + h, x + w - r, y + h, r);
-                else ctx.lineTo(x+w,y+h);
-                ctx.lineTo(x + r, y + h);
-                if (r > 0) ctx.arcTo(x, y + h, x, y + h - r, r);
-                else ctx.lineTo(x,y+h);
-                ctx.closePath();
-            };
-
-            const innerGrad = ctx.createLinearGradient(innerX + innerW, innerY, innerX, innerY + innerH);
-            if (theme.isRainbow) {
-                innerGrad.addColorStop(0.00, "rgba(255, 120, 120, 1.0)");
-                innerGrad.addColorStop(0.16, "rgba(255, 200, 90,  1.0)");
-                innerGrad.addColorStop(0.33, "rgba(255, 255, 120, 1.0)");
-                innerGrad.addColorStop(0.50, "rgba(90,  255, 150, 1.0)");
-                innerGrad.addColorStop(0.66, "rgba(90,  230, 255, 1.0)");
-                innerGrad.addColorStop(0.83, "rgba(200, 120, 255, 1.0)");
-                innerGrad.addColorStop(1.00, "rgba(255, 120, 210, 1.0)");
-            } else if (theme.isDiamond) {
-                innerGrad.addColorStop(0.00, "#e0f2fe");
-                innerGrad.addColorStop(0.25, "#bae6fd");
-                innerGrad.addColorStop(0.50, "#38bdf8");
-                innerGrad.addColorStop(0.75, "#0284c7");
-                innerGrad.addColorStop(1.00, "#0369a1");
-            } else {
-                innerGrad.addColorStop(0, theme.innerTop); 
-                innerGrad.addColorStop(0.5, theme.innerMid); 
-                innerGrad.addColorStop(1, theme.innerBottom);    
-            }
-            
-            ctx.fillStyle = innerGrad;
-            makeInnerRoundedBevelPath(innerX, innerY, innerW, innerH, innerCut, innerRadius);
-            ctx.fill();
-
-            // 3. モンスター画像描画（読込済みのときだけ描画）
-            if (isImageSafe) {
-                ctx.save();
-                makeInnerRoundedBevelPath(innerX, innerY, innerW, innerH, innerCut, innerRadius);
-                ctx.clip();
-
-                const imgWidth = img.naturalWidth || img.width;
-                const imgHeight = img.naturalHeight || img.height;
-                const imgAspect = imgWidth / imgHeight;
-
-                const centerX_img = Math.round(innerX + innerW / 2);
-                const centerY_img = Math.round(innerY + innerH / 2);
-                ctx.translate(centerX_img, centerY_img);
-                ctx.scale(-1, 1);
-
-                const baseSize = Math.min(innerW, innerH);
-                let drawImgW, drawImgH;
-                if (imgAspect > 1) {
-                    drawImgW = Math.round(baseSize * 1.35);
-                    drawImgH = Math.round(drawImgW / imgAspect);
-                } else if (imgAspect < 1) {
-                    drawImgH = Math.round(baseSize * 1.40);
-                    drawImgW = Math.round(drawImgH * imgAspect);
-                } else {
-                    drawImgW = Math.round(baseSize * 1.35);
-                    drawImgH = Math.round(baseSize * 1.35);
-                }
-
-                ctx.drawImage(
-                    img, 
-                    -Math.round(drawImgW / 2), 
-                    -Math.round(drawImgH / 2), 
-                    drawImgW, 
-                    drawImgH
-                );
-
-                ctx.restore();
-            }
-
-            if (theme.isDiamond) {
-                ctx.save();
-                makeInnerRoundedBevelPath(innerX, innerY, innerW, innerH, innerCut, innerRadius);
-                ctx.clip();
-
-                const shineGrad = ctx.createLinearGradient(innerX + innerW * 0.9, innerY + innerH * 0.1, innerX + innerW * 0.1, innerY + innerH * 0.9);
-                shineGrad.addColorStop(0.00, "rgba(255, 255, 255, 0.0)");
-                shineGrad.addColorStop(0.25, "rgba(255, 255, 255, 0.02)");
-                shineGrad.addColorStop(0.40, "rgba(255, 255, 255, 0.30)"); 
-                shineGrad.addColorStop(0.50, "rgba(255, 255, 255, 0.60)"); 
-                shineGrad.addColorStop(0.60, "rgba(255, 255, 255, 0.30)"); 
-                shineGrad.addColorStop(0.75, "rgba(255, 255, 255, 0.02)");
-                shineGrad.addColorStop(1.00, "rgba(255, 255, 255, 0.0)");
-
-                ctx.fillStyle = shineGrad;
-                ctx.fillRect(innerX, innerY, innerW, innerH);
-                ctx.restore();
-            }
-
-            if (theme.isRainbow) {
-                ctx.save();
-                ctx.shadowColor = "rgba(255, 255, 255, 0.7)"; 
-                ctx.shadowBlur = 18;                          
-                ctx.shadowOffsetX = 0;
-                ctx.shadowOffsetY = 0;
-
-                makeInnerRoundedBevelPath(innerX, innerY, innerW, innerH, innerCut, innerRadius);
-                ctx.strokeStyle = "rgba(255, 255, 255, 0.45)"; 
-                ctx.lineWidth = 1.0;
-                ctx.stroke();
-                ctx.restore();
-            }
-
-            if (theme.isPlatinum) {
-                ctx.save();
-                makeInnerRoundedBevelPath(innerX, innerY, innerW, innerH, innerCut, innerRadius);
-                ctx.clip();
-
-                const platShine = ctx.createLinearGradient(innerX, innerY, innerX + innerW, innerY + innerH);
-                platShine.addColorStop(0.00, "rgba(255, 255, 255, 0.35)"); 
-                platShine.addColorStop(0.35, "rgba(255, 255, 255, 0.45)"); 
-                platShine.addColorStop(0.55, "rgba(255, 255, 255, 0.10)");
-                platShine.addColorStop(1.00, "rgba(255, 255, 255, 0.0)");
-
-                ctx.fillStyle = platShine;
-                ctx.fillRect(innerX, innerY, innerW, innerH);
-                ctx.restore();
-            }
-
-            // 4. カード表面のツヤ（ハイライト反射）
-            ctx.save();
-            makeRoundedBevelPath(cardX, cardY, cardW, cardH, cutSize, outerRadius);
-            ctx.clip();
-
-            const sheenGrad = ctx.createLinearGradient(cardX, cardY, cardX + cardW, cardY + cardH);
-            sheenGrad.addColorStop(0, "rgba(255, 255, 255, 0.40)"); 
-            sheenGrad.addColorStop(0.3, "rgba(255, 255, 255, 0.0)");
-            sheenGrad.addColorStop(1, "rgba(255, 255, 255, 0.0)");
-
-            ctx.fillStyle = sheenGrad;
-            ctx.fillRect(cardX, cardY, cardW, cardH);
-            ctx.restore();
-
-            // 🏷️ 2枚以上落ちているときは右下に小さな個数バッジを表示
-            const dropCount = Number(item.count || 1);
-            if (dropCount > 1) {
-                ctx.save();
-                const badgeText = `x${dropCount}`;
-                ctx.font = "bold 9px 'Segoe UI', sans-serif";
-                const textW = ctx.measureText(badgeText).width;
-                const bw = Math.max(18, textW + 8);
-                const bh = 13;
-                const bx = (cardW / 2) - bw + 2;
-                const by = (cardH / 2) - bh + 2;
-
-                ctx.fillStyle = "rgba(15, 23, 42, 0.88)";
-                ctx.strokeStyle = "rgba(251, 191, 36, 0.85)";
-                ctx.lineWidth = 1;
-                ctx.beginPath();
-                if (ctx.roundRect) {
-                    ctx.roundRect(bx, by, bw, bh, 3);
-                } else {
-                    ctx.rect(bx, by, bw, bh);
-                }
-                ctx.fill();
-                ctx.stroke();
-
-                ctx.fillStyle = "#fef08a";
-                ctx.textAlign = "center";
-                ctx.textBaseline = "middle";
-                ctx.fillText(badgeText, bx + bw / 2, by + bh / 2 + 0.5);
-                ctx.restore();
-            }
+            drawMonsterCardDrop(ctx, item, img, isImageSafe, pulse, frame);
         } else if (isPhotoDrop) {
-            // --- 📷 フィールド上の写真ドロップ（丸枠＋写真サムネイル描画） ---
-            ctx.imageSmoothingEnabled = true;
-            ctx.imageSmoothingQuality = 'high';
-
-            const circleSize = drawSize;
-            const radius = circleSize / 2;
-
-            const rawPhotoSrc = item.photo_src || item.photoSrc || '';
-            const resolvedPhotoSrc = rawPhotoSrc
-                ? (typeof normalizePhotoSrc === 'function' ? normalizePhotoSrc(rawPhotoSrc) : String(rawPhotoSrc))
-                : '';
-
-            let photoImg = null;
-            if (resolvedPhotoSrc) {
-                if (!window.photoDropImageCache) window.photoDropImageCache = {};
-                if (!window.photoDropImageCache[resolvedPhotoSrc]) {
-                    const pImg = new Image();
-                    if (!resolvedPhotoSrc.startsWith('data:') && resolvedPhotoSrc.startsWith('http')) {
-                        try {
-                            const urlObj = new URL(resolvedPhotoSrc);
-                            if (urlObj.origin === window.location.origin) {
-                                pImg.crossOrigin = 'anonymous';
-                            }
-                        } catch (_) {}
-                    }
-                    pImg.onload = () => {
-                        pImg._photoReady = true;
-                    };
-                    pImg.onerror = () => {
-                        pImg._photoError = true;
-                    };
-                    pImg.src = resolvedPhotoSrc;
-                    window.photoDropImageCache[resolvedPhotoSrc] = pImg;
-                }
-                photoImg = window.photoDropImageCache[resolvedPhotoSrc];
-            }
-
-            const hasPhotoImg = Boolean(
-                photoImg &&
-                !photoImg._photoError &&
-                photoImg.complete &&
-                typeof photoImg.naturalWidth === 'number' &&
-                photoImg.naturalWidth > 0 &&
-                typeof photoImg.naturalHeight === 'number' &&
-                photoImg.naturalHeight > 0
-            );
-
-            // ✨ 脈動する外周オーラ
-            ctx.save();
-            const outerGlow = ctx.createRadialGradient(0, 0, radius * 0.65, 0, 0, radius + 9 + pulse * 3);
-            outerGlow.addColorStop(0, `rgba(125, 211, 252, ${0.28 + pulse * 0.14})`);
-            outerGlow.addColorStop(0.65, `rgba(167, 243, 208, ${0.16 + pulse * 0.10})`);
-            outerGlow.addColorStop(1, "rgba(125, 211, 252, 0)");
-            ctx.fillStyle = outerGlow;
-            ctx.beginPath();
-            ctx.arc(0, 0, radius + 12, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.restore();
-
-            // 🪄 丸枠クリップ＋写真画像（または読込中の小さな 📷）を描画
-            ctx.save();
-            ctx.beginPath();
-            ctx.arc(0, 0, radius, 0, Math.PI * 2);
-            ctx.fillStyle = "rgba(15, 23, 42, 0.82)";
-            ctx.fill();
-            ctx.closePath();
-            ctx.clip();
-
-            if (hasPhotoImg) {
-                const natW = photoImg.naturalWidth;
-                const natH = photoImg.naturalHeight;
-                const coverScale = Math.max(circleSize / natW, circleSize / natH);
-                const imgDrawW = natW * coverScale;
-                const imgDrawH = natH * coverScale;
-                ctx.drawImage(photoImg, -imgDrawW / 2, -imgDrawH / 2, imgDrawW, imgDrawH);
-            } else {
-                // 画像読込中は丸枠の中に小さな 📷 だけを表示
-                ctx.font = `${Math.max(12, Math.round(circleSize * 0.42))}px sans-serif`;
-                ctx.textAlign = 'center';
-                ctx.textBaseline = 'middle';
-                ctx.fillStyle = '#ffffff';
-                ctx.fillText('📷', 0, 0.5);
-            }
-
-            // 💎 光沢ハイライト
-            const glossGrad = ctx.createLinearGradient(0, -radius, 0, radius * 0.55);
-            glossGrad.addColorStop(0, "rgba(255, 255, 255, 0.30)");
-            glossGrad.addColorStop(0.45, "rgba(255, 255, 255, 0.06)");
-            glossGrad.addColorStop(1, "rgba(255, 255, 255, 0)");
-            ctx.fillStyle = glossGrad;
-            ctx.fillRect(-radius, -radius, circleSize, circleSize);
-            ctx.restore();
-
-            // 🩵 丸枠リング
-            const ringGrad = ctx.createLinearGradient(-radius, -radius, radius, radius);
-            ringGrad.addColorStop(0, "#e0f2fe");
-            ringGrad.addColorStop(0.5, "#38bdf8");
-            ringGrad.addColorStop(1, "#bae6fd");
-
-            ctx.save();
-            ctx.shadowColor = `rgba(56, 189, 248, ${0.45 + pulse * 0.25})`;
-            ctx.shadowBlur = 7 + pulse * 3;
-            ctx.beginPath();
-            ctx.arc(0, 0, radius, 0, Math.PI * 2);
-            ctx.strokeStyle = ringGrad;
-            ctx.lineWidth = 2.2;
-            ctx.stroke();
-
-            ctx.shadowBlur = 0;
-            ctx.beginPath();
-            ctx.arc(0, 0, Math.max(1, radius - 2.2), 0, Math.PI * 2);
-            ctx.strokeStyle = "rgba(255, 255, 255, 0.35)";
-            ctx.lineWidth = 0.8;
-            ctx.stroke();
-            ctx.restore();
-
-            // ✨ 左上の小さなキラキラ星マーク
-            const sparkleAlpha = 0.45 + 0.55 * Math.sin((frame || 0) * 0.14 + offset);
-            const sx = -radius * 0.62;
-            const sy = -radius * 0.62;
-            const sr = 3.0 + pulse * 0.8;
-            ctx.save();
-            ctx.globalAlpha = sparkleAlpha;
-            ctx.fillStyle = "#ffffff";
-            ctx.beginPath();
-            ctx.moveTo(sx, sy - sr);
-            ctx.quadraticCurveTo(sx, sy, sx + sr, sy);
-            ctx.quadraticCurveTo(sx, sy, sx, sy + sr);
-            ctx.quadraticCurveTo(sx, sy, sx - sr, sy);
-            ctx.quadraticCurveTo(sx, sy, sx, sy - sr);
-            ctx.fill();
-            ctx.restore();
-
-            ctx.imageSmoothingEnabled = false;
-        } else if (isImageSafe) {
-            if (isAvatarItem) {
-                // --- 🟢 フィールド上のアバターアイコン（丸枠＋円弧エフェクト＋メダリオン演出） ---
-                ctx.imageSmoothingEnabled = true;
-                ctx.imageSmoothingQuality = 'high';
-
-                const circleSize = drawSize; // 既定 44px（通常 32px より大きめ）
-                const radius = circleSize / 2;
-                const cropX = Number(item.cropX ?? item.crop_x ?? 0.5);
-                const cropY = Number(item.cropY ?? item.crop_y ?? 0.6);
-                const cropScale = Number(item.cropScale ?? item.crop_scale ?? 3);
-
-                // ✨ 5x5 円弧エフェクト（Circle1_Sheet_Yellow.png）
-                const circleSheetSrc = '//imglive.net/item_assets/Circle1_Sheet_Yellow.png';
-                if (!window.itemImageCache) window.itemImageCache = {};
-                if (!window.itemImageCache[circleSheetSrc]) {
-                    const sheetImg = new Image();
-                    sheetImg.crossOrigin = "anonymous";
-                    sheetImg.src = circleSheetSrc;
-                    window.itemImageCache[circleSheetSrc] = sheetImg;
-                }
-                const circleSheetImg = window.itemImageCache[circleSheetSrc];
-
-                if (
-                    circleSheetImg &&
-                    circleSheetImg.complete &&
-                    typeof circleSheetImg.naturalWidth === 'number' &&
-                    circleSheetImg.naturalWidth > 0 &&
-                    typeof circleSheetImg.naturalHeight === 'number' &&
-                    circleSheetImg.naturalHeight > 0
-                ) {
-                    const cols = 5;
-                    const rows = 5;
-                    const totalFrames = cols * rows;
-                    item._avatarEffectTick = (item._avatarEffectTick || 0) + 1;
-
-                    // アイテムごとの初期位相オフセット（完全一致を防ぐ）
-                    const phaseOffset = Math.abs(Math.floor(Number(offset) || 0));
-                    const animFrame = (Math.floor(item._avatarEffectTick / 2) + phaseOffset) % totalFrames;
-
-                    const col = animFrame % cols;
-                    const row = Math.floor(animFrame / cols);
-                    const cellW = circleSheetImg.naturalWidth / cols;
-                    const cellH = circleSheetImg.naturalHeight / rows;
-                    const effectSize = circleSize * 1.65;
-
-                    ctx.save();
-                    ctx.rotate(-item.angle);
-                    ctx.globalCompositeOperation = 'lighter';
-                    ctx.globalAlpha = 0.78;
-                    ctx.drawImage(
-                        circleSheetImg,
-                        col * cellW,
-                        row * cellH,
-                        cellW,
-                        cellH,
-                        -effectSize / 2,
-                        -effectSize / 2,
-                        effectSize,
-                        effectSize
-                    );
-                    ctx.restore();
-                }
-
-                // ✨ 脈動する外周オーラ（特別なドロップアイテム感を演出）
-                ctx.save();
-                const outerGlow = ctx.createRadialGradient(0, 0, radius * 0.7, 0, 0, radius + 9 + pulse * 3.5);
-                outerGlow.addColorStop(0, `rgba(253, 224, 71, ${0.26 + pulse * 0.14})`);
-                outerGlow.addColorStop(0.6, `rgba(125, 211, 252, ${0.18 + pulse * 0.12})`);
-                outerGlow.addColorStop(1, "rgba(125, 211, 252, 0)");
-                ctx.fillStyle = outerGlow;
-                ctx.beginPath();
-                ctx.arc(0, 0, radius + 12, 0, Math.PI * 2);
-                ctx.fill();
-                ctx.restore();
-
-                // 🪄 背景ベース（メダリオンの内側トーン）
-                ctx.save();
-                ctx.beginPath();
-                ctx.arc(0, 0, radius, 0, Math.PI * 2);
-                ctx.fillStyle = "rgba(15, 23, 42, 0.72)";
-                ctx.fill();
-                ctx.closePath();
-                ctx.clip();
-
-                const natW = img.naturalWidth || circleSize;
-                const natH = img.naturalHeight || circleSize;
-                const imgDrawW = circleSize * cropScale;
-                const imgDrawH = circleSize * cropScale * (natH / natW);
-                const imgDrawX = -imgDrawW * cropX;
-                const imgDrawY = -imgDrawH * cropY;
-
-                ctx.drawImage(img, imgDrawX, imgDrawY, imgDrawW, imgDrawH);
-
-                // 💎 ガラス玉・エンブレム風の光沢ハイライト
-                const glossGrad = ctx.createLinearGradient(0, -radius, 0, radius * 0.55);
-                glossGrad.addColorStop(0, "rgba(255, 255, 255, 0.34)");
-                glossGrad.addColorStop(0.45, "rgba(255, 255, 255, 0.08)");
-                glossGrad.addColorStop(1, "rgba(255, 255, 255, 0)");
-                ctx.fillStyle = glossGrad;
-                ctx.fillRect(-radius, -radius, circleSize, circleSize);
-                ctx.restore();
-
-                // 🟡 豪華な丸枠リング（ゴールド〜シャンパン系のグラデーション縁取り＋内側ライン）
-                const ringGrad = ctx.createLinearGradient(-radius, -radius, radius, radius);
-                ringGrad.addColorStop(0, "#fef08a");
-                ringGrad.addColorStop(0.5, "#f59e0b");
-                ringGrad.addColorStop(1, "#fde047");
-
-                ctx.save();
-                ctx.shadowColor = `rgba(251, 191, 36, ${0.45 + pulse * 0.25})`;
-                ctx.shadowBlur = 7 + pulse * 3;
-                ctx.beginPath();
-                ctx.arc(0, 0, radius, 0, Math.PI * 2);
-                ctx.strokeStyle = ringGrad;
-                ctx.lineWidth = 2.2;
-                ctx.stroke();
-
-                // 内側の繊細なハイライトリング
-                ctx.shadowBlur = 0;
-                ctx.beginPath();
-                ctx.arc(0, 0, Math.max(1, radius - 2.2), 0, Math.PI * 2);
-                ctx.strokeStyle = "rgba(255, 255, 255, 0.35)";
-                ctx.lineWidth = 0.8;
-                ctx.stroke();
-                ctx.restore();
-
-                // ✨ 左上の小さなキラキラ星マーク（アイテム感アップ）
-                const sparkleAlpha = 0.45 + 0.55 * Math.sin((frame || 0) * 0.14 + offset);
-                const sx = -radius * 0.62;
-                const sy = -radius * 0.62;
-                const sr = 3.2 + pulse * 0.8;
-                ctx.save();
-                ctx.globalAlpha = sparkleAlpha;
-                ctx.fillStyle = "#ffffff";
-                ctx.beginPath();
-                ctx.moveTo(sx, sy - sr);
-                ctx.quadraticCurveTo(sx, sy, sx + sr, sy);
-                ctx.quadraticCurveTo(sx, sy, sx, sy + sr);
-                ctx.quadraticCurveTo(sx, sy, sx - sr, sy);
-                ctx.quadraticCurveTo(sx, sy, sx, sy - sr);
-                ctx.fill();
-                ctx.restore();
-
-                ctx.imageSmoothingEnabled = false;
-            } else {
-                // --- 通常アイテムの描画処理 ---
-                const targetHeight = drawSize;
-                const targetWidth = targetHeight * (img.naturalWidth / img.naturalHeight);
-                
-                let glowColor = null;
-                if ((item.type === 'sword' || item.type === 'shield') && 
-                    item.totalALLStats !== undefined && 
-                    item.totalFirstStats !== undefined) {
-                    
-                    const bonus = item.totalALLStats - item.totalFirstStats;
-                    
-                    if (bonus >= 30) {
-                        glowColor = "#ff0000"; 
-                    } else if (bonus >= 25) {
-                        glowColor = "#00ff00"; 
-                    } else if (bonus >= 20) {
-                        glowColor = "#ffff00"; 
-                    } else if (bonus >= 15) {
-                        glowColor = "#ff00ff"; 
-                    } else if (bonus >= 10) {
-                        glowColor = "#00ccff"; 
-                    }
-                }
-
-                ctx.imageSmoothingEnabled = true;
-
-                if (glowColor) {
-                    ctx.save();
-                    ctx.shadowBlur = 20 + pulse * 5; 
-                    ctx.shadowColor = glowColor;
-                    ctx.shadowOffsetX = 0;
-                    ctx.shadowOffsetY = 0;
-                    ctx.drawImage(img, -targetWidth / 2, -targetHeight / 2, targetWidth, targetHeight);
-                    
-                    ctx.shadowBlur = 5;
-                    ctx.drawImage(img, -targetWidth / 2, -targetHeight / 2, targetWidth, targetHeight);
-                    ctx.restore();
-                } else {
-                    ctx.save();
-                    ctx.shadowBlur = 8 + pulse * 4;
-                    ctx.shadowColor = "rgba(254, 240, 138, 0.55)";
-                    ctx.shadowOffsetX = 0;
-                    ctx.shadowOffsetY = 0;
-                    ctx.drawImage(img, -targetWidth / 2, -targetHeight / 2, targetWidth, targetHeight);
-                    ctx.restore();
-                }
-
-                ctx.imageSmoothingEnabled = false;
-            }
-
-            // 🏷️ 2個以上落ちているときは右下に小さな個数バッジを表示
-            const dropCount = Number(item.count || 1);
-            if (dropCount > 1) {
-                ctx.save();
-                const badgeText = `x${dropCount}`;
-                ctx.font = "bold 9px 'Segoe UI', sans-serif";
-                const textW = ctx.measureText(badgeText).width;
-                const bw = Math.max(18, textW + 8);
-                const bh = 13;
-                const bx = halfSize - bw + 2;
-                const by = halfSize - bh + 2;
-
-                ctx.fillStyle = "rgba(15, 23, 42, 0.88)";
-                ctx.strokeStyle = "rgba(251, 191, 36, 0.85)";
-                ctx.lineWidth = 1;
-                ctx.beginPath();
-                if (ctx.roundRect) {
-                    ctx.roundRect(bx, by, bw, bh, 3);
-                } else {
-                    ctx.rect(bx, by, bw, bh);
-                }
-                ctx.fill();
-                ctx.stroke();
-
-                ctx.fillStyle = "#fef08a";
-                ctx.textAlign = "center";
-                ctx.textBaseline = "middle";
-                ctx.fillText(badgeText, bx + bw / 2, by + bh / 2 + 0.5);
-                ctx.restore();
-            }
+            drawPhotoDropItem(ctx, item, drawSize, pulse, offset, frame);
         } else {
-            // 💡 フォールバック（黄色い四角）
-            if (item.type && (item.type.toLowerCase().includes('monster') || item.type === 'monster_card' || item.cardId)) {
-                console.warn(`⚠️ [Item Fallback Debug] アイテム '${item.type}' (名前: ${item.name}) が黄色い四角で描画されました。`, {
-                    configExists: !!rawConfig,
-                    configSrc: config.src,
-                    imgExists: !!img,
-                    imgComplete: img ? img.complete : 'N/A',
-                    imgSrc: img ? img.src : 'N/A',
-                    naturalWidth: img ? img.naturalWidth : 'N/A',
-                    naturalHeight: img ? img.naturalHeight : 'N/A'
-                });
-            }
-
-            ctx.fillStyle = "#ffd700";
-            ctx.fillRect(-8, -8, 16, 16);
+            drawAvatarOrStandardDrop(ctx, item, img, isImageSafe, isAvatarItem, drawSize, halfSize, pulse, offset, frame, rawConfig, config);
         }
 
         ctx.restore();
@@ -16257,15 +16641,38 @@ window.addEventListener('mousedown', (event) => {
                 return;
             }
 
-            // アイテムの装備品判定
+            // アイテムの装備品判定（指輪 30005 / ring / ring_emerald も装備扱い）
+            const rawItemId = Number(item.item_id ?? item.itemId ?? item.id ?? 0);
             const itemName = (item.name || "").toLowerCase();
             const itemType = (item.type || "").toLowerCase();
-            const isEquipment = itemType === 'sword' || itemType === 'shield' ||
-                               itemName.includes('剣') || itemName.includes('盾') ||
-                               itemName.includes('sword') || itemName.includes('shield');
+            const itemCat = (item.category || item.item_type || "").toLowerCase();
+
+            const isRing = (
+                rawItemId === 30005 ||
+                itemType === 'ring' ||
+                itemType === 'ring_emerald' ||
+                itemType.startsWith('ring_') ||
+                itemCat === 'ring' ||
+                itemName.includes('ring') ||
+                itemName.includes('指輪')
+            );
+
+            const isEquipment = (
+                isRing ||
+                rawItemId === 101 ||
+                rawItemId === 102 ||
+                itemType === 'sword' ||
+                itemType === 'shield' ||
+                itemCat === 'sword' ||
+                itemCat === 'shield' ||
+                itemName.includes('剣') ||
+                itemName.includes('盾') ||
+                itemName.includes('sword') ||
+                itemName.includes('shield')
+            );
 
             if (isEquipment) {
-                console.log(`[Equip] スロット ${clickedSlotIndex} の装備品を脱着します: ${itemName}`);
+                console.log(`[Equip] スロット ${clickedSlotIndex} の装備品を脱着します: ${item.name || item.type || itemName}`);
                 socket.emit('equipItem', { slotIndex: clickedSlotIndex });
             } else {
                 const targetItemName = item.name || item.type || "";
@@ -16383,7 +16790,7 @@ window.addEventListener('mousedown', (event) => {
                 return;
             }
         }
-        } else if (hasGrabbedItem) {
+    } else if (hasGrabbedItem) {
         const item = (typeof hero !== 'undefined' && hero && hero.inventory) ? hero.inventory[selectedSlotIndex] : null;
         console.log(`🗑️ [${invDbgNow()}][INV_DBG][11_OUTSIDE_CANVAS_DROP] canvas外クリックでドロップ判定`, {
             selectedSlotIndex, item, hasOpenDropForm: typeof openDropForm === 'function'
@@ -17237,20 +17644,30 @@ function drawEquipmentWindow() {
     }
 
     const heroEquips = (typeof hero !== 'undefined' && hero && hero.equipment) ? hero.equipment : {};
+    const heroInvList = (typeof hero !== 'undefined' && hero && Array.isArray(hero.inventory)) ? hero.inventory : [];
     const hitAreas = [];
 
     // ホバーされた未装備スロットのテキストを保持
     let hoveredSlotName = null;
     let hoveredTooltipSlot = null;
 
+    // 指輪アイテム判定ヘルパー（30005 / ring / ring_emerald / category: 'ring'）
+    const isRingItemObj = (obj) => {
+        if (!obj || typeof obj !== 'object') return false;
+        const idNum = Number(obj.item_id ?? obj.itemId ?? obj.id ?? 0);
+        const tStr = String(obj.type || obj.name || '').toLowerCase();
+        const cStr = String(obj.category || obj.slotType || obj.item_type || '').toLowerCase();
+        return idNum === 30005 || tStr === 'ring' || tStr === 'ring_emerald' || tStr.startsWith('ring_') || cStr === 'ring';
+    };
+
+    const equippedRingInv = heroInvList.find(inv => inv && (inv.isEquipped || inv.equipped) && isRingItemObj(inv)) || null;
+
     // 現在装備中のアバターアイテムをインベントリから探すヘルパー
-    const equippedAvatarInv = (typeof hero !== 'undefined' && hero && Array.isArray(hero.inventory))
-        ? hero.inventory.find(inv => {
-            if (!inv || !inv.isEquipped) return false;
-            const k = String(inv.name || inv.type || inv.avatar_key || '').toLowerCase();
-            return k.startsWith('avatar_');
-        })
-        : null;
+    const equippedAvatarInv = heroInvList.find(inv => {
+        if (!inv || !inv.isEquipped) return false;
+        const k = String(inv.name || inv.type || inv.avatar_key || '').toLowerCase();
+        return k.startsWith('avatar_');
+    }) || null;
 
     const equippedAvatarKey = equippedAvatarInv
         ? (equippedAvatarInv.name || equippedAvatarInv.type || equippedAvatarInv.avatar_key)
@@ -17259,6 +17676,8 @@ function drawEquipmentWindow() {
     slotsList.forEach(slot => {
         const { x, y, type, label, name } = slot;
         const isAvatarSlot = (type === 'avatar') || (label === 'あ');
+        const typeLower = String(type || '').toLowerCase();
+        const isRingSlot = (typeLower === 'ring' || typeLower.startsWith('ring_') || typeLower.startsWith('ring') || String(label || '').includes('指'));
 
         targetCtx.fillStyle = "rgba(20, 27, 40, 0.7)";
         targetCtx.strokeStyle = "rgba(255, 255, 255, 0.2)";
@@ -17268,11 +17687,44 @@ function drawEquipmentWindow() {
                         mouseX >= win.x + x && mouseX <= win.x + x + slotSize &&
                         mouseY >= win.y + y && mouseY <= win.y + y + slotSize;
 
-        const rawEquipSlotVal = heroEquips[type];
+        const rawEquipSlotVal =
+            heroEquips[type] ??
+            (isRingSlot ? (heroEquips.ring ?? heroEquips.ring1 ?? heroEquips.ring_emerald ?? null) : null);
+
         const equipKeyFromObj = (rawEquipSlotVal && typeof rawEquipSlotVal === 'object')
             ? (rawEquipSlotVal.type || rawEquipSlotVal.name || rawEquipSlotVal.item_id || rawEquipSlotVal.id || type)
             : rawEquipSlotVal;
-        const displayTarget = isAvatarSlot ? equippedAvatarKey : equipKeyFromObj;
+
+        const fallbackRingKey = isRingSlot && equippedRingInv
+            ? (equippedRingInv.type || equippedRingInv.name || equippedRingInv.item_id || equippedRingInv.id || 'ring_emerald')
+            : null;
+
+        const displayTarget = isAvatarSlot ? equippedAvatarKey : (equipKeyFromObj || fallbackRingKey);
+
+        let equippedItemData = null;
+        if (isAvatarSlot) {
+            equippedItemData = equippedAvatarInv || null;
+        } else if (displayTarget) {
+            const matchedInv = heroInvList.find(inv => {
+                if (!inv || !(inv.isEquipped || inv.equipped)) return false;
+                if (isRingSlot && isRingItemObj(inv)) return true;
+                return (
+                    inv.type === displayTarget ||
+                    inv.name === displayTarget ||
+                    String(inv.item_id ?? inv.id ?? '') === String(displayTarget) ||
+                    inv.slotType === type
+                );
+            });
+            if (matchedInv && rawEquipSlotVal && typeof rawEquipSlotVal === 'object') {
+                equippedItemData = Object.assign({}, matchedInv, rawEquipSlotVal);
+            } else if (matchedInv) {
+                equippedItemData = matchedInv;
+            } else if (rawEquipSlotVal && typeof rawEquipSlotVal === 'object') {
+                equippedItemData = rawEquipSlotVal;
+            } else if (isRingSlot && equippedRingInv) {
+                equippedItemData = equippedRingInv;
+            }
+        }
 
         if (isHover) {
             targetCtx.fillStyle = "rgba(255, 255, 255, 0.15)";
@@ -17289,6 +17741,8 @@ function drawEquipmentWindow() {
                     description: invData.description || (typeof itemDescriptions !== 'undefined' && (itemDescriptions[displayTarget] || itemDescriptions[invData.type])) || "アバター",
                     isCircleIcon: true
                 };
+            } else if (equippedItemData && displayTarget) {
+                hoveredTooltipSlot = equippedItemData;
             } else if (!displayTarget) {
                 hoveredSlotName = name;
             }
@@ -17311,24 +17765,6 @@ function drawEquipmentWindow() {
             targetCtx.textBaseline = "middle";
             targetCtx.fillText(label, x + slotSize / 2, y + slotSize / 2);
         } else {
-            let equippedItemData = null;
-            if (isAvatarSlot) {
-                equippedItemData = equippedAvatarInv || null;
-            } else if (typeof hero !== 'undefined' && hero && hero.inventory && Array.isArray(hero.inventory)) {
-                const matchedInv = hero.inventory.find(inv =>
-                    inv && (inv.isEquipped || inv.equipped) && (inv.type === displayTarget || inv.slotType === type)
-                );
-                if (matchedInv && rawEquipSlotVal && typeof rawEquipSlotVal === 'object') {
-                    equippedItemData = Object.assign({}, matchedInv, rawEquipSlotVal);
-                } else if (matchedInv) {
-                    equippedItemData = matchedInv;
-                } else if (rawEquipSlotVal && typeof rawEquipSlotVal === 'object') {
-                    equippedItemData = rawEquipSlotVal;
-                }
-            } else if (rawEquipSlotVal && typeof rawEquipSlotVal === 'object') {
-                equippedItemData = rawEquipSlotVal;
-            }
-
             const imgKey = (equippedItemData && (equippedItemData.type || equippedItemData.imageName)) || displayTarget;
             let img = (typeof itemImages !== 'undefined') ? (itemImages[imgKey] || itemImages[displayTarget]) : null;
             if (!img && typeof sprites !== 'undefined' && sprites.items && (sprites.items[imgKey] || sprites.items[displayTarget])) {
@@ -17414,38 +17850,85 @@ function drawEquipmentWindow() {
 
     targetCtx.restore(); // 一度ウィンドウ内の平行移動を解除
 
-    // 3. マウスカーソル追尾型ポップアップの描画
+    // 3. #tooltip-layer 側へのツールチップ情報受け渡しと描画
+    const tooltipCanvas = (typeof document !== 'undefined') ? document.getElementById('tooltip-layer') : null;
+    const tipCtx = tooltipCanvas ? tooltipCanvas.getContext('2d') : (typeof tCtx !== 'undefined' ? tCtx : null);
+
     if (hoveredTooltipSlot && typeof drawItemTooltip === 'function' && typeof mouseX !== 'undefined' && typeof mouseY !== 'undefined') {
-        drawItemTooltip(targetCtx, hoveredTooltipSlot, mouseX, mouseY, (typeof hero !== 'undefined' ? hero : null));
-    } else if (hoveredSlotName && typeof mouseX !== 'undefined' && typeof mouseY !== 'undefined') {
-        targetCtx.save();
-        targetCtx.font = "11px 'Segoe UI', sans-serif";
-        const textMetrics = targetCtx.measureText(hoveredSlotName);
-        const boxW = textMetrics.width + 12;
-        const boxH = 20;
+        window.currentHoverSlot = hoveredTooltipSlot;
+        window.hoveredItemForTooltip = hoveredTooltipSlot;
 
-        const boxX = mouseX + 12;
-        const boxY = mouseY + 12;
+        if (tooltipCanvas && tipCtx) {
+            const rect = tooltipCanvas.getBoundingClientRect();
+            const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) ? window.devicePixelRatio : 1;
+            const targetW = Math.max(1, Math.round((rect.width || (typeof window !== 'undefined' ? window.innerWidth : 800)) * dpr));
+            const targetH = Math.max(1, Math.round((rect.height || (typeof window !== 'undefined' ? window.innerHeight : 600)) * dpr));
 
-        targetCtx.fillStyle = "rgba(12, 17, 28, 0.92)";
-        targetCtx.strokeStyle = "rgba(255, 255, 255, 0.25)";
-        targetCtx.lineWidth = 1;
+            if (tooltipCanvas.width !== targetW || tooltipCanvas.height !== targetH) {
+                tooltipCanvas.width = targetW;
+                tooltipCanvas.height = targetH;
+            }
 
-        if (targetCtx.roundRect) {
-            targetCtx.beginPath();
-            targetCtx.roundRect(boxX, boxY, boxW, boxH, 4);
-            targetCtx.fill();
-            targetCtx.stroke();
-        } else {
-            targetCtx.fillRect(boxX, boxY, boxW, boxH);
-            targetCtx.strokeRect(boxX, boxY, boxW, boxH);
+            const scaleX = targetW / (rect.width || targetW);
+            const scaleY = targetH / (rect.height || targetH);
+            const tipX = (((typeof window.rawMouseX === 'number' ? window.rawMouseX : mouseX) - (rect.left || 0)) * scaleX);
+            const tipY = (((typeof window.rawMouseY === 'number' ? window.rawMouseY : mouseY) - (rect.top || 0)) * scaleY);
+
+            tipCtx.save();
+            tipCtx.setTransform(1, 0, 0, 1, 0, 0);
+            tipCtx.clearRect(0, 0, tooltipCanvas.width, tooltipCanvas.height);
+			// 停止(2026-12-16)
+            //drawItemTooltip(tipCtx, hoveredTooltipSlot, tipX, tipY, (typeof hero !== 'undefined' ? hero : null));
+            tipCtx.restore();
+        }
+    } else {
+        if (window.currentHoverSlot && window.currentHoverSlot._fromEquipWindow) {
+            window.currentHoverSlot = null;
+        }
+        if (window.hoveredItemForTooltip && window.hoveredItemForTooltip._fromEquipWindow) {
+            window.hoveredItemForTooltip = null;
+        }
+        if (tooltipCanvas && tipCtx) {
+            tipCtx.save();
+            tipCtx.setTransform(1, 0, 0, 1, 0, 0);
+            tipCtx.clearRect(0, 0, tooltipCanvas.width, tooltipCanvas.height);
+            tipCtx.restore();
         }
 
-        targetCtx.fillStyle = "#f8fafc";
-        targetCtx.textAlign = "center";
-        targetCtx.textBaseline = "middle";
-        targetCtx.fillText(hoveredSlotName, boxX + boxW / 2, boxY + boxH / 2);
-        targetCtx.restore();
+        if (hoveredSlotName && typeof mouseX !== 'undefined' && typeof mouseY !== 'undefined') {
+            targetCtx.save();
+            targetCtx.font = "11px 'Segoe UI', sans-serif";
+            const textMetrics = targetCtx.measureText(hoveredSlotName);
+            const boxW = textMetrics.width + 12;
+            const boxH = 20;
+
+            const boxX = mouseX + 12;
+            const boxY = mouseY + 12;
+
+            targetCtx.fillStyle = "rgba(12, 17, 28, 0.92)";
+            targetCtx.strokeStyle = "rgba(255, 255, 255, 0.25)";
+            targetCtx.lineWidth = 1;
+
+            if (targetCtx.roundRect) {
+                targetCtx.beginPath();
+                targetCtx.roundRect(boxX, boxY, boxW, boxH, 4);
+                targetCtx.fill();
+                targetCtx.stroke();
+            } else {
+                targetCtx.fillRect(boxX, boxY, boxW, boxH);
+                targetCtx.strokeRect(boxX, boxY, boxW, boxH);
+            }
+
+            targetCtx.fillStyle = "#f8fafc";
+            targetCtx.textAlign = "center";
+            targetCtx.textBaseline = "middle";
+            targetCtx.fillText(hoveredSlotName, boxX + boxW / 2, boxY + boxH / 2);
+            targetCtx.restore();
+        }
+    }
+
+    if (hoveredTooltipSlot) {
+        hoveredTooltipSlot._fromEquipWindow = true;
     }
 
     win.slotHitAreas = hitAreas;
@@ -21229,6 +21712,22 @@ canvas.addEventListener('mousemove', (e) => {
     const equipWin = gameWindows["equipment"];
     let isOverEquipItem = false;
 
+    const isRingItemForCursor = (obj) => {
+        if (!obj || typeof obj !== 'object') return false;
+        const idNum = Number(obj.item_id ?? obj.itemId ?? obj.id ?? 0);
+        const tStr = String(obj.type || obj.name || '').toLowerCase();
+        const cStr = String(obj.category || obj.slotType || obj.item_type || '').toLowerCase();
+        return (
+            idNum === 30005 ||
+            tStr === 'ring' ||
+            tStr === 'ring_emerald' ||
+            tStr.startsWith('ring_') ||
+            cStr === 'ring' ||
+            tStr.includes('ring') ||
+            tStr.includes('指輪')
+        );
+    };
+
     if (equipWin && equipWin.isOpen) {
         if (mouseX >= equipWin.x && mouseX <= equipWin.x + equipWin.w &&
             mouseY >= equipWin.y && mouseY <= equipWin.y + equipWin.h) {
@@ -21250,13 +21749,32 @@ canvas.addEventListener('mousemove', (e) => {
                         mouseY >= slotArea.y && mouseY <= slotArea.y + slotArea.h) {
 
                         const heroEquips = (hero && hero.equipment) ? hero.equipment : {};
+                        const invArray = (hero && Array.isArray(hero.inventory)) ? hero.inventory : [];
+                        const slotTypeStr = String(slotArea.slotType || '');
+                        const slotTypeLower = slotTypeStr.toLowerCase();
                         const isAvatarSlot = (slotArea.slotType === 'avatar');
-                        const itemType = isAvatarSlot
-                            ? ((hero && (hero.equippedAvatar || hero.avatarKey)) ||
-                               (hero && Array.isArray(hero.inventory)
-                                   ? hero.inventory.find(inv => inv && inv.isEquipped && String(inv.name || inv.type || inv.avatar_key || '').toLowerCase().startsWith('avatar_'))
-                                   : null))
-                            : heroEquips[slotArea.slotType];
+                        const isRingSlot = Boolean(
+                            slotArea.isRingSlot ||
+                            slotTypeLower === 'ring' ||
+                            slotTypeLower.startsWith('ring_') ||
+                            slotTypeLower.startsWith('ring')
+                        );
+
+                        let itemType = null;
+                        if (isAvatarSlot) {
+                            itemType = ((hero && (hero.equippedAvatar || hero.avatarKey)) ||
+                                invArray.find(inv => inv && inv.isEquipped && String(inv.name || inv.type || inv.avatar_key || '').toLowerCase().startsWith('avatar_')));
+                        } else if (isRingSlot) {
+                            const equippedRingInv = invArray.find(inv => inv && (inv.isEquipped || inv.equipped) && isRingItemForCursor(inv));
+                            itemType = heroEquips[slotArea.slotType] ??
+                                heroEquips.ring ??
+                                heroEquips.ring1 ??
+                                heroEquips.ring_emerald ??
+                                equippedRingInv ??
+                                null;
+                        } else {
+                            itemType = heroEquips[slotArea.slotType] ?? null;
+                        }
 
                         if (itemType) {
                             isOverEquipItem = true;
@@ -21442,7 +21960,6 @@ canvas.addEventListener('mousemove', (e) => {
         canvas.style.cursor = "grabbing";
     }
 });
-
 
 // 既存の怪しい設定を上書きして固定する
 window.tCanvas = document.getElementById('tooltip-layer');
@@ -22069,81 +22586,184 @@ canvas.addEventListener('click', (event) => {
             drawnIndex++;
         }
     }
-	
-	// ------------------------------------------------------------
-// 2.5. 装備ウィンドウが開いている場合の判定
-// ------------------------------------------------------------
-const equipWin = (typeof gameWindows !== 'undefined') ? gameWindows["equipment"] : null;
-let equipSlotType = '';
 
-if (targetIndex === -1 && equipWin && equipWin.isOpen && Array.isArray(equipWin.slotHitAreas)) {
-    const hitArea = equipWin.slotHitAreas.find(area =>
-        clickX >= area.x &&
-        clickX <= area.x + area.w &&
-        clickY >= area.y &&
-        clickY <= area.y + area.h
-    );
+        // ------------------------------------------------------------
+    // 2.5. 装備ウィンドウが開いている場合の判定
+    // ------------------------------------------------------------
+    const equipWin = (typeof gameWindows !== 'undefined') ? gameWindows["equipment"] : null;
+    let equipSlotType = '';
 
-    if (hitArea && hitArea.slotType) {
-        equipSlotType = String(hitArea.slotType);
-        clickedWindowType = 'equipment_window';
-        const slotIndexMap = { weapon: 100, sword: 100, shield: 101, cape: 102, avatar: 103 };
-        targetIndex = slotIndexMap[equipSlotType] !== undefined ? slotIndexMap[equipSlotType] : 200;
-        console.log('🖱️ [EQ-HIT] スロットヒット:', { clickX, clickY, hitArea, targetIndex });
+    const isRingLikeItem = (obj) => {
+        if (!obj || typeof obj !== 'object') return false;
+        const idNum = Number(obj.item_id ?? obj.itemId ?? obj.id ?? 0);
+        const tStr = String(obj.type || obj.name || '').toLowerCase();
+        const cStr = String(obj.category || obj.slotType || obj.item_type || '').toLowerCase();
+        return (
+            idNum === 30005 ||
+            tStr === 'ring' ||
+            tStr === 'ring_emerald' ||
+            tStr.startsWith('ring_') ||
+            cStr === 'ring' ||
+            tStr.includes('ring') ||
+            tStr.includes('指輪')
+        );
+    };
 
-        // 🌟 分離したドロップ判定を呼び出し（対象アイテムをドロップした場合はここで終了）
-        if (handleEquipSlotDropTest(equipSlotType, targetIndex)) {
-            return;
-        }
+    if (targetIndex === -1 && equipWin && equipWin.isOpen && Array.isArray(equipWin.slotHitAreas)) {
+        const hitArea = equipWin.slotHitAreas.find(area =>
+            clickX >= area.x &&
+            clickX <= area.x + area.w &&
+            clickY >= area.y &&
+            clickY <= area.y + area.h
+        );
 
-        window._pendingGrabbedSlotIndex = -1;
+        if (hitArea && hitArea.slotType) {
+            equipSlotType = String(hitArea.slotType);
+            clickedWindowType = 'equipment_window';
 
-        // 🌟 装備中アイテムを掴みホバー切り替え（同じスロット再クリックで解除）
-        const slotKey = `${equipSlotType}_${targetIndex}`;
-        const heroEquips = (typeof hero !== 'undefined' && hero && hero.equipment) ? hero.equipment : {};
-        const isAvatarSlot = (equipSlotType === 'avatar');
+            const equipSlotLower = equipSlotType.toLowerCase();
+            const isRingSlotClick = Boolean(
+                hitArea.isRingSlot ||
+                equipSlotLower === 'ring' ||
+                equipSlotLower.startsWith('ring_') ||
+                equipSlotLower.startsWith('ring')
+            );
+            const isWeaponSlotClick = (
+                equipSlotLower === 'weapon' ||
+                equipSlotLower === 'sword' ||
+                equipSlotLower.includes('sword') ||
+                equipSlotLower.includes('weapon')
+            );
+            const isShieldSlotClick = (
+                equipSlotLower === 'shield' ||
+                equipSlotLower.includes('shield')
+            );
 
-        const equippedAvatarInv = (typeof hero !== 'undefined' && hero && Array.isArray(hero.inventory))
-            ? hero.inventory.find(inv => {
-                if (!inv || !inv.isEquipped) return false;
+            const slotIndexMap = {
+                weapon: 100,
+                sword: 100,
+                shield: 101,
+                cape: 102,
+                avatar: 103,
+                ring: 104,
+                ring1: 104,
+                ring_emerald: 104
+            };
+            targetIndex = isRingSlotClick
+                ? 104
+                : (slotIndexMap[equipSlotType] !== undefined ? slotIndexMap[equipSlotType] : 200);
+            console.log('🖱️ [EQ-HIT] スロットヒット:', { clickX, clickY, hitArea, targetIndex });
+
+            // 🌟 分離したドロップ判定を呼び出し（対象アイテムをドロップした場合はここで終了）
+            if (handleEquipSlotDropTest(equipSlotType, targetIndex)) {
+                return;
+            }
+
+            window._pendingGrabbedSlotIndex = -1;
+
+            // 🌟 装備中アイテムを掴みホバー切り替え（同じスロット再クリックで解除）
+            const slotKey = `${equipSlotType}_${targetIndex}`;
+            const heroEquips = (typeof hero !== 'undefined' && hero && hero.equipment) ? hero.equipment : {};
+            const heroInvList = (typeof hero !== 'undefined' && hero && Array.isArray(hero.inventory)) ? hero.inventory : [];
+            const isAvatarSlot = (equipSlotType === 'avatar');
+            const isEquippedItem = (inv) => Boolean(inv && (inv.isEquipped || inv.equipped));
+
+            const equippedAvatarInv = heroInvList.find(inv => {
+                if (!isEquippedItem(inv)) return false;
                 const k = String(inv.name || inv.type || inv.avatar_key || '').toLowerCase();
                 return k.startsWith('avatar_');
-            })
-            : null;
+            }) || null;
 
-        const equippedAvatarKey = equippedAvatarInv
-            ? (equippedAvatarInv.name || equippedAvatarInv.type || equippedAvatarInv.avatar_key)
-            : (typeof hero !== 'undefined' && hero && (hero.equippedAvatar || hero.avatarKey) ? (hero.equippedAvatar || hero.avatarKey) : null);
+            const equippedAvatarKey = equippedAvatarInv
+                ? (equippedAvatarInv.name || equippedAvatarInv.type || equippedAvatarInv.avatar_key)
+                : (typeof hero !== 'undefined' && hero && (hero.equippedAvatar || hero.avatarKey) ? (hero.equippedAvatar || hero.avatarKey) : null);
 
-        const displayTarget = isAvatarSlot ? equippedAvatarKey : heroEquips[equipSlotType];
-
-        if (window._grabbedEquipHover && window._grabbedEquipHover.slotKey === slotKey) {
-            window._grabbedEquipHover = null;
-            canvas.style.cursor = "grab";
-        } else if (displayTarget) {
-            const invMatch = (typeof hero !== 'undefined' && hero && Array.isArray(hero.inventory))
-                ? (isAvatarSlot
-                    ? equippedAvatarInv
-                    : hero.inventory.find(inv => inv && inv.isEquipped && (inv.type === displayTarget || inv.slotType === equipSlotType)))
+            const equippedRingInv = isRingSlotClick
+                ? (heroInvList.find(inv => isEquippedItem(inv) && isRingLikeItem(inv)) || null)
                 : null;
 
-            window._grabbedEquipHover = {
-                slotKey,
-                data: {
-                    ...(invMatch || {}),
-                    type: (invMatch && invMatch.type) || displayTarget,
-                    item_id: (invMatch && (invMatch.item_id || invMatch.itemId || invMatch.id)) || displayTarget,
-                    name: (invMatch && (invMatch.displayName || invMatch.display_name || invMatch.name || invMatch.label)) || displayTarget,
-                    isCircleIcon: isAvatarSlot ? true : Boolean(invMatch && invMatch.isCircleIcon)
-                }
-            };
-            canvas.style.cursor = "grabbing";
-        } else {
-            window._grabbedEquipHover = null;
-            canvas.style.cursor = "pointer";
+            const equippedWeaponInv = isWeaponSlotClick
+                ? (heroInvList.find(inv => {
+                    if (!isEquippedItem(inv)) return false;
+                    const st = String(inv.slotType || '').toLowerCase();
+                    const tp = String(inv.type || '').toLowerCase();
+                    const nm = String(inv.name || '').toLowerCase();
+                    return st === 'weapon' || st === 'sword' || tp.includes('sword') || tp.includes('weapon') || nm.includes('剣') || nm.includes('ソード');
+                }) || null)
+                : null;
+
+            const equippedShieldInv = isShieldSlotClick
+                ? (heroInvList.find(inv => {
+                    if (!isEquippedItem(inv)) return false;
+                    const st = String(inv.slotType || '').toLowerCase();
+                    const tp = String(inv.type || '').toLowerCase();
+                    const nm = String(inv.name || '').toLowerCase();
+                    return st === 'shield' || tp.includes('shield') || nm.includes('盾') || nm.includes('シールド');
+                }) || null)
+                : null;
+
+            const rawSlotEquip = heroEquips[equipSlotType]
+                ?? (isWeaponSlotClick ? (heroEquips.weapon ?? heroEquips.sword ?? null) : null)
+                ?? (isShieldSlotClick ? (heroEquips.shield ?? null) : null);
+
+            const slotEquipKey = (rawSlotEquip && typeof rawSlotEquip === 'object')
+                ? (rawSlotEquip.type || rawSlotEquip.name || rawSlotEquip.item_id || rawSlotEquip.id || null)
+                : rawSlotEquip;
+
+            const fallbackEquipObj = equippedWeaponInv || equippedShieldInv || null;
+            const fallbackEquipKey = fallbackEquipObj
+                ? (fallbackEquipObj.type || fallbackEquipObj.name || fallbackEquipObj.item_id || fallbackEquipObj.id || null)
+                : null;
+
+            const displayTarget = isAvatarSlot
+                ? equippedAvatarKey
+                : (
+                    slotEquipKey ??
+                    fallbackEquipKey ??
+                    (isRingSlotClick
+                        ? (heroEquips.ring ?? heroEquips.ring1 ?? heroEquips.ring_emerald ?? (equippedRingInv ? (equippedRingInv.type || equippedRingInv.name || 'ring_emerald') : null))
+                        : null)
+                );
+
+            if (window._grabbedEquipHover && window._grabbedEquipHover.slotKey === slotKey) {
+                window._grabbedEquipHover = null;
+                canvas.style.cursor = "grab";
+            } else if (displayTarget) {
+                const invMatch = isAvatarSlot
+                    ? equippedAvatarInv
+                    : (
+                        heroInvList.find(inv => {
+                            if (!isEquippedItem(inv)) return false;
+                            if (isRingSlotClick && isRingLikeItem(inv)) return true;
+                            if (isWeaponSlotClick && inv === equippedWeaponInv) return true;
+                            if (isShieldSlotClick && inv === equippedShieldInv) return true;
+                            const targetStr = String(displayTarget).toLowerCase();
+                            return (
+                                String(inv.type || '').toLowerCase() === targetStr ||
+                                String(inv.name || '').toLowerCase() === targetStr ||
+                                String(inv.item_id ?? inv.id ?? '').toLowerCase() === targetStr ||
+                                String(inv.slotType || '').toLowerCase() === equipSlotLower
+                            );
+                        }) || (rawSlotEquip && typeof rawSlotEquip === 'object' ? rawSlotEquip : fallbackEquipObj)
+                    );
+
+                window._grabbedEquipHover = {
+                    slotKey,
+                    data: {
+                        ...(invMatch || {}),
+                        type: (invMatch && invMatch.type) || displayTarget,
+                        item_id: (invMatch && (invMatch.item_id || invMatch.itemId || invMatch.id)) || displayTarget,
+                        name: (invMatch && (invMatch.displayName || invMatch.display_name || invMatch.name || invMatch.label)) || displayTarget,
+                        isCircleIcon: isAvatarSlot ? true : Boolean(invMatch && invMatch.isCircleIcon)
+                    }
+                };
+                canvas.style.cursor = "grabbing";
+            } else {
+                window._grabbedEquipHover = null;
+                canvas.style.cursor = "pointer";
+            }
         }
     }
-}
 
     // ------------------------------------------------------------
     // 3. ダブルクリックの実行判定 (共通ロジック)
@@ -22156,7 +22776,7 @@ if (targetIndex === -1 && equipWin && equipWin.isOpen && Array.isArray(equipWin.
         if (lastClickIndex === targetIndex && lastClickWindow === clickedWindowType && timeDiff < 400 && timeDiff > 50) {
             console.log(`[Doubleclick] (${clickedWindowType}) スロット ${targetIndex} のダブルクリックを検知！`);
 
-			if (clickedWindowType === 'equipment_window') {
+            if (clickedWindowType === 'equipment_window') {
                 console.log('🔍 [EQ-DEBUG] equipSlotType:', equipSlotType);
                 console.log('🔍 [EQ-DEBUG] hero.equipment:', typeof hero !== 'undefined' ? hero?.equipment : 'hero undefined');
 
@@ -22175,17 +22795,64 @@ if (targetIndex === -1 && equipWin && equipWin.isOpen && Array.isArray(equipWin.
                     }))
                 );
 
-                const equippedRef = (typeof hero !== 'undefined' && hero && hero.equipment)
-                    ? hero.equipment[equipSlotType]
-                    : null;
+                const target = String(equipSlotType || '').toLowerCase();
+                const isAvatarSlot = (target === 'avatar');
+                const isRingSlot = (target === 'ring' || target.startsWith('ring_') || target.startsWith('ring'));
+                const heroEquips = (typeof hero !== 'undefined' && hero && hero.equipment)
+                    ? hero.equipment
+                    : {};
+                const equippedRef =
+                    heroEquips[equipSlotType] ??
+                    (isRingSlot ? (heroEquips.ring ?? heroEquips.ring1 ?? heroEquips.ring_emerald ?? null) : null);
 
                 const invIndex = invList.findIndex(inv => {
                     if (!inv) return false;
-                    const target = String(equipSlotType || '').toLowerCase();
                     const invSlotType = String(inv.slotType || '').toLowerCase();
                     const invType = String(inv.type || '').toLowerCase();
                     const invName = String(inv.name || '').toLowerCase();
-                    const invId = String(inv.id || inv.item_id || '').toLowerCase();
+                    const invCat = String(inv.category || inv.item_type || '').toLowerCase();
+                    const invAvatarKey = String(inv.avatar_key || inv.avatarKey || '').toLowerCase();
+                    const invId = String(inv.id || inv.item_id || inv.itemId || '').toLowerCase();
+                    const invIdNum = Number(inv.item_id ?? inv.itemId ?? inv.id ?? 0);
+
+                    if (isAvatarSlot) {
+                        const isAvatarItem =
+                            Boolean(inv.isCircleIcon) ||
+                            invSlotType === 'avatar' ||
+                            invType === 'avatar' ||
+                            invType.startsWith('avatar_') ||
+                            invName.startsWith('avatar_') ||
+                            invAvatarKey.startsWith('avatar_');
+
+                        if (isAvatarItem) {
+                            console.log('🎯 [EQ-DEBUG] アバター候補アイテム発見:', {
+                                isEquipped: inv.isEquipped,
+                                inv
+                            });
+                        }
+                        return Boolean(inv.isEquipped) && isAvatarItem;
+                    }
+
+                    if (isRingSlot) {
+                        const isRingItem =
+                            invIdNum === 30005 ||
+                            invSlotType === 'ring' ||
+                            invSlotType.startsWith('ring_') ||
+                            invType === 'ring' ||
+                            invType === 'ring_emerald' ||
+                            invType.startsWith('ring_') ||
+                            invCat === 'ring' ||
+                            invName.includes('ring') ||
+                            invName.includes('指輪');
+
+                        if (isRingItem) {
+                            console.log('🎯 [EQ-DEBUG] 指輪候補アイテム発見:', {
+                                isEquipped: inv.isEquipped || inv.equipped,
+                                inv
+                            });
+                        }
+                        return Boolean(inv.isEquipped || inv.equipped) && isRingItem;
+                    }
 
                     const isWeaponSlot = (target === 'weapon' || target === 'sword');
                     const matchedType = (
@@ -22231,9 +22898,32 @@ if (targetIndex === -1 && equipWin && equipWin.isOpen && Array.isArray(equipWin.
 
                 console.log('🔍 [EQ-DEBUG] 最終 invIndex:', invIndex);
 
+                if (isAvatarSlot) {
+                    if (invIndex !== -1 && invList[invIndex]) {
+                        invList[invIndex].isEquipped = false;
+                        invList[invIndex].equipped = false;
+                    }
+                    if (typeof hero !== 'undefined' && hero) {
+                        if (hero.equipment && typeof hero.equipment === 'object' && 'avatar' in hero.equipment) {
+                            hero.equipment.avatar = null;
+                        }
+                        hero.equippedAvatar = null;
+                        hero.avatarKey = null;
+                        hero.avatarVisual = null;
+                    }
+                    if (typeof window !== 'undefined') {
+                        window._grabbedEquipHover = null;
+                    }
+                    canvas.style.cursor = "grab";
+                }
+
                 if (invIndex !== -1 && typeof socket !== 'undefined' && socket) {
                     console.log(`🚀 [EQ-DEBUG] socket.emit("equipItem") 送信 -> slotIndex: ${invIndex}`);
                     socket.emit('equipItem', { slotIndex: invIndex });
+                    if (typeof playEquipSound === 'function') playEquipSound();
+                } else if (isAvatarSlot && typeof socket !== 'undefined' && socket) {
+                    console.log('🚀 [EQ-DEBUG] socket.emit("unequip_avatar") 送信');
+                    socket.emit('unequip_avatar', { slotType: 'avatar' });
                     if (typeof playEquipSound === 'function') playEquipSound();
                 } else {
                     console.warn('⚠️ [EQ-DEBUG] 送信スキップ:', {
@@ -22242,15 +22932,24 @@ if (targetIndex === -1 && equipWin && equipWin.isOpen && Array.isArray(equipWin.
                     });
                 }
 
+                if (isAvatarSlot) {
+                    if (typeof updateProfileEquipment === 'function' && typeof hero !== 'undefined') {
+                        updateProfileEquipment(hero);
+                    }
+                    if (typeof drawBagGrid === 'function') {
+                        drawBagGrid();
+                    }
+                }
+
                 lastClickTime = 0;
                 lastClickIndex = -1;
                 lastClickWindow = '';
                 return;
             }
-			
+
             // ヒーローのインベントリ配列からアイテムを取得（10枠・50枠どちらも hero.inventory を参照）
             const item = (hero && hero.inventory) ? hero.inventory[targetIndex] : (typeof inventoryVisualBuffer !== 'undefined' ? inventoryVisualBuffer[targetIndex] : null);
-            
+
             if (!item) {
                 lastClickTime = 0;
                 lastClickIndex = -1;
@@ -22265,7 +22964,7 @@ if (targetIndex === -1 && equipWin && equipWin.isOpen && Array.isArray(equipWin.
             // ------------------------------------------------------------
             const tradeEl = document.getElementById('trade-window');
             const isTradeOpen = (tradeEl && tradeEl.style.display !== 'none' && tradeEl.style.display !== '');
-            
+
             if (isTradeOpen) {
                 // 🔒 自分が交換ロック済み（#my-trade-overlay 表示中）なら陳列不可
                 const myOverlay = document.getElementById('my-trade-overlay');
@@ -22315,8 +23014,20 @@ if (targetIndex === -1 && equipWin && equipWin.isOpen && Array.isArray(equipWin.
 
                 // 🌟 5. 個数が2個以上、かつ装備品以外なら数量選択モーダルを表示
                 const itemCount = Number(item.count) || 1;
-                const isEquipment = (item.type === 'sword' || item.type === 'armor' || item.type === 'helmet' || item.type === 'shield'); 
-                
+                const rawItemIdTrade = Number(item.item_id ?? item.itemId ?? item.id ?? 0);
+                const itemTypeTrade = (item.type || "").toLowerCase();
+                const itemCatTrade = (item.category || item.item_type || "").toLowerCase();
+                const isEquipment = (
+                    itemTypeTrade === 'sword' ||
+                    itemTypeTrade === 'armor' ||
+                    itemTypeTrade === 'helmet' ||
+                    itemTypeTrade === 'shield' ||
+                    itemTypeTrade === 'ring' ||
+                    itemTypeTrade.startsWith('ring_') ||
+                    itemCatTrade === 'ring' ||
+                    rawItemIdTrade === 30005
+                );
+
                 if (itemCount > 1 && !isEquipment) {
                     if (typeof openTradeQuantityModal === 'function') {
                         openTradeQuantityModal(item, itemCount, (selectedQty) => {
@@ -22343,7 +23054,7 @@ if (targetIndex === -1 && equipWin && equipWin.isOpen && Array.isArray(equipWin.
                             myTradeSlots[currentEmptyCheck] = tradeItem;
                             updateMyTradeDisplay();
 
-                            socket.emit('updateTradeOffer', { 
+                            socket.emit('updateTradeOffer', {
                                 tradeSlots: myTradeSlots,
                                 targetId: window._currentTradePartnerId || null
                             });
@@ -22370,13 +23081,13 @@ if (targetIndex === -1 && equipWin && equipWin.isOpen && Array.isArray(equipWin.
                 }
 
                 console.log(`[Trade] トレードスロットへアイテムを追加します: スロット ${targetIndex}`);
-                
+
                 const tradeItemDirect = { ...item };
-                tradeItemDirect.slot_index = targetIndex; 
+                tradeItemDirect.slot_index = targetIndex;
                 myTradeSlots[directEmptyCheck] = tradeItemDirect;
                 updateMyTradeDisplay();
-                
-                socket.emit('updateTradeOffer', { 
+
+                socket.emit('updateTradeOffer', {
                     tradeSlots: myTradeSlots,
                     targetId: window._currentTradePartnerId || null
                 });
@@ -22392,10 +23103,28 @@ if (targetIndex === -1 && equipWin && equipWin.isOpen && Array.isArray(equipWin.
             // アイテムの識別名やカテゴリを取得
             const itemName = (item.name || "").toLowerCase();
             const itemType = (item.type || "").toLowerCase();
+            const itemCat = (item.category || item.item_type || "").toLowerCase();
+            const rawItemId = Number(item.item_id ?? item.itemId ?? item.id ?? 0);
 
-            const isEquipment = itemType === 'sword' || itemType === 'shield' || 
-                                itemName.includes('剣') || itemName.includes('盾') ||
-                                itemName.includes('sword') || itemName.includes('shield');
+            const isRing = (
+                rawItemId === 30005 ||
+                itemType === 'ring' ||
+                itemType === 'ring_emerald' ||
+                itemType.startsWith('ring_') ||
+                itemCat === 'ring' ||
+                itemName.includes('ring') ||
+                itemName.includes('指輪')
+            );
+
+            const isEquipment = (
+                isRing ||
+                itemType === 'sword' ||
+                itemType === 'shield' ||
+                itemName.includes('剣') ||
+                itemName.includes('盾') ||
+                itemName.includes('sword') ||
+                itemName.includes('shield')
+            );
 
             if (isEquipment) {
                 console.log(`[Equip] スロット ${targetIndex} の装備品を脱着します: ${itemName}`);
@@ -22403,14 +23132,14 @@ if (targetIndex === -1 && equipWin && equipWin.isOpen && Array.isArray(equipWin.
             } else {
                 const targetItemName = item.name || item.type || "";
                 console.log(`[ItemUse] スロット ${targetIndex} の消費アイテムを使用します: ${targetItemName}`);
-                
-                socket.emit('useConsumableItem', { 
-                    slotIndex: targetIndex, 
-                    item: item, 
-                    itemName: targetItemName 
+
+                socket.emit('useConsumableItem', {
+                    slotIndex: targetIndex,
+                    item: item,
+                    itemName: targetItemName
                 });
             }
-            
+
             if (typeof playEquipSound === 'function') playEquipSound();
 
             selectedSlotIndex = -1;
@@ -22430,7 +23159,7 @@ if (targetIndex === -1 && equipWin && equipWin.isOpen && Array.isArray(equipWin.
 });
 
 // ============================================================
-// :::EQUIP_SLOT_DROP_TEST::: 装備スロットへの強化書(2000001 / 2100001)ドロップ判定・強化適用
+// :::EQUIP_SLOT_DROP_TEST::: 装備スロットへの強化書ドロップ判定・強化適用
 // ============================================================
 function handleEquipSlotDropTest(equipSlotType, targetIndex) {
     const grabbedSlotIdx = (typeof selectedSlotIndex !== 'undefined' && selectedSlotIndex !== -1)
@@ -22446,25 +23175,30 @@ function handleEquipSlotDropTest(equipSlotType, targetIndex) {
         : null;
     const numericScrollId = Number(rawScrollId);
 
-    // 強化書のスペック定義（2000001: 30%書・失敗時50%破壊 / 2100001: 60%書・失敗時消滅なし）
     const scrollSpecs = {
         2000001: {
-            successRate: 0.30,   // 成功率 30%
-            destroyRate: 0.50,   // 失敗時 50% の確率で破壊
-            statBonus: {
-                atk: 5,          // 物理攻撃力 +5
-                str: 3,          // STR +3
-                def: 1           // 物理防御力 +1
-            }
+            targetCategory: 'sword',
+            successRate: 0.30,
+            destroyRate: 0.50,
+            statBonus: { atk: 5, str: 3, def: 1 }
         },
         2100001: {
-            successRate: 0.60,   // 成功率 60%
-            destroyRate: 0.00,   // 失敗時も消滅しない（0%）
-            statBonus: {
-                atk: 2,          // 物理攻撃力 +2
-                str: 1,          // STR +1
-                def: 0           // 物理防御力 +0
-            }
+            targetCategory: 'sword',
+            successRate: 0.60,
+            destroyRate: 0.00,
+            statBonus: { atk: 2, str: 1, def: 0 }
+        },
+        2000002: {
+            targetCategory: 'shield',
+            successRate: 0.30,
+            destroyRate: 0.50,
+            statBonus: { atk: 3, str: 2, def: 0 }
+        },
+        2100002: {
+            targetCategory: 'shield',
+            successRate: 0.60,
+            destroyRate: 0.00,
+            statBonus: { atk: 2, str: 1, def: 0 }
         }
     };
 
@@ -22497,27 +23231,52 @@ function handleEquipSlotDropTest(equipSlotType, targetIndex) {
         }
     };
 
-    // 1. 対象部位チェック（片手剣：weapon / sword スロット）
-    const isOneHandedSwordSlot = (equipSlotType === 'weapon' || equipSlotType === 'sword');
-    if (!isOneHandedSwordSlot) {
+    // 1. ドロップ先スロットと強化書の対象部位チェック
+    const slotStr = String(equipSlotType || '').toLowerCase();
+    const isShieldTarget = scrollSpec.targetCategory === 'shield';
+    const isSwordSlot = ['weapon', 'sword', 'onehandsword', 'mainhand', 'equip_weapon', 'equip_sword'].includes(slotStr);
+    const isShieldSlot = ['shield', 'offhand', 'subhand', 'equip_shield', 'equip_offhand'].includes(slotStr);
+
+    if (isShieldTarget && !isShieldSlot) {
+        logChat('この書は盾にのみ使用できます。');
+        resetGrabState();
+        return true;
+    }
+    if (!isShieldTarget && !isSwordSlot) {
         logChat('この書は片手剣にのみ使用できます。');
         resetGrabState();
         return true;
     }
 
-    // 2. 装備中アイテムの実体を取得（hero.inventory 側の isEquipped オブジェクトを優先）
+    const matchesCategoryItem = (obj) => {
+        if (!obj || typeof obj !== 'object') return false;
+        const t = String(obj.type || obj.category || obj.itemType || obj.name || '').toLowerCase();
+        const slot = String(obj.slotType || obj.equipSlot || obj.slot || '').toLowerCase();
+
+        if (isShieldTarget) {
+            return t === 'shield' || t.includes('shield') || slot.includes('shield') || slot.includes('offhand');
+        }
+        if (t === 'shield' || t.includes('shield') || slot.includes('shield') || slot.includes('offhand')) {
+            return false;
+        }
+        return t === 'sword' || t === 'weapon' || t.includes('sword') || t.includes('weapon') || slot.includes('weapon') || slot.includes('sword') || slot.includes('mainhand');
+    };
+
+    // 2. 対象装備の実体を厳密に特定（片手剣なら片手剣のみ、盾なら盾のみ）
     let targetEquipObj = null;
     let targetEquipInvIndex = -1;
-    let resolvedEquipKey = equipSlotType;
+    let resolvedEquipKey = null;
 
-    const swordSlotKeys = ['weapon', 'sword', 'oneHandSword', 'mainHand'];
-    const candidateSlotKeys = Array.from(new Set([equipSlotType, ...swordSlotKeys].filter(Boolean)));
+    const slotKeysByCategory = isShieldTarget
+        ? ['shield', 'offHand', 'subHand']
+        : ['weapon', 'sword', 'oneHandSword', 'mainHand'];
 
     if (typeof hero !== 'undefined' && hero) {
+        // まず hero.equipment 側から該当カテゴリのスロットを探す
         if (hero.equipment && typeof hero.equipment === 'object') {
-            for (const key of candidateSlotKeys) {
+            for (const key of slotKeysByCategory) {
                 const val = hero.equipment[key];
-                if (val && typeof val === 'object') {
+                if (val && typeof val === 'object' && matchesCategoryItem(val)) {
                     targetEquipObj = val;
                     resolvedEquipKey = key;
                     break;
@@ -22525,50 +23284,54 @@ function handleEquipSlotDropTest(equipSlotType, targetIndex) {
             }
         }
 
+        // 次に hero.inventory 側から該当カテゴリかつ装備中のアイテムを探す
         if (Array.isArray(hero.inventory)) {
-            targetEquipInvIndex = hero.inventory.findIndex(inv => {
+            targetEquipInvIndex = hero.inventory.findIndex((inv, idx) => {
                 if (!inv || typeof inv !== 'object') return false;
                 if (!inv.isEquipped && !inv.equipped) return false;
+                if (!matchesCategoryItem(inv)) return false;
 
                 if (targetEquipObj && inv === targetEquipObj) return true;
-
-                const invSlot = String(inv.slotType || inv.equipSlot || inv.slot || '').toLowerCase();
-                const invType = String(inv.type || inv.category || inv.itemType || '').toLowerCase();
-
-                if (candidateSlotKeys.map(k => k.toLowerCase()).includes(invSlot)) return true;
-                if (invType.includes('sword') || invType.includes('weapon')) return true;
-
-                const eqVal = hero.equipment ? hero.equipment[equipSlotType] : null;
-                if (typeof eqVal === 'string' || typeof eqVal === 'number') {
-                    if (
-                        String(inv.type) === String(eqVal) ||
-                        String(inv.item_id) === String(eqVal) ||
-                        String(inv.id) === String(eqVal)
-                    ) {
+                if (
+                    targetEquipObj &&
+                    (targetEquipObj.instanceId || targetEquipObj.equipment_id || targetEquipObj.db_id)
+                ) {
+                    if (targetEquipObj.instanceId && inv.instanceId === targetEquipObj.instanceId) return true;
+                    if ((targetEquipObj.equipment_id || targetEquipObj.equipmentId) &&
+                        Number(inv.equipment_id || inv.equipmentId) === Number(targetEquipObj.equipment_id || targetEquipObj.equipmentId)) {
                         return true;
                     }
+                    if (targetEquipObj.db_id && Number(inv.db_id) === Number(targetEquipObj.db_id)) return true;
                 }
-                return false;
+                return !targetEquipObj;
             });
 
             if (targetEquipInvIndex !== -1) {
-                if (targetEquipObj && typeof targetEquipObj === 'object') {
-                    targetEquipObj = Object.assign(hero.inventory[targetEquipInvIndex], targetEquipObj);
-                    hero.inventory[targetEquipInvIndex] = targetEquipObj;
-                } else {
-                    targetEquipObj = hero.inventory[targetEquipInvIndex];
+                const invObj = hero.inventory[targetEquipInvIndex];
+                if (targetEquipObj && targetEquipObj !== invObj) {
+                    // 装備スロット側の強化値があればインベントリ側へ同期して同一参照に揃える
+                    Object.assign(invObj, {
+                        atk: targetEquipObj.atk ?? invObj.atk,
+                        str: targetEquipObj.str ?? invObj.str,
+                        def: targetEquipObj.def ?? invObj.def,
+                        successCount: targetEquipObj.successCount ?? invObj.successCount,
+                        failCount: targetEquipObj.failCount ?? invObj.failCount
+                    });
+                }
+                targetEquipObj = invObj;
+                if (resolvedEquipKey && hero.equipment) {
+                    hero.equipment[resolvedEquipKey] = targetEquipObj;
                 }
             }
         }
     }
 
-    if (!targetEquipObj || typeof targetEquipObj !== 'object') {
-        logChat('強化対象の片手剣が装備されていません。');
+    if (!targetEquipObj || typeof targetEquipObj !== 'object' || !matchesCategoryItem(targetEquipObj)) {
+        logChat(isShieldTarget ? '強化対象の盾が装備されていません。' : '強化対象の片手剣が装備されていません。');
         resetGrabState();
         return true;
     }
 
-    // ツールチップと同じ計算式で「アップグレード可能回数」を算出し、0 以下ならログなし・増減なしで終了
     const totalUpgradeMax = Number(targetEquipObj.totalUpgrade ?? 7);
     const usedUpgradeCount = Number(targetEquipObj.successCount || 0) + Number(targetEquipObj.failCount || 0);
     const remainUpgrade = Math.max(0, totalUpgradeMax - usedUpgradeCount);
@@ -22578,27 +23341,29 @@ function handleEquipSlotDropTest(equipSlotType, targetIndex) {
         return true;
     }
 
-    // 3. 強化書のスペック定義（scrollSpecs で確定済み）
-    const equipName = targetEquipObj.displayName || targetEquipObj.name || targetEquipObj.type || '片手剣';
+    // 3. 強化書のスペック定義
+    const defaultLabel = isShieldTarget ? '盾' : '片手剣';
+    const equipName = targetEquipObj.displayName || targetEquipObj.name || targetEquipObj.type || defaultLabel;
     const equipInstanceId = targetEquipObj.instanceId || null;
     const resolvedEquipId =
         (targetEquipObj && (targetEquipObj.equipment_id || targetEquipObj.equipmentId)) ||
-        (typeof hero !== 'undefined' && hero && Array.isArray(hero.inventory) && targetEquipInvIndex !== -1
-            ? (hero.inventory[targetEquipInvIndex]?.equipment_id || hero.inventory[targetEquipInvIndex]?.equipmentId)
-            : null) ||
         null;
     const scrollDbId = grabbedItem.db_id || null;
     const scrollInstanceId = grabbedItem.instanceId || null;
 
-    // 4. 強化書を1枚消費（消費後の残数を控える）
+    // 4. 強化書を1枚消費
     let remainingScrollCount = 0;
     if (hero && Array.isArray(hero.inventory) && grabbedSlotIdx !== -1 && hero.inventory[grabbedSlotIdx]) {
-        const curCount = Number(hero.inventory[grabbedSlotIdx].count || 1);
+        const scrollItem = hero.inventory[grabbedSlotIdx];
+        const curCount = Number(scrollItem.count ?? scrollItem.quantity ?? 1);
         if (curCount > 1) {
             remainingScrollCount = curCount - 1;
-            hero.inventory[grabbedSlotIdx].count = remainingScrollCount;
+            scrollItem.count = remainingScrollCount;
+            scrollItem.quantity = remainingScrollCount;
         } else {
             remainingScrollCount = 0;
+            scrollItem.count = 0;
+            scrollItem.quantity = 0;
             hero.inventory[grabbedSlotIdx] = null;
         }
     }
@@ -22611,18 +23376,17 @@ function handleEquipSlotDropTest(equipSlotType, targetIndex) {
     const bonusStr = Number(scrollSpec.statBonus.str || 0);
     const bonusDef = Number(scrollSpec.statBonus.def || 0);
 
-        if (isSuccess) {
-        // --- 成功：ステータス上昇, successCount +1 ---
+    if (isSuccess) {
         targetEquipObj.atk = Number(targetEquipObj.atk || 0) + bonusAtk;
         targetEquipObj.str = Number(targetEquipObj.str || 0) + bonusStr;
         targetEquipObj.def = Number(targetEquipObj.def || 0) + bonusDef;
         targetEquipObj.successCount = Number(targetEquipObj.successCount || 0) + 1;
 
-        if (hero.equipment && typeof hero.equipment[resolvedEquipKey] === 'object' && hero.equipment[resolvedEquipKey] !== null) {
-            hero.equipment[resolvedEquipKey].atk = targetEquipObj.atk;
-            hero.equipment[resolvedEquipKey].str = targetEquipObj.str;
-            hero.equipment[resolvedEquipKey].def = targetEquipObj.def;
-            hero.equipment[resolvedEquipKey].successCount = targetEquipObj.successCount;
+        if (targetEquipInvIndex !== -1 && Array.isArray(hero.inventory)) {
+            hero.inventory[targetEquipInvIndex] = targetEquipObj;
+        }
+        if (resolvedEquipKey && hero.equipment && hero.equipment[resolvedEquipKey]) {
+            hero.equipment[resolvedEquipKey] = targetEquipObj;
         }
 
         if (typeof recalculateHeroStats === 'function') {
@@ -22645,13 +23409,15 @@ function handleEquipSlotDropTest(equipSlotType, targetIndex) {
 
         logChat(`✨ 書が光り輝き、神秘的な力が ${equipName} に伝わりました。${bonusText}`);
     } else {
-        // --- 失敗：failCount +1、destroyRate が 0 より大きい場合のみ破壊判定 ---
         targetEquipObj.failCount = Number(targetEquipObj.failCount || 0) + 1;
         const effectiveDestroyRate = Number(scrollSpec.destroyRate || 0);
         isDestroyed = effectiveDestroyRate > 0 && (Math.random() < effectiveDestroyRate);
 
-        if (hero.equipment && typeof hero.equipment[resolvedEquipKey] === 'object' && hero.equipment[resolvedEquipKey] !== null) {
-            hero.equipment[resolvedEquipKey].failCount = targetEquipObj.failCount;
+        if (targetEquipInvIndex !== -1 && Array.isArray(hero.inventory)) {
+            hero.inventory[targetEquipInvIndex] = targetEquipObj;
+        }
+        if (resolvedEquipKey && hero.equipment && hero.equipment[resolvedEquipKey]) {
+            hero.equipment[resolvedEquipKey] = targetEquipObj;
         }
 
         if (typeof playEnhanceFailSound === 'function') {
@@ -22661,10 +23427,10 @@ function handleEquipSlotDropTest(equipSlotType, targetIndex) {
         }
 
         if (isDestroyed) {
-            if (targetEquipInvIndex !== -1 && Array.isArray(hero.inventory)) {
+            if (targetEquipInvIndex !== -1 && Array.isArray(hero.inventory) && hero.inventory[targetEquipInvIndex] === targetEquipObj) {
                 hero.inventory[targetEquipInvIndex] = null;
             }
-            if (hero.equipment && hero.equipment[resolvedEquipKey]) {
+            if (resolvedEquipKey && hero.equipment && hero.equipment[resolvedEquipKey] === targetEquipObj) {
                 hero.equipment[resolvedEquipKey] = null;
             }
             logChat(`💥 呪いにより ${equipName} は跡形もなく破壊されました…。`);
@@ -22673,24 +23439,26 @@ function handleEquipSlotDropTest(equipSlotType, targetIndex) {
         }
     }
 
-    // 6. サーバー側へ結果を送信（サーバー同期・DB保存用）
+    // 6. サーバー側へ結果を送信
     if (typeof socket !== 'undefined' && socket && typeof socket.emit === 'function') {
         socket.emit('enhance_equip', {
             scrollId: Number.isFinite(numericScrollId) ? numericScrollId : rawScrollId,
+            scrollItemId: Number.isFinite(numericScrollId) ? numericScrollId : rawScrollId,
             scrollDbId,
             scrollInstanceId,
             remainingScrollCount,
             equipmentId: resolvedEquipId,
             instanceId: equipInstanceId,
-            equipSlotType: resolvedEquipKey,
-            targetIndex,
+            equipSlotType: resolvedEquipKey || (isShieldTarget ? 'shield' : 'weapon'),
+            targetIndex: targetEquipInvIndex !== -1 ? targetEquipInvIndex : targetIndex,
             scrollSlotIndex: grabbedSlotIdx,
             equipInvIndex: targetEquipInvIndex,
             isSuccess,
             isDestroyed,
             statBonus: isSuccess ? scrollSpec.statBonus : null,
             updatedItem: isDestroyed ? null : Object.assign({}, targetEquipObj, {
-                equipment_id: resolvedEquipId
+                equipment_id: resolvedEquipId,
+                slot_index: targetEquipInvIndex !== -1 ? targetEquipInvIndex : targetEquipObj.slot_index
             })
         });
     }
