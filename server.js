@@ -10537,7 +10537,6 @@ function spawnDropItems(enemy, chId) {
         const originY = enemy.y + enemyHeight / 2;
         const fixedSpawnY = originY - 12;
 
-        // [最小復帰] まずはキャッシュ参照とプリフェッチのみ確認
         // 🌟 wiki_images 専用：現在メモリにあるキャッシュのみを同期参照
         const rawWikiList = (typeof global !== 'undefined' && Array.isArray(global.cachedWikiImages) && global.cachedWikiImages.length > 0)
             ? global.cachedWikiImages
@@ -10557,11 +10556,10 @@ function spawnDropItems(enemy, chId) {
             });
         }
 
-        // [一時停止] itemsToDrop への追加は切り分け後に戻す
-        // // ★ 100%ドロップ維持：wiki_images に有効な画像があるときのみ、他のアイテムと同時に追加
-        // if (validWikiPhotos.length > 0) {
-        //     itemsToDrop.push('photo_drop');
-        // }
+        // ★ 100%ドロップ維持：wiki_images に有効な画像があるときのみ、他のアイテムと同時に追加
+        if (validWikiPhotos.length > 0) {
+            itemsToDrop.push('photo_drop');
+        }
 
         // 🌟 モンスターカードも「他のアイテムと同じ並び」に入れるため itemsToDrop へ合流
         // （重複を許容して1枚〜2枚追加したい場合はここで push）
@@ -10739,37 +10737,35 @@ function spawnDropItems(enemy, chId) {
                 newItem.goldValue = Math.floor(enemy.money * 1.5);
             } else if (type === 'gold_heart') {
                 newItem.goldValue = enemy.money * 3;
+            } else if (type === 'photo_drop') {
+                const pickedPhoto = validWikiPhotos[Math.floor(Math.random() * validWikiPhotos.length)];
+                const src = pickedPhoto ? String(pickedPhoto.image_url || pickedPhoto.image_data || pickedPhoto.photo_src || '').trim() : '';
+
+                if (!pickedPhoto || !src) {
+                    return;
+                }
+
+                const resolvedId = pickedPhoto.image_id ?? pickedPhoto.id ?? null;
+                newItem.isPhoto = true;
+                newItem.category = 'photo';
+                newItem.sourceTable = 'wiki_images';
+                newItem.wiki_image_id = resolvedId;
+                newItem.photo_id = resolvedId;
+                newItem.name = pickedPhoto.title || pickedPhoto.file_name || pickedPhoto.name || '拾った写真';
+                newItem.photo_src = src;
+                newItem.photoSrc = src;
+                newItem.iconUrl = src;
+                newItem.icon_url = src;
+
+                console.log('🔍 [PHOTO_DROP_SERVER]', {
+                    itemId: newItem.id,
+                    sourceTable: newItem.sourceTable,
+                    validPhotosCount: validWikiPhotos.length,
+                    hasPhotoSrc: Boolean(newItem.photo_src),
+                    pickedId: newItem.photo_id,
+                    srcHead: String(newItem.photo_src || '').slice(0, 80)
+                });
             }
-            // [一時停止] photo_drop 切り分け用
-            // else if (type === 'photo_drop') {
-            //     const pickedPhoto = validWikiPhotos[Math.floor(Math.random() * validWikiPhotos.length)];
-            //     const src = pickedPhoto ? String(pickedPhoto.image_url || pickedPhoto.image_data || pickedPhoto.photo_src || '').trim() : '';
-            //
-            //     if (!pickedPhoto || !src) {
-            //         return;
-            //     }
-            //
-            //     const resolvedId = pickedPhoto.image_id ?? pickedPhoto.id ?? null;
-            //     newItem.isPhoto = true;
-            //     newItem.category = 'photo';
-            //     newItem.sourceTable = 'wiki_images';
-            //     newItem.wiki_image_id = resolvedId;
-            //     newItem.photo_id = resolvedId;
-            //     newItem.name = pickedPhoto.title || pickedPhoto.file_name || pickedPhoto.name || '拾った写真';
-            //     newItem.photo_src = src;
-            //     newItem.photoSrc = src;
-            //     newItem.iconUrl = src;
-            //     newItem.icon_url = src;
-            //
-            //     console.log('🔍 [PHOTO_DROP_SERVER]', {
-            //         itemId: newItem.id,
-            //         sourceTable: newItem.sourceTable,
-            //         validPhotosCount: validWikiPhotos.length,
-            //         hasPhotoSrc: Boolean(newItem.photo_src),
-            //         pickedId: newItem.photo_id,
-            //         srcHead: String(newItem.photo_src || '').slice(0, 80)
-            //     });
-            // }
 
             // 🌟 修正：そのチャンネル専用のドロップリストに追加
             droppedItems[chId].push(newItem);
