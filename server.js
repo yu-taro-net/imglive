@@ -10537,26 +10537,27 @@ function spawnDropItems(enemy, chId) {
         const originY = enemy.y + enemyHeight / 2;
         const fixedSpawnY = originY - 12;
 
-        // [一時停止] photo_drop 切り分け用
-        // // 🌟 wiki_images 専用：現在メモリにあるキャッシュのみを同期参照
-        // const rawWikiList = (typeof global !== 'undefined' && Array.isArray(global.cachedWikiImages) && global.cachedWikiImages.length > 0)
-        //     ? global.cachedWikiImages
-        //     : ((typeof cachedWikiImages !== 'undefined' && Array.isArray(cachedWikiImages)) ? cachedWikiImages : []);
-        //
-        // const validWikiPhotos = Array.isArray(rawWikiList)
-        //     ? rawWikiList.filter(r => {
-        //         if (!r || typeof r !== 'object') return false;
-        //         const src = r.image_url || r.image_data || r.photo_src || '';
-        //         return typeof src === 'string' && src.trim().length > 0;
-        //     })
-        //     : [];
-        //
-        // if (validWikiPhotos.length === 0 && typeof fetchWikiImagesForDrop === 'function') {
-        //     fetchWikiImagesForDrop().catch(err => {
-        //         console.error('❌ [PHOTO_DROP_WIKI_PREFETCH_ERROR]:', err);
-        //     });
-        // }
-        //
+        // [最小復帰] まずはキャッシュ参照とプリフェッチのみ確認
+        // 🌟 wiki_images 専用：現在メモリにあるキャッシュのみを同期参照
+        const rawWikiList = (typeof global !== 'undefined' && Array.isArray(global.cachedWikiImages) && global.cachedWikiImages.length > 0)
+            ? global.cachedWikiImages
+            : ((typeof cachedWikiImages !== 'undefined' && Array.isArray(cachedWikiImages)) ? cachedWikiImages : []);
+
+        const validWikiPhotos = Array.isArray(rawWikiList)
+            ? rawWikiList.filter(r => {
+                if (!r || typeof r !== 'object') return false;
+                const src = r.image_url || r.image_data || r.photo_src || '';
+                return typeof src === 'string' && src.trim().length > 0;
+            })
+            : [];
+
+        if (validWikiPhotos.length === 0 && typeof fetchWikiImagesForDrop === 'function') {
+            fetchWikiImagesForDrop().catch(err => {
+                console.error('❌ [PHOTO_DROP_WIKI_PREFETCH_ERROR]:', err);
+            });
+        }
+
+        // [一時停止] itemsToDrop への追加は切り分け後に戻す
         // // ★ 100%ドロップ維持：wiki_images に有効な画像があるときのみ、他のアイテムと同時に追加
         // if (validWikiPhotos.length > 0) {
         //     itemsToDrop.push('photo_drop');
