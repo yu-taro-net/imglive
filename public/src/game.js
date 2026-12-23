@@ -87,6 +87,8 @@ const socket = io(SOCKET_URL, {
     timeout: 10000
 });
 
+window.socket = socket;
+
 console.log(`接続先: ${SOCKET_URL}`); // 確認用にコンソールに表示
 
 // ============================================================
@@ -14094,6 +14096,7 @@ const openBtn = document.getElementById('open-photo-window');
 const closeBtn = document.getElementById('close-photo-window');
 const photoWindow = document.getElementById('photo-window');
 
+/*
 // 開く
 if (openBtn && photoWindow) {
   openBtn.addEventListener('click', () => {
@@ -14107,6 +14110,7 @@ if (closeBtn && photoWindow) {
     photoWindow.style.display = 'none';
   });
 }
+*/
 
 const photoList = document.getElementById('photo-list');
 const testPickupBtn = document.getElementById('test-pickup-btn');
@@ -14338,3 +14342,219 @@ if (typeof socket !== 'undefined' && socket && !socket._photoHandlersBound) {
 
 // 初期表示
 renderPhotoList();
+
+function toggleNewPageForm(forceState) {
+    const wrap = document.getElementById("wikiCreatePageWrap");
+    if (!wrap) return;
+    if (typeof forceState === "boolean") {
+      wrap.classList.toggle("is-open", forceState);
+    } else {
+      wrap.classList.toggle("is-open");
+    }
+  }
+  
+(() => {
+  window.closeAllUtilMenus = function () {
+    document.querySelectorAll(".util-menu-dropdown.is-open").forEach((el) => {
+      el.classList.remove("is-open");
+    });
+  };
+
+  window.toggleUtilMenu = function (menuId) {
+    const target = document.getElementById(menuId);
+    if (!target) return;
+    const willOpen = !target.classList.contains("is-open");
+    window.closeAllUtilMenus();
+    if (willOpen) {
+      target.classList.add("is-open");
+    }
+  };
+
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest?.(".util-menu-group")) {
+      window.closeAllUtilMenus();
+    }
+  });
+})();
+
+function togglePhotoWindow(forceState) {
+  const photoWindow = document.getElementById('photo-window');
+  if (!photoWindow) return;
+
+  const currentDisplay = getComputedStyle(photoWindow).display;
+  const isOpen = currentDisplay !== 'none';
+  const nextOpen = (typeof forceState === 'boolean') ? forceState : !isOpen;
+
+  photoWindow.style.display = nextOpen ? 'flex' : 'none';
+}
+
+(function initPurposeCategoryMenu() {
+  const headingMap = {
+    portal: '📌 案内・ポータル（全項目）',
+    article: '📄 記事・コラム・シリーズ（全項目）',
+    media: '🖼️ 画像・フォト・ギャラリー（全項目）',
+    community: '👥 交流・プロフ・活動（全項目）',
+    tools: '🛠️ 創作・メディア・ツール（全項目）',
+    all: '📋 すべて表示（全項目）'
+  };
+
+  window.selectPurposeCategoryMenu = function(categoryKey, btnEl) {
+    const wrap = document.getElementById('purpose-blocks-wrap');
+    const bar = document.getElementById('purpose-category-menu-bar');
+    const heading = document.getElementById('purpose-active-cat-heading');
+    if (!wrap) return;
+
+    if (bar) {
+      bar.querySelectorAll('.purpose-cat-menu-btn').forEach((btn) => {
+        btn.classList.remove('is-active');
+      });
+    }
+    if (btnEl) {
+      btnEl.classList.add('is-active');
+    }
+
+    if (heading && headingMap[categoryKey]) {
+      heading.textContent = headingMap[categoryKey];
+    }
+
+    wrap.querySelectorAll('.purpose-link-block').forEach((linkEl) => {
+      const cat = linkEl.getAttribute('data-purpose-cat') || 'portal';
+      const shouldShow = (categoryKey === 'all') || (cat === categoryKey);
+      linkEl.style.display = shouldShow ? '' : 'none';
+    });
+  };
+
+  window.selectInfoGate = function(gateKey, btnEl) {
+    const gateLabels = {
+      app: '📱 アプリ ゲート選択中',
+      game: '🎮 ゲーム ゲート選択中',
+      book: '📚 本 ゲート選択中',
+      video: '🎬 動画 ゲート選択中',
+      music: '🎵 音楽 ゲート選択中'
+    };
+
+    document.querySelectorAll('#ac-info-gate-grid .ac-gate-btn').forEach((b) => {
+      b.classList.remove('is-selected');
+    });
+    if (btnEl) btnEl.classList.add('is-selected');
+
+    const gateStatus = document.getElementById('ac-gate-status-label');
+    if (gateStatus && gateLabels[gateKey]) {
+      gateStatus.textContent = gateLabels[gateKey];
+    }
+
+    const toolsTabBtn = document.querySelector('#purpose-category-menu-bar .purpose-cat-menu-btn[data-cat-target="tools"]');
+    window.selectPurposeCategoryMenu('tools', toolsTabBtn);
+
+    const keywordMap = {
+      app: ['アプリ'],
+      game: ['ゲーム'],
+      book: ['ブック', '本登録'],
+      video: ['動画'],
+      music: ['ミュージック', '音楽', 'テーマソング']
+    };
+    const keywords = keywordMap[gateKey] || [];
+    const wrap = document.getElementById('purpose-blocks-wrap');
+    if (!wrap) return;
+
+    let firstMatched = null;
+    wrap.querySelectorAll('.purpose-link-block').forEach((el) => {
+      const text = el.textContent || '';
+      const matched = keywords.some((kw) => text.includes(kw));
+      el.style.outline = matched ? '2.5px solid #48a848' : '';
+      el.style.outlineOffset = matched ? '1px' : '';
+      if (matched && !firstMatched) {
+        firstMatched = el;
+      }
+    });
+
+    if (firstMatched && typeof firstMatched.scrollIntoView === 'function') {
+      firstMatched.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  };
+
+  document.addEventListener('DOMContentLoaded', () => {
+    const defaultBtn = document.querySelector('#purpose-category-menu-bar .purpose-cat-menu-btn[data-cat-target="portal"]');
+    window.selectPurposeCategoryMenu('portal', defaultBtn);
+  });
+})();
+
+(function () {
+  var mode = 'play';
+  var selectedBlock = null;
+  var playBtn = document.getElementById('enter-mode-play');
+  var wikiBtn = document.getElementById('enter-mode-wiki');
+  var statusEl = document.getElementById('purpose-enter-status');
+  var startBtn = document.getElementById('start-game-btn');
+  var blocks = Array.prototype.slice.call(document.querySelectorAll('.purpose-link-block[href]'));
+
+  function selectBlock(el) {
+    if (!el) return;
+    selectedBlock = el;
+    for (var i = 0; i < blocks.length; i++) {
+      blocks[i].classList.remove('is-selected');
+    }
+    el.classList.add('is-selected');
+    if (mode === 'wiki' && statusEl) {
+      statusEl.textContent = 'Enter → ' + (el.title || el.textContent.trim());
+    }
+  }
+
+  function setMode(nextMode) {
+    mode = nextMode === 'wiki' ? 'wiki' : 'play';
+    if (playBtn) playBtn.classList.toggle('is-play-active', mode === 'play');
+    if (wikiBtn) wikiBtn.classList.toggle('is-wiki-active', mode === 'wiki');
+    if (statusEl) {
+      if (mode === 'wiki') {
+        var name = selectedBlock ? (selectedBlock.title || selectedBlock.textContent.trim()) : 'wiki';
+        statusEl.textContent = 'Enter → ' + name;
+      } else {
+        statusEl.textContent = 'Enter → ログインして遊ぶ';
+      }
+    }
+  }
+
+  if (blocks.length > 0) {
+    selectBlock(blocks[0]);
+  }
+
+  if (playBtn) {
+    playBtn.addEventListener('click', function () {
+      setMode('play');
+    });
+  }
+
+  if (wikiBtn) {
+    wikiBtn.addEventListener('click', function () {
+      setMode('wiki');
+    });
+  }
+
+  for (var i = 0; i < blocks.length; i++) {
+    blocks[i].addEventListener('click', function () {
+      selectBlock(this);
+    });
+  }
+
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Enter') return;
+    var overlay = document.getElementById('login-overlay');
+    if (!overlay || window.getComputedStyle(overlay).display === 'none') return;
+
+    if (mode === 'wiki') {
+      e.preventDefault();
+      e.stopPropagation();
+      var target = selectedBlock || blocks[0];
+      if (target && target.href && target.getAttribute('href') !== '///') {
+        window.open(target.href, '_blank', 'noopener');
+      }
+      return;
+    }
+
+    var activeTag = document.activeElement ? document.activeElement.tagName.toLowerCase() : '';
+    if (activeTag !== 'button' && startBtn) {
+      e.preventDefault();
+      startBtn.click();
+    }
+  }, true);
+})();

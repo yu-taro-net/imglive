@@ -443,35 +443,76 @@
 
   </div>
 
-  <!-- 下段：メッセージログボックス ＋ 右側ユーティリティボタン（2段組み対応） -->
+  <!-- 下段：メッセージログボックス ＋ 右側ユーティリティボタン（アクション別まとめ対応） -->
 <div style="display: flex; gap: 12px; align-items: stretch; margin-top: 0px;">
-    <div id="msg-box" style="flex: 1; margin-top: 0; min-height: 80px;"></div>
-    
-    <!-- 右側のボタンエリア：縦並び（column）にして2段に折り返す -->
-    <div style="display: flex; flex-direction: column; gap: 6px; width: auto; justify-content: flex-end;">
-      
-      <!-- 【1段目】ショップ、図鑑、画像一覧、拾った写真を見る、ページ一覧 -->
-      <div style="display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap;">
-        <button id="pointShopBtn" onclick="openPointShop()" style="height: 32px; padding: 0 10px;">ポイントショップ</button>
-        <button id="collectionBookBtn" onclick="toggleBookWindow()" style="height: 32px; font-size: 11px; padding: 0 10px;">📖 図鑑</button>
-        <button id="photoWindowBtn" onclick="togglePhotoWindow()" style="height: 32px; font-size: 11px; padding: 0 10px;">🖼️ 画像一覧</button>
-        <button id="open-photo-window" style="height: 32px; font-size: 11px; padding: 0 10px;">コレクション</button>
-        <button id="pageWindowBtn" onclick="togglePageWindow()" style="height: 32px; font-size: 11px; padding: 0 10px;">📄 ページ一覧</button>
+  <div id="msg-box" style="flex: 1; min-width: 0; margin-top: 0; min-height: 80px;"></div>
+
+  <!-- 右側のボタンエリア：縦並び（column）にして2段に整理 -->
+  <div style="display: flex; flex-direction: column; gap: 6px; width: auto; flex-shrink: 0; justify-content: flex-end;">
+
+    <!-- 【1段目】ショップ・図鑑・コレクション・新規作成・一覧・編集 -->
+    <div style="display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap;">
+      <button type="button" id="pointShopBtn" onclick="openPointShop()" style="height: 32px; font-size: 11px; padding: 0 10px;">ポイントショップ</button>
+      <button type="button" id="collectionBookBtn" onclick="toggleBookWindow()" style="height: 32px; font-size: 11px; padding: 0 10px;">📖 図鑑</button>
+      <button type="button" id="open-photo-window" onclick="togglePhotoWindow()" style="height: 32px; font-size: 11px; padding: 0 10px;">コレクション</button>
+
+      <!-- 新規作成まとめ -->
+      <div class="util-menu-group">
+        <button type="button" class="util-menu-trigger" onclick="toggleUtilMenu('createMenu')">
+          ➕ 新規作成 ▾
+        </button>
+        <div id="createMenu" class="util-menu-dropdown">
+          <button type="button" class="util-menu-item" onclick="toggleNewImageForm(); closeAllUtilMenus();">🖼️ 新規画像作成</button>
+          <button type="button" class="util-menu-item" onclick="toggleNewPageForm(); closeAllUtilMenus();">📄 新規ページ作成</button>
+          <button type="button" class="util-menu-item" onclick="toggleNewColumnForm(); closeAllUtilMenus();">📝 新規コラム作成</button>
+          <button type="button" class="util-menu-item" onclick="toggleNewSeriesForm(); closeAllUtilMenus();">📚 新規シリーズ作成</button>
+          <button type="button" class="util-menu-item" onclick="toggleNewAppForm(); closeAllUtilMenus();">📱 新規アプリ登録</button>
+          <button type="button" class="util-menu-item" onclick="toggleNewBookForm(); closeAllUtilMenus();">📕 新規本登録</button>
+          <button type="button" class="util-menu-item" onclick="toggleNewGameForm(); closeAllUtilMenus();">🎮 新規ゲーム登録</button>
+          <button type="button" class="util-menu-item" onclick="toggleNewVideoForm(); closeAllUtilMenus();">🎬 新規動画登録</button>
+          <button type="button" class="util-menu-item" onclick="toggleNewMusicForm(); closeAllUtilMenus();">🎵 新規音楽登録</button>
+	      <button type="button" class="util-menu-item" onclick="toggleNewDiaryForm(); closeAllUtilMenus();">📓 日記を書く</button>        </div>
       </div>
 
-      <!-- 【2段目】グループ、コラム一覧、シリーズ一覧、ユーザー一覧、露店を開く、テスト、ログアウト -->
-      <div style="display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap;">
-        <button id="groupWindowBtn" onclick="toggleGroupWindow()" style="height: 32px; font-size: 11px; padding: 0 10px;">👥 グループ</button>
-        <button id="columnWindowBtn" onclick="toggleColumnWindow()" style="height: 32px; font-size: 11px; padding: 0 10px;">📝 コラム一覧</button>
-        <button id="seriesWindowBtn" onclick="toggleSeriesWindow()" style="height: 32px; font-size: 11px; padding: 0 10px;">📚 シリーズ一覧</button>
-        <button id="userWindowBtn" onclick="toggleUserWindow()" style="height: 32px; font-size: 11px; padding: 0 10px;">👤 ユーザ一覧</button>
-        <button id="vendingOpenBtn" onclick="openVendingMenu()" style="height: 32px; padding: 0 10px;">⛺ 露店を開く</button>
-		<!-- <button id="test-pickup-btn" style="display:none; height: 32px; font-size: 11px; padding: 0 10px;">【テスト】写真を1枚拾う</button> -->
-        <button id="logoutBtn" onclick="logout()" style="height: 32px; font-size: 11px; padding: 0 10px;">ログアウト</button>
+      <!-- 一覧まとめ -->
+      <div class="util-menu-group">
+        <button type="button" class="util-menu-trigger" onclick="toggleUtilMenu('listMenu')">
+          📋 一覧 ▾
+        </button>
+        <div id="listMenu" class="util-menu-dropdown">
+          <button type="button" class="util-menu-item" onclick="togglePhotoWindow(); closeAllUtilMenus();">🖼️ 画像一覧</button>
+          <button type="button" class="util-menu-item" onclick="toggleNewImageListWindow(); closeAllUtilMenus();">🖼️ 画像一覧(新)</button>
+          <button type="button" class="util-menu-item" onclick="togglePageWindow(); closeAllUtilMenus();">📄 ページ一覧</button>
+          <button type="button" class="util-menu-item" onclick="toggleNewPageListWindow(); closeAllUtilMenus();">📄 ページ一覧(新)</button>
+          <button type="button" class="util-menu-item" onclick="toggleColumnWindow(); closeAllUtilMenus();">📝 コラム一覧</button>
+          <button type="button" class="util-menu-item" onclick="toggleNewColumnListWindow(); closeAllUtilMenus();">📝 コラム一覧(新)</button>
+          <button type="button" class="util-menu-item" onclick="toggleSeriesWindow(); closeAllUtilMenus();">📚 シリーズ一覧</button>
+          <button type="button" class="util-menu-item" onclick="toggleNewSeriesListWindow(); closeAllUtilMenus();">📚 シリーズ一覧(新)</button>
+          <button type="button" class="util-menu-item" onclick="toggleAppListWindow(); closeAllUtilMenus();">📱 アプリ一覧</button>
+          <button type="button" class="util-menu-item" onclick="toggleBookListWindow(); closeAllUtilMenus();">📕 本一覧</button>
+          <button type="button" class="util-menu-item" onclick="toggleGameListWindow(); closeAllUtilMenus();">🎮 ゲーム一覧</button>
+          <button type="button" class="util-menu-item" onclick="toggleVideoListWindow(); closeAllUtilMenus();">🎬 動画一覧</button>
+          <button type="button" class="util-menu-item" onclick="toggleMusicListWindow(); closeAllUtilMenus();">🎵 音楽一覧</button>
+        </div>
       </div>
 
+      <button type="button" id="editPageWindowBtn" onclick="handleOpenPageEdit()">✏️ ページ編集</button>
     </div>
+
+    <!-- 【2段目】グループ・ユーザ・プロフ編集・露店・ログアウト -->
+    <div style="display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap;">
+      <button type="button" id="groupWindowBtn" onclick="toggleGroupWindow()" style="height: 32px; font-size: 11px; padding: 0 10px;">👥 グループ</button>
+      <button type="button" id="userWindowBtn" onclick="toggleUserWindow()" style="height: 32px; font-size: 11px; padding: 0 10px;">👤 ユーザ一覧</button>
+	  <button type="button" id="userListNewBtn" onclick="toggleUserListWindow()" style="height: 32px; font-size: 11px; padding: 0 10px;">👤 ユーザ一覧(新)</button>
+	  <button type="button" id="editProfileWindowBtn" onclick="toggleWikiEditProfile()">🪪 プロフ編集</button>
+      <button type="button" id="vendingOpenBtn" onclick="openVendingMenu()" style="height: 32px; font-size: 11px; padding: 0 10px;">⛺ 露店を開く</button>
+      <!-- <button id="test-pickup-btn" style="display:none; height: 32px; font-size: 11px; padding: 0 10px;">【テスト】写真を1枚拾う</button> -->
+      <button type="button" id="logoutBtn" onclick="logout()" style="height: 32px; font-size: 11px; padding: 0 10px;">ログアウト</button>
+    </div>
+
+  </div>
 </div>
+
 </div>
 
 <script>
@@ -538,6 +579,13 @@
                 // bodyの最後に追加
                 document.body.appendChild(tempDiv);
                 console.log('[HTML LOADER] dialog.html を読み込みました');
+
+                // ✅ dialog.html 内の要素がDOMに追加されたあとで wiki-create.js を読み込む
+                const wikiScript = document.createElement('script');
+                wikiScript.src = BASE_PATH + 'wiki-create.js';
+                wikiScript.async = false;
+                document.body.appendChild(wikiScript);
+                console.log(`[WIKI LOADER] 読み込んだスクリプト: ${wikiScript.src}`);
             })
             .catch(error => {
                 console.error('[HTML LOADER] エラー:', error);

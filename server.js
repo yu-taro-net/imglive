@@ -1220,6 +1220,10 @@ socket.on('request_table_data', async () => {
 let cachedMergedPhotos = [];
 
 async function fetchMergedPhotos() {
+	// 停止中：imgv.jp からの取得は行わない
+    cachedMergedPhotos = [];
+    return [];
+	
     const response = await fetch('https://imgv.jp/get_img_list.php');
     const data = await response.json();
 
@@ -1667,7 +1671,7 @@ socket.on('request_users_data', async () => {
 // ==========================================
 
 // ============================================================
-// :::JOIN::: --- 参加処理（DBチャンネル完全取得・露店描画完全対応版 + isEditingデータベース完全連動版 + 装備中アバター復元版） ---
+// :::JOIN::: --- 参加処理（DBチャンネル完全取得・露店描画完全対応版 + isEditingデータベース完全連動版 + 装備中アバター＆リング復元版 + wiki_images事前ロード対応版） ---
 // ============================================================
 socket.on('join', data => {
     try {
@@ -1700,6 +1704,30 @@ socket.on('join', data => {
 
                 try {
                     console.log(`🔍 [DEBUG JOIN START] ユーザー: ${userName} (DB_ID: ${playerDbId}), 要求チャンネル: ${channel}`);
+
+                    // 🌟 【wiki_images 事前ロード】初回撃破時の空キャッシュ・遅延対策（参加処理をブロックしないよう裏側で実行）
+                    if (typeof fetchWikiImagesForDrop === 'function') {
+                        const existingWikiCache = (typeof global !== 'undefined' && Array.isArray(global.cachedWikiImages) && global.cachedWikiImages.length > 0)
+                            ? global.cachedWikiImages
+                            : ((typeof cachedWikiImages !== 'undefined' && Array.isArray(cachedWikiImages)) ? cachedWikiImages : []);
+
+                        const hasValidWikiCache = existingWikiCache.some(r => {
+                            if (!r || typeof r !== 'object') return false;
+                            const src = r.image_url || r.image_data || r.photo_src || '';
+                            return typeof src === 'string' && src.trim().length > 0;
+                        });
+
+                        if (!hasValidWikiCache) {
+                            fetchWikiImagesForDrop()
+                                .then(list => {
+                                    const count = Array.isArray(list) ? list.length : 0;
+                                    console.log(`🖼️ [JOIN WIKI_IMAGES] wiki_images 事前ロード完了: ${count} 件`);
+                                })
+                                .catch(wikiErr => {
+                                    console.error('❌ [JOIN WIKI_IMAGES_ERROR]:', wikiErr);
+                                });
+                        }
+                    }
                     
                     // 1. データベースの全露店を正確にロードし、active_venders に展開する
                     if (typeof active_venders !== 'undefined') {
@@ -1886,6 +1914,101 @@ socket.on('join', data => {
                             p.avatarKey = null;
                             p.avatarAppearance = null;
                             p.avatarVisual = null;
+                        }
+
+                        // ==========================================
+                        // 💍 ログインした本人の装備中リング（ring_emerald 等）を復元
+                        // ==========================================
+                        let equippedRingKey = null;
+
+                        const detectRingKeyFromObj = (obj) => {
+                            if (!obj) return null;
+                            const rawId = Number(obj.item_id ?? obj.itemId ?? obj.id ?? 0);
+                            const candidates = [
+                                obj.item_key,
+                                obj.itemKey,
+                                obj.equip_key,
+                                obj.equipKey,
+                                obj.type,
+                                obj.item_type,
+                                obj.name,
+                                obj.code,
+                                obj.slug,
+                            ];
+                            for (const c of candidates) {
+                                if (typeof c === 'string' && c.trim() !== '') {
+                                    const lower = c.trim().toLowerCase();
+                                    if (lower === 'ring_emerald' || lower.startsWith('ring_')) {
+                                        return lower;
+                                    }
+                                }
+                            }
+                            if (rawId === 30005) return 'ring_emerald';
+                            return null;
+                        };
+
+                        // (a) まずメモリ上の p.inventory から装備中(isEquipped / is_equipped)を探す
+                        if (Array.isArray(p.inventory)) {
+                            const eqRingItem = p.inventory.find((invItem) => {
+                                if (!invItem) return false;
+                                const isEq = invItem.isEquipped === true || invItem.is_equipped === 1 || invItem.isEquipped === 1;
+                                if (!isEq) return false;
+
+                                const rawId = Number(invItem.item_id ?? invItem.itemId ?? invItem.id ?? 0);
+                                const tStr = String(invItem.type || invItem.item_type || '').toLowerCase();
+                                const nStr = String(invItem.name || '').toLowerCase();
+                                const sStr = String(invItem.slotType || '').toLowerCase();
+                                const cStr = String(invItem.category || '').toLowerCase();
+
+                                return (
+                                    rawId === 30005 ||
+                                    tStr === 'ring_emerald' ||
+                                    tStr.startsWith('ring_') ||
+                                    tStr === 'ring' ||
+                                    nStr === 'ring_emerald' ||
+                                    nStr.startsWith('ring_') ||
+                                    sStr === 'ring' ||
+                                    cStr === 'ring'
+                                );
+                            });
+
+                            if (eqRingItem) {
+                                equippedRingKey = detectRingKeyFromObj(eqRingItem) || 'ring';
+                            }
+                        }
+
+                        // (b) 見つからなければ DB の user_inventory から直接検索
+                        if (!equippedRingKey) {
+                            const [ringRows] = await dbConn.query(
+                                `SELECT * FROM user_inventory
+                                 WHERE user_id = ? AND is_equipped = 1
+                                   AND (
+                                     LOWER(COALESCE(type, item_type, '')) = 'ring_emerald'
+                                     OR LOWER(COALESCE(type, item_type, '')) LIKE 'ring_%'
+                                     OR LOWER(COALESCE(name, '')) = 'ring_emerald'
+                                     OR LOWER(COALESCE(name, '')) LIKE 'ring_%'
+                                     OR item_id = 30005
+                                   )
+                                 ORDER BY slot_index ASC LIMIT 1`,
+                                [playerDbId]
+                            );
+                            if (ringRows && ringRows.length > 0) {
+                                equippedRingKey = detectRingKeyFromObj(ringRows[0]) || 'ring';
+                            }
+                        }
+
+                        p.equippedRing = equippedRingKey;
+                        p.ringKey = equippedRingKey;
+                        if (!p.equipped || typeof p.equipped !== 'object') {
+                            p.equipped = {};
+                        }
+                        p.equipped.ring = equippedRingKey;
+                        if (p.equipment && typeof p.equipment === 'object') {
+                            p.equipment.ring = equippedRingKey;
+                        }
+
+                        if (equippedRingKey) {
+                            console.log(`💍 [JOIN RING] (${p.name}) の装備中リングを復元しました: ${equippedRingKey}`);
                         }
                     }
 
@@ -3405,7 +3528,24 @@ socket.on('dropBookCard', async (data) => {
 
         const catalogItemId = catalogRow && catalogRow.item_id ? Number(catalogRow.item_id) : null;
 
-        // 5. フィールドにドロップするカードオブジェクト(newItem)作成
+                // 5. フィールドにドロップするカードオブジェクト(newItem)作成（他のドロップアイテムと同じ放物線・初速に統一）
+        const currentChannelItems = (typeof droppedItems !== 'undefined' && Array.isArray(droppedItems[chId]))
+            ? droppedItems[chId]
+            : [];
+        const existingCount = currentChannelItems.length;
+        const stepX = existingCount > 10 ? 7 : (existingCount > 5 ? 9 : 11);
+        const centeredIndex = (existingCount % 5) - 2;
+        const offsetX = centeredIndex * stepX;
+        const ratio = centeredIndex / 2;
+        const outwardVx = ratio * 2.0;
+        const outwardVy = -4.2 - Math.abs(ratio) * 0.8;
+
+        const playerWidth = player.w || 32;
+        const playerHeight = player.h || 32;
+        const originX = player.x + playerWidth / 2;
+        const originY = player.y + playerHeight / 2;
+        const fixedSpawnY = originY - 12;
+
         const newItem = {
             id: Math.floor(Math.random() * 1000000),
             item_id: catalogItemId ? String(catalogItemId) : null,
@@ -3422,17 +3562,18 @@ socket.on('dropBookCard', async (data) => {
             description: (catalogRow && catalogRow.description) || null,
             iconUrl: normalizedIconUrl,
             icon_url: normalizedIconUrl,
-            x: player.x,
-            y: player.y + 12,
-            vx: 0,
-            vy: -12,
+            x: originX + offsetX,
+            y: fixedSpawnY - Math.abs(centeredIndex) * 1.2,
+            vx: outwardVx,
+            vy: outwardVy,
             landed: false,
+            phase: Math.random() * Math.PI * 2,
             ch: chId,
             count: actualDropCount,
             value: 10,
             isStatic: true,
             angle: 0,
-            rotateSpeed: 0.15,
+            rotateSpeed: 0,
             isTradeable: true
         };
 
@@ -5855,6 +5996,31 @@ socket.on('equipItem', async (data) => {
             item.isEquipped = false;
         }
 
+        const resolveRingKey = (inv) => {
+            if (!inv) return null;
+            const candidates = [
+                inv.item_key,
+                inv.itemKey,
+                inv.equip_key,
+                inv.equipKey,
+                inv.type,
+                inv.name,
+                inv.code,
+                inv.slug,
+            ];
+            for (const c of candidates) {
+                if (typeof c === 'string' && c.trim() !== '') {
+                    const lower = c.trim().toLowerCase();
+                    if (lower === 'ring_emerald' || lower.startsWith('ring_')) {
+                        return lower;
+                    }
+                }
+            }
+            const rawId = Number(inv.item_id ?? inv.itemId ?? inv.id ?? 0);
+            if (rawId === 30005) return 'ring_emerald';
+            return null;
+        };
+
         const getEquipCategory = (inv) => {
             const rawId = Number(inv.item_id ?? inv.itemId ?? inv.id ?? 0);
             const tStr = String(inv.type || "").toLowerCase();
@@ -5912,6 +6078,7 @@ socket.on('equipItem', async (data) => {
 
         const targetInfo = getEquipCategory(item);
         const isAvatarItem = targetInfo.isAvatar;
+        const isRingItem = targetInfo.isRing;
         const normalizedCategory = targetInfo.category;
         const isEquipment = targetInfo.isEquipment;
 
@@ -5949,6 +6116,20 @@ socket.on('equipItem', async (data) => {
 
         // 🌟 フラグを反転させる（装備する ⇄ 外す）
         item.isEquipped = willEquip;
+
+        // 指輪状態の反映・解除（クライアント側の名札装飾判定と同期）
+        if (isRingItem) {
+            const ringKey = willEquip ? (resolveRingKey(item) || 'ring') : null;
+            player.equippedRing = ringKey;
+            player.ringKey = ringKey;
+            if (!player.equipped || typeof player.equipped !== 'object') {
+                player.equipped = {};
+            }
+            player.equipped.ring = willEquip ? (ringKey || item) : null;
+            if (player.equipment && typeof player.equipment === 'object') {
+                player.equipment.ring = willEquip ? item : null;
+            }
+        }
 
         // アバター状態の反映・解除
         if (isAvatarItem) {
@@ -6082,7 +6263,9 @@ socket.on('equipItem', async (data) => {
             luk: player.luk, baseLuk: baseLuk, bonusLuk: totalLuk,
             maxHp: player.maxHp, baseMaxHp: baseMaxHp, bonusMaxHp: totalMaxHp,
             maxMp: player.maxMp, baseMaxMp: baseMaxMp, bonusMaxMp: totalMaxMp,
-            hp: player.hp
+            hp: player.hp,
+            equippedRing: player.equippedRing || null,
+            equipped: player.equipped || null
         });
 
         // 🌟 チャンネルを問わず他ユーザー視点にも装備変更を反映させる
@@ -6093,7 +6276,9 @@ socket.on('equipItem', async (data) => {
             dbId: player.dbId || null,
             channel: player.channel || null,
             inventory: player.inventory,
-            equipment: equippedOnly
+            equipment: equippedOnly,
+            equippedRing: player.equippedRing || null,
+            equipped: player.equipped || null
         };
 
         socket.broadcast.emit('other_player_equip_update', otherUpdatePayload);
@@ -6870,6 +7055,793 @@ socket.on('sync_photo_drop_src', (payload) => {
     }
 });
 
+socket.on("create_page", async (payload, callback) => {
+  console.log("[SERVER] create_page 受信:", payload);
+
+  try {
+    const { page_name, page_reading, is_public } = payload ?? {};
+
+    if (typeof page_name !== "string" || page_name.trim() === "") {
+      const errMsg = "page_name は必須です";
+      if (typeof callback === "function") callback({ ok: false, message: errMsg });
+      return;
+    }
+
+    const cleanTitle = page_name.trim();
+    const cleanReading =
+      typeof page_reading === "string" && page_reading.trim() !== ""
+        ? page_reading.trim()
+        : null;
+    const publicFlag =
+      is_public === 0 || is_public === false || is_public === "0" ? 0 : 1;
+
+    // varchar(32) に収まる一意の page_id を生成（重複時は念のため再生成）
+    let insertedId = null;
+    let generatedPageId = null;
+
+    for (let attempt = 0; attempt < 3; attempt++) {
+      generatedPageId = crypto.randomBytes(12).toString("hex"); // 24文字
+      try {
+        const sql = `
+          INSERT INTO wiki_pages (page_id, title, reading, is_public)
+          VALUES (?, ?, ?, ?)
+        `;
+        const [result] = await pool.execute(sql, [
+          generatedPageId,
+          cleanTitle,
+          cleanReading,
+          publicFlag,
+        ]);
+        insertedId = result.insertId;
+        break;
+      } catch (dbErr) {
+        if (dbErr?.code === "ER_DUP_ENTRY" && attempt < 2) {
+          continue;
+        }
+        throw dbErr;
+      }
+    }
+
+    console.log("[SERVER] INSERT 成功:", { id: insertedId, page_id: generatedPageId });
+
+    const response = {
+      ok: true,
+      id: insertedId,
+      page_id: generatedPageId,
+      data: {
+        page_id: generatedPageId,
+        title: cleanTitle,
+        reading: cleanReading,
+        is_public: publicFlag,
+      },
+    };
+
+    if (typeof callback === "function") {
+      callback(response);
+    } else {
+      socket.emit("create_page_result", response);
+    }
+  } catch (err) {
+    console.error("[SERVER] create_page INSERT エラー:", err);
+    const errResponse = { ok: false, message: "DB登録中にエラーが発生しました" };
+    if (typeof callback === "function") {
+      callback(errResponse);
+    } else {
+      socket.emit("create_page_result", errResponse);
+    }
+  }
+});
+
+socket.on("list_pages", async (_payload, callback) => {
+  try {
+    const sql = `
+      SELECT
+        id,
+        page_id,
+        title,
+        reading,
+        is_public,
+        status,
+        rank_code,
+        total_pt,
+        comment_pt,
+        frame_no,
+        power_val,
+        favorite_count,
+        donation_yen,
+        subtitle,
+        sub_author_id,
+        author_id,
+        logo_text,
+        label_text,
+        photo_id,
+        frame_color,
+        insert_col1,
+        insert_col2,
+        last_extended_at,
+        created_at,
+        updated_at
+      FROM wiki_pages
+      ORDER BY id DESC
+      LIMIT 200
+    `;
+    const [rows] = await pool.query(sql);
+
+    if (typeof callback === "function") {
+      callback({ ok: true, pages: rows });
+    } else {
+      socket.emit("list_pages_result", { ok: true, pages: rows });
+    }
+  } catch (err) {
+    console.error("[SERVER] list_pages エラー:", err);
+    if (typeof callback === "function") {
+      callback({ ok: false, message: "ページ一覧の取得に失敗しました" });
+    } else {
+      socket.emit("list_pages_result", { ok: false, message: "ページ一覧の取得に失敗しました" });
+    }
+  }
+});
+
+socket.on("create_column", async (payload, callback) => {
+  console.log("[SERVER] create_column 受信:", payload);
+
+  try {
+    const { title, reading, category, is_public, body } = payload ?? {};
+
+    if (typeof title !== "string" || title.trim() === "") {
+      const errMsg = "title は必須です";
+      if (typeof callback === "function") callback({ ok: false, message: errMsg });
+      return;
+    }
+
+    const cleanTitle = title.trim();
+    const cleanReading =
+      typeof reading === "string" && reading.trim() !== ""
+        ? reading.trim()
+        : null;
+    const cleanCategory =
+      typeof category === "string" && category.trim() !== ""
+        ? category.trim()
+        : null;
+    const publicFlag =
+      is_public === 0 || is_public === false || is_public === "0" ? 0 : 1;
+    const cleanBody = typeof body === "string" ? body : "";
+
+    // varchar(32) に収まる一意の column_id を生成（重複時は念のため再生成）
+    let insertedId = null;
+    let generatedColumnId = null;
+
+    for (let attempt = 0; attempt < 3; attempt++) {
+      generatedColumnId = `col_${crypto.randomBytes(10).toString("hex")}`; // 24文字
+      try {
+        const sql = `
+          INSERT INTO wiki_columns (column_id, title, reading, category, is_public, body)
+          VALUES (?, ?, ?, ?, ?, ?)
+        `;
+        const [result] = await pool.execute(sql, [
+          generatedColumnId,
+          cleanTitle,
+          cleanReading,
+          cleanCategory,
+          publicFlag,
+          cleanBody,
+        ]);
+        insertedId = result.insertId;
+        break;
+      } catch (dbErr) {
+        if (dbErr?.code === "ER_DUP_ENTRY" && attempt < 2) {
+          continue;
+        }
+        throw dbErr;
+      }
+    }
+
+    console.log("[SERVER] コラム INSERT 成功:", {
+      id: insertedId,
+      column_id: generatedColumnId,
+    });
+
+    const response = {
+      ok: true,
+      id: insertedId,
+      column_id: generatedColumnId,
+      data: {
+        id: insertedId,
+        column_id: generatedColumnId,
+        title: cleanTitle,
+        reading: cleanReading,
+        category: cleanCategory,
+        is_public: publicFlag,
+        body: cleanBody,
+      },
+    };
+
+    if (typeof callback === "function") {
+      callback(response);
+    } else {
+      socket.emit("create_column_result", response);
+    }
+  } catch (err) {
+    console.error("[SERVER] create_column INSERT エラー:", err);
+    const errResponse = { ok: false, message: "DB登録中にエラーが発生しました" };
+    if (typeof callback === "function") {
+      callback(errResponse);
+    } else {
+      socket.emit("create_column_result", errResponse);
+    }
+  }
+});
+
+socket.on("list_columns", async (_payload, callback) => {
+  try {
+    const [rows] = await pool.execute(
+      `SELECT
+         id,
+         column_id,
+         title,
+         reading,
+         category,
+         is_public,
+         status,
+         author_id,
+         total_pt,
+         created_at,
+         updated_at
+       FROM wiki_columns
+       ORDER BY id DESC
+       LIMIT 200`
+    );
+
+    const response = { ok: true, columns: rows };
+    if (typeof callback === "function") {
+      callback(response);
+    } else {
+      socket.emit("list_columns_result", response);
+    }
+  } catch (err) {
+    console.error("[SERVER] list_columns エラー:", err);
+    const errResponse = { ok: false, message: "コラム一覧の取得に失敗しました" };
+    if (typeof callback === "function") {
+      callback(errResponse);
+    } else {
+      socket.emit("list_columns_result", errResponse);
+    }
+  }
+});
+
+socket.on("create_series", async (payload, callback) => {
+  try {
+    const { title, reading, category, is_public, description } = payload ?? {};
+
+    if (typeof title !== "string" || title.trim() === "") {
+      callback?.({ ok: false, message: "title は必須です" });
+      return;
+    }
+
+    const cleanTitle = title.trim();
+    const cleanReading =
+      typeof reading === "string" && reading.trim() !== ""
+        ? reading.trim()
+        : null;
+    const cleanCategory =
+      typeof category === "string" && category.trim() !== ""
+        ? category.trim()
+        : null;
+    const publicFlag =
+      is_public === 0 || is_public === false || is_public === "0" ? 0 : 1;
+    const cleanDesc = typeof description === "string" ? description : "";
+
+    let insertedId = null;
+    let generatedSeriesId = null;
+
+    for (let attempt = 0; attempt < 3; attempt++) {
+      generatedSeriesId = `ser_${crypto.randomBytes(10).toString("hex")}`; // 24文字
+      try {
+        const sql = `
+          INSERT INTO wiki_series (series_id, title, reading, category, is_public, description)
+          VALUES (?, ?, ?, ?, ?, ?)
+        `;
+        const [result] = await pool.execute(sql, [
+          generatedSeriesId,
+          cleanTitle,
+          cleanReading,
+          cleanCategory,
+          publicFlag,
+          cleanDesc,
+        ]);
+        insertedId = result.insertId;
+        break;
+      } catch (dbErr) {
+        if (dbErr?.code === "ER_DUP_ENTRY" && attempt < 2) {
+          continue;
+        }
+        throw dbErr;
+      }
+    }
+
+    const response = {
+      ok: true,
+      id: insertedId,
+      series_id: generatedSeriesId,
+      data: {
+        id: insertedId,
+        series_id: generatedSeriesId,
+        title: cleanTitle,
+        reading: cleanReading,
+        category: cleanCategory,
+        is_public: publicFlag,
+        description: cleanDesc,
+      },
+    };
+
+    if (typeof callback === "function") {
+      callback(response);
+    } else {
+      socket.emit("create_series_result", response);
+    }
+  } catch (err) {
+    console.error("[SERVER] create_series INSERT エラー:", err);
+    const errResponse = { ok: false, message: "DB登録中にエラーが発生しました" };
+    if (typeof callback === "function") {
+      callback(errResponse);
+    } else {
+      socket.emit("create_series_result", errResponse);
+    }
+  }
+});
+
+socket.on("list_series", async (_payload, callback) => {
+  try {
+    const [rows] = await pool.execute(
+      `SELECT
+         id,
+         series_id,
+         title,
+         reading,
+         category,
+         is_public,
+         status,
+         author_id,
+         total_pt,
+         created_at,
+         updated_at
+       FROM wiki_series
+       ORDER BY id DESC
+       LIMIT 200`
+    );
+
+    const response = { ok: true, series: rows };
+    if (typeof callback === "function") {
+      callback(response);
+    } else {
+      socket.emit("list_series_result", response);
+    }
+  } catch (err) {
+    console.error("[SERVER] list_series エラー:", err);
+    const errResponse = { ok: false, message: "シリーズ一覧の取得に失敗しました" };
+    if (typeof callback === "function") {
+      callback(errResponse);
+    } else {
+      socket.emit("list_series_result", errResponse);
+    }
+  }
+});
+
+socket.on("create_image", async (payload, callback) => {
+  try {
+    const {
+      title,
+      file_name,
+      mime_type,
+      width,
+      height,
+      image_data,
+      image_url,
+      storage_type,
+      is_public,
+    } = payload ?? {};
+
+    const allowedMimes = ["image/png", "image/jpeg", "image/webp"];
+    const cleanMime = allowedMimes.includes(mime_type) ? mime_type : "image/png";
+
+    const cleanTitle =
+      typeof title === "string" && title.trim() !== ""
+        ? title.trim()
+        : (typeof file_name === "string" && file_name.trim() !== ""
+            ? file_name.trim()
+            : "無題の画像");
+
+    const cleanFileName =
+      typeof file_name === "string" && file_name.trim() !== ""
+        ? file_name.trim()
+        : null;
+
+    const cleanWidth = Number.isFinite(Number(width)) && Number(width) > 0
+      ? Math.round(Number(width))
+      : 512;
+    const cleanHeight = Number.isFinite(Number(height)) && Number(height) > 0
+      ? Math.round(Number(height))
+      : 512;
+
+    const publicFlag =
+      is_public === 0 || is_public === false || is_public === "0" ? 0 : 1;
+
+    const mode = storage_type === "file" ? "file" : "data_url";
+    const cleanUrl =
+      typeof image_url === "string" && image_url.trim() !== ""
+        ? image_url.trim()
+        : null;
+    const cleanData =
+      typeof image_data === "string" && image_data.trim() !== ""
+        ? image_data.trim()
+        : null;
+
+    if (mode === "data_url") {
+      if (!cleanData || !cleanData.startsWith("data:image/")) {
+        callback?.({ ok: false, message: "有効な画像データ（Data URL）がありません" });
+        return;
+      }
+      // 概算バイト数チェック（Base64長 * 3/4、上限 5MB 目安）
+      const base64Part = cleanData.split(",")[1] || "";
+      const approxBytes = Math.floor((base64Part.length * 3) / 4);
+      if (approxBytes > 5 * 1024 * 1024) {
+        callback?.({ ok: false, message: "画像サイズが大きすぎます（5MB以下にしてください）" });
+        return;
+      }
+    } else if (!cleanUrl) {
+      callback?.({ ok: false, message: "画像URLまたは保存パスが必要です" });
+      return;
+    }
+
+    let fileSizeBytes = null;
+    if (cleanData && cleanData.includes(",")) {
+      const b64 = cleanData.split(",")[1];
+      fileSizeBytes = Math.floor((b64.length * 3) / 4);
+    }
+
+    // socket認証情報などから作成者IDを取得できる場合は適宜反映
+    const authorId =
+      socket.user?.id || socket.user?.user_id || socket.data?.userId || null;
+
+    let insertedId = null;
+    let generatedImageId = null;
+
+    for (let attempt = 0; attempt < 3; attempt++) {
+      generatedImageId = `img_${crypto.randomBytes(10).toString("hex")}`; // 24文字
+      try {
+        const sql = `
+          INSERT INTO wiki_images (
+            image_id,
+            title,
+            file_name,
+            mime_type,
+            width,
+            height,
+            file_size_bytes,
+            storage_type,
+            image_url,
+            image_data,
+            is_public,
+            status,
+            author_id
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'published', ?)
+        `;
+
+        const [result] = await pool.execute(sql, [
+          generatedImageId,
+          cleanTitle,
+          cleanFileName,
+          cleanMime,
+          cleanWidth,
+          cleanHeight,
+          fileSizeBytes,
+          mode,
+          cleanUrl,
+          mode === "data_url" ? cleanData : null,
+          publicFlag,
+          authorId,
+        ]);
+
+        insertedId = result.insertId;
+        break;
+      } catch (dbErr) {
+        if (dbErr?.code === "ER_DUP_ENTRY" && attempt < 2) {
+          continue;
+        }
+        throw dbErr;
+      }
+    }
+
+    const response = {
+      ok: true,
+      id: insertedId,
+      image_id: generatedImageId,
+      data: {
+        id: insertedId,
+        image_id: generatedImageId,
+        title: cleanTitle,
+        file_name: cleanFileName,
+        mime_type: cleanMime,
+        width: cleanWidth,
+        height: cleanHeight,
+        file_size_bytes: fileSizeBytes,
+        storage_type: mode,
+        image_url: cleanUrl,
+        is_public: publicFlag,
+        status: "published",
+        author_id: authorId,
+      },
+    };
+
+    if (typeof callback === "function") {
+      callback(response);
+    } else {
+      socket.emit("create_image_result", response);
+    }
+  } catch (err) {
+    console.error("[SERVER] create_image INSERT エラー:", err);
+    const errResponse = { ok: false, message: "画像DB登録中にエラーが発生しました" };
+    if (typeof callback === "function") {
+      callback(errResponse);
+    } else {
+      socket.emit("create_image_result", errResponse);
+    }
+  }
+});
+
+socket.on("list_images", async (payload, callback) => {
+  try {
+    const isPublicFilter =
+      payload?.is_public === 0 || payload?.is_public === 1
+        ? Number(payload.is_public)
+        : null;
+    const keyword =
+      typeof payload?.keyword === "string" ? payload.keyword.trim() : "";
+    const likePattern = keyword ? `%${keyword}%` : null;
+
+    const sql = `
+      SELECT
+        id,
+        image_id,
+        title,
+        file_name,
+        mime_type,
+        width,
+        height,
+        file_size_bytes,
+        storage_type,
+        image_url,
+        image_data,
+        is_public,
+        status,
+        author_id,
+        created_at,
+        updated_at
+      FROM wiki_images
+      WHERE (? IS NULL OR is_public = ?)
+        AND (
+          ? IS NULL
+          OR title LIKE ?
+          OR file_name LIKE ?
+          OR image_id LIKE ?
+          OR author_id LIKE ?
+        )
+      ORDER BY id DESC
+      LIMIT 200
+    `;
+
+    const [rows] = await pool.execute(sql, [
+      isPublicFilter,
+      isPublicFilter,
+      likePattern,
+      likePattern,
+      likePattern,
+      likePattern,
+      likePattern,
+    ]);
+
+    const response = { ok: true, images: rows };
+    if (typeof callback === "function") {
+      callback(response);
+    } else {
+      socket.emit("list_images_result", response);
+    }
+  } catch (err) {
+    console.error("[SERVER] list_images エラー:", err);
+    const errResponse = { ok: false, message: "画像一覧の取得に失敗しました" };
+    if (typeof callback === "function") {
+      callback(errResponse);
+    } else {
+      socket.emit("list_images_result", errResponse);
+    }
+  }
+});
+
+socket.on("list_users", async (payload, callback) => {
+  try {
+    const keyword =
+      typeof payload?.keyword === "string" ? payload.keyword.trim() : "";
+    const likePattern = keyword ? `%${keyword}%` : null;
+
+    const sql = `
+      SELECT
+        id,
+        username,
+        created_at,
+        last_login,
+        is_banned,
+        wiki_id,
+        is_linked,
+        is_online,
+        game_linked_wiki_id,
+        game_linked_wiki_name,
+        fame
+      FROM users
+      WHERE (
+        ? IS NULL
+        OR username LIKE ?
+        OR CAST(id AS CHAR) LIKE ?
+        OR wiki_id LIKE ?
+        OR game_linked_wiki_id LIKE ?
+        OR game_linked_wiki_name LIKE ?
+      )
+      ORDER BY id DESC
+      LIMIT 200
+    `;
+
+    const [rows] = await pool.execute(sql, [
+      likePattern,
+      likePattern,
+      likePattern,
+      likePattern,
+      likePattern,
+      likePattern,
+    ]);
+
+    const response = { ok: true, users: rows };
+    if (typeof callback === "function") {
+      callback(response);
+    } else {
+      socket.emit("list_users_result", response);
+    }
+  } catch (err) {
+    console.error("[SERVER] list_users エラー:", err);
+    const errResponse = { ok: false, message: "ユーザ一覧の取得に失敗しました" };
+    if (typeof callback === "function") {
+      callback(errResponse);
+    } else {
+      socket.emit("list_users_result", errResponse);
+    }
+  }
+});
+
+// 1. アプリ一覧（wiki_apps）
+socket.on(
+  "list_apps",
+  createListHandler({
+    eventName: "list_apps",
+    responseKey: "apps",
+    tableName: "wiki_apps",
+    selectColumns: [
+      "id",
+      "app_id",
+      "title",
+      "category",
+      "summary",
+      "app_url",
+      "is_public",
+      "status",
+      "author_id",
+      "created_at",
+      "updated_at",
+    ],
+    searchColumns: ["title", "CAST(id AS CHAR)", "app_id", "category"],
+    errorMessage: "アプリ一覧の取得に失敗しました",
+  })
+);
+
+// 2. 本一覧（wiki_books）
+socket.on(
+  "list_books",
+  createListHandler({
+    eventName: "list_books",
+    responseKey: "books",
+    tableName: "wiki_books",
+    selectColumns: [
+      "id",
+      "book_id",
+      "title",
+      "author",
+      "category",
+      "summary",
+      "is_public",
+      "status",
+      "author_id",
+      "created_at",
+      "updated_at",
+    ],
+    searchColumns: ["title", "CAST(id AS CHAR)", "book_id", "author", "category"],
+    errorMessage: "本一覧の取得に失敗しました",
+  })
+);
+
+// 3. ゲーム一覧（wiki_games）
+socket.on(
+  "list_games",
+  createListHandler({
+    eventName: "list_games",
+    responseKey: "games",
+    tableName: "wiki_games",
+    selectColumns: [
+      "id",
+      "game_id",
+      "title",
+      "genre",
+      "summary",
+      "game_url",
+      "is_public",
+      "status",
+      "author_id",
+      "created_at",
+      "updated_at",
+    ],
+    searchColumns: ["title", "CAST(id AS CHAR)", "game_id", "genre"],
+    errorMessage: "ゲーム一覧の取得に失敗しました",
+  })
+);
+
+// 4. 動画一覧（wiki_videos）
+socket.on(
+  "list_videos",
+  createListHandler({
+    eventName: "list_videos",
+    responseKey: "videos",
+    tableName: "wiki_videos",
+    selectColumns: [
+      "id",
+      "video_id",
+      "title",
+      "category",
+      "tag",
+      "video_url",
+      "duration_sec",
+      "is_public",
+      "status",
+      "author_id",
+      "created_at",
+      "updated_at",
+    ],
+    searchColumns: ["title", "CAST(id AS CHAR)", "video_id", "category", "tag"],
+    errorMessage: "動画一覧の取得に失敗しました",
+  })
+);
+
+// 5. 音楽一覧（wiki_music）
+socket.on(
+  "list_music",
+  createListHandler({
+    eventName: "list_music",
+    responseKey: "music",
+    tableName: "wiki_music",
+    selectColumns: [
+      "id",
+      "music_id",
+      "title",
+      "artist",
+      "genre",
+      "audio_url",
+      "duration_sec",
+      "is_public",
+      "status",
+      "author_id",
+      "created_at",
+      "updated_at",
+    ],
+    searchColumns: ["title", "CAST(id AS CHAR)", "music_id", "artist", "genre"],
+    errorMessage: "音楽一覧の取得に失敗しました",
+  })
+);
+
 // ============================================================
 // :::CONSUME::: 🧪 消費アイテムの使用処理（DBカタログ連動型）
 // ============================================================
@@ -6981,16 +7953,37 @@ socket.on('useConsumableItem', async (data) => {
 
             const isAvatarItem = (catalogSource === 'avatar') || requestedItemName.startsWith('avatar_');
 
-            const effectResult = await executeConsumableItemEffect({
-                requestedItemName,
-                player,
-                socket,
-                connection,
-                item,
-                slotIndex,
-                catalogItem,
-                isAvatarItem
-            });
+            let effectResult = null;
+            if (requestedItemName === 'paper') {
+                socket.emit('open_new_page_form', {
+                    itemName: 'paper',
+                    slotIndex
+                });
+                effectResult = { ok: true, openedNewPageForm: true };
+            } else if (requestedItemName === 'paper2') {
+                socket.emit('open_new_column_form', {
+                    itemName: 'paper2',
+                    slotIndex
+                });
+                effectResult = { ok: true, openedNewColumnForm: true };
+            } else if (requestedItemName === 'paper3') {
+                socket.emit('open_new_series_form', {
+                    itemName: 'paper3',
+                    slotIndex
+                });
+                effectResult = { ok: true, openedNewSeriesForm: true };
+            } else if (typeof executeConsumableItemEffect === 'function') {
+                effectResult = await executeConsumableItemEffect({
+                    requestedItemName,
+                    player,
+                    socket,
+                    connection,
+                    item,
+                    slotIndex,
+                    catalogItem,
+                    isAvatarItem
+                });
+            }
 
             if (effectResult && effectResult.aborted) {
                 return;
@@ -7043,6 +8036,57 @@ socket.on('useConsumableItem', async (data) => {
         debugChat(`🚨 Socket接続処理で重大な不具合: ${globalError.message}`, 'error');
     }
 });
+
+function createListHandler({ eventName, responseKey, tableName, selectColumns, searchColumns, errorMessage }) {
+  return async (payload, callback) => {
+    try {
+      const keyword =
+        typeof payload?.keyword === "string" ? payload.keyword.trim() : "";
+      const likePattern = keyword ? `%${keyword}%` : null;
+
+      const whereClause =
+        Array.isArray(searchColumns) && searchColumns.length > 0
+          ? `
+            WHERE (
+              ? IS NULL
+              ${searchColumns.map((col) => `OR ${col} LIKE ?`).join("\n              ")}
+            )
+          `
+          : "";
+
+      const sql = `
+        SELECT
+          ${selectColumns.join(",\n          ")}
+        FROM ${tableName}
+        ${whereClause}
+        ORDER BY id DESC
+        LIMIT 200
+      `;
+
+      const params =
+        Array.isArray(searchColumns) && searchColumns.length > 0
+          ? searchColumns.reduce((acc) => [...acc, likePattern], [likePattern])
+          : [];
+
+      const [rows] = await pool.execute(sql, params);
+
+      const response = { ok: true, [responseKey]: rows };
+      if (typeof callback === "function") {
+        callback(response);
+      } else {
+        socket.emit(`${eventName}_result`, response);
+      }
+    } catch (err) {
+      console.error(`[SERVER] ${eventName} エラー:`, err);
+      const errResponse = { ok: false, message: errorMessage };
+      if (typeof callback === "function") {
+        callback(errResponse);
+      } else {
+        socket.emit(`${eventName}_result`, errResponse);
+      }
+    }
+  };
+}
 
 // アバターアイテムの着脱処理
 async function handleAvatarItemUse({ socket, player, connection, item, slotIndex, catalogItem, requestedItemName }) {
@@ -8622,11 +9666,11 @@ const DROP_DATABASE = {
 };
 
 const DROP_CHANCE_TABLES = {
-  "Drop_Monster1": { "drop_rate": 100, "sword_r5_07": 50, "ring_sakura": 50, "ring_emerald": 50, "shield": 80,　"sword": 80, "exp": 80, "scroll30_shield": 80, "scroll30_sword": 80, "avatar_x11_y15": 50, "proof_monster1": 80, "scroll60_shield": 50, "normal_gold": 70, "avatar": 10, "pouch": 10 }, // 50%でドロップ、そのうち20%で金塊
+  "Drop_Monster1": { "drop_rate": 100, "paper": 50, "paper2": 50, "paper3": 50, "sword_r5_07": 50, "ring_sakura": 50, "ring_emerald": 50, "shield": 80,　"sword": 80, "exp": 80, "scroll30_shield": 80, "scroll30_sword": 80, "avatar_x11_y15": 50, "proof_monster1": 80, "scroll60_shield": 50, "normal_gold": 70, "avatar": 10, "pouch": 10 }, // 50%でドロップ、そのうち20%で金塊
   "Drop_Monster2": { "drop_rate": 100, "normal_gold": 70, "shield": 100,　"sword": 100, "avatar_x11_y15": 80, "avatar_x07_y12": 80 },
   "Drop_Monster3": { "drop_rate": 100, "normal_gold": 50 },
   "Drop_Monster4": { "drop_rate": 100, "normal_gold": 80, "treasure": 80, "sweets": 80, "shield": 20 },
-  "Drop_Monster8": { "drop_rate": 100, "normal_gold": 50, "pouch_slime":50 },
+  "Drop_Monster8": { "drop_rate": 100, "ring_silver": 50, "ring_amber": 50, "ring_amethyst": 50, "ring_crimson": 50, "ring_emerald": 50, "ring_gold": 50, "ring_ice": 50, "ring_neon": 50, "ring_obsidian": 50, "ring_sakura": 50, "pouch_slime":50 },
   
   // --- 🌟 Drop1用のオーラテーブル ---
   "Drop_Monster1_Gold": { "drop_rate": 100, "treasure": 60 },
@@ -9392,6 +10436,50 @@ function hashCode(str) {
 // ============================================================
 // :::SPAWN_DROP::: 🎁 アイテムの抽選・性能鑑定・チャンネル配置
 // ============================================================
+async function fetchWikiImagesForDrop() {
+    const sql = `
+        SELECT
+            id,
+            image_id,
+            title,
+            file_name,
+            mime_type,
+            width,
+            height,
+            file_size_bytes,
+            storage_type,
+            image_url,
+            image_data,
+            is_public,
+            status,
+            author_id,
+            created_at,
+            updated_at
+        FROM wiki_images
+        WHERE is_public = 1
+          AND (
+            (image_url IS NOT NULL AND image_url != '')
+            OR (image_data IS NOT NULL AND image_data != '')
+          )
+        ORDER BY id DESC
+        LIMIT 200
+    `;
+
+    const [rows] = await pool.execute(sql);
+    const list = Array.isArray(rows) ? rows : [];
+
+    if (list.length > 0) {
+        if (typeof global !== 'undefined') {
+            global.cachedWikiImages = list;
+        }
+        if (typeof cachedWikiImages !== 'undefined') {
+            cachedWikiImages = list;
+        }
+    }
+
+    return list;
+}
+
 function spawnDropItems(enemy, chId) {
 
 	// 停止 2026-9-24
@@ -9442,21 +10530,93 @@ function spawnDropItems(enemy, chId) {
             }
         }
 
-        // --- 4. アイテムの生成と配置 ---
-        const fixedSpawnY = enemy.y + (enemy.h || 32) - 50;
-        const centerX = enemy.x + (enemy.w || 32) / 2;
-		
-		// ★テスト用：敵を倒したら100%で写真ドロップを1つ追加（あとで 0.2 などに変更可能）
-        if (Math.random() < 1.0) {
+        // --- 4. アイテムの生成と配置（モンスター基軸で均等＆コンパクトに拡散） ---
+        const enemyWidth = enemy.w || 32;
+        const enemyHeight = enemy.h || 32;
+        const originX = enemy.x + enemyWidth / 2;
+        const originY = enemy.y + enemyHeight / 2;
+        const fixedSpawnY = originY - 12;
+
+        // 🌟 wiki_images 専用：現在メモリにあるキャッシュのみを同期参照
+        const rawWikiList = (typeof global !== 'undefined' && Array.isArray(global.cachedWikiImages) && global.cachedWikiImages.length > 0)
+            ? global.cachedWikiImages
+            : ((typeof cachedWikiImages !== 'undefined' && Array.isArray(cachedWikiImages)) ? cachedWikiImages : []);
+
+        const validWikiPhotos = Array.isArray(rawWikiList)
+            ? rawWikiList.filter(r => {
+                if (!r || typeof r !== 'object') return false;
+                const src = r.image_url || r.image_data || r.photo_src || '';
+                return typeof src === 'string' && src.trim().length > 0;
+            })
+            : [];
+
+        if (validWikiPhotos.length === 0 && typeof fetchWikiImagesForDrop === 'function') {
+            fetchWikiImagesForDrop().catch(err => {
+                console.error('❌ [PHOTO_DROP_WIKI_PREFETCH_ERROR]:', err);
+            });
+        }
+
+        // ★ 100%ドロップ維持：wiki_images に有効な画像があるときのみ、他のアイテムと同時に追加
+        if (validWikiPhotos.length > 0) {
             itemsToDrop.push('photo_drop');
+        }
+
+        // 🌟 モンスターカードも「他のアイテムと同じ並び」に入れるため itemsToDrop へ合流
+        // （重複を許容して1枚〜2枚追加したい場合はここで push）
+        const rawMonsterType = enemy.type || enemy.monsterKey || enemy.name || 'monster1';
+        const monsterKey = String(rawMonsterType).toLowerCase().replace(/\s+/g, '');
+        let baseCardName = enemy.displayName || enemy.name || monsterKey;
+        if (!baseCardName.includes('カード')) {
+            baseCardName += 'カード';
+        }
+        const cardId = enemy.cardId || (40000 + Math.abs(typeof hashCode === 'function' ? hashCode(monsterKey) : 0) % 1000);
+        const rankNames = {
+            1: 'ブロンズ',
+            2: 'シルバー',
+            3: 'ゴールド',
+            4: 'プラチナ',
+            5: 'ダイヤモンド',
+            6: '虹'
+        };
+
+        const cardDropChance = 95.0; // 必要に応じて調整
+        const cardRollCount = 1;    // 二つ出てもよい設定（1にすれば1枚）
+        for (let c = 0; c < cardRollCount; c++) {
+            if (Math.random() * 100 <= cardDropChance) {
+                const cardRank = Math.floor(Math.random() * 6) + 1;
+                itemsToDrop.push({
+                    type: 'monster_card',
+                    cardId: cardId,
+                    cardRank: cardRank,
+                    monsterKey: monsterKey,
+                    name: `${baseCardName} (${rankNames[cardRank]})`,
+                    displayName: `${baseCardName} (${rankNames[cardRank]})`,
+                    display_name: `${baseCardName} (${rankNames[cardRank]})`,
+                    iconUrl: `/card_assets/${monsterKey.charAt(0).toUpperCase() + monsterKey.slice(1)}.png`,
+                    icon_url: `/card_assets/${monsterKey.charAt(0).toUpperCase() + monsterKey.slice(1)}.png`
+                });
+            }
         }
 
         if (itemsToDrop.length === 0) return;
 
-        itemsToDrop.forEach((type, i) => {
-            // 配置計算
-            const spread = 15;
-            const offsetX = (i - (itemsToDrop.length - 1) / 2) * spread;
+        const totalCount = itemsToDrop.length;
+        // 🌟 幅を節約しつつ、アイテム同士が少し重なる程度の均等間隔
+        const stepX = totalCount > 10 ? 7 : (totalCount > 5 ? 9 : 11);
+        const maxHalf = Math.max(1, (totalCount - 1) / 2);
+
+        itemsToDrop.forEach((entry, i) => {
+            const isCardDrop = Boolean(entry && typeof entry === 'object' && entry.type === 'monster_card');
+            const type = isCardDrop ? entry.type : entry;
+
+            // 🌟 モンスター中心（originX）を基準に全アイテム（カード含む）を均等な等間隔で配置
+            const centeredIndex = i - (totalCount - 1) / 2;
+            const offsetX = centeredIndex * stepX;
+
+            // 🌟 中心からの均等な比率に合わせて横幅を抑えつつ外へ広がる初速を付与
+            const ratio = centeredIndex / maxHalf;
+            const outwardVx = ratio * 2.0;
+            const outwardVy = -4.2 - Math.abs(ratio) * 0.8;
 
             // アイテムの個別性能鑑定 (既存のロジック)
             const stats = identifyItem(type);
@@ -9511,10 +10671,10 @@ function spawnDropItems(enemy, chId) {
             // アイテムオブジェクトの組み立て
             const newItem = {
                 id: Date.now() + Math.random() + i,
-                x: centerX + offsetX,
-                y: fixedSpawnY,
-                vx: 0,
-                vy: -4 - Math.random() * 2,
+                x: originX + offsetX,
+                y: fixedSpawnY - Math.abs(centeredIndex) * 1.2,
+                vx: outwardVx,
+                vy: outwardVy,
                 type: type,
                 ch: chId, // 🌟 どのチャンネルのアイテムか保持
 				
@@ -9555,6 +10715,21 @@ function spawnDropItems(enemy, chId) {
                 totalALLStats: calcInitialStatTotal
             };
 
+            // カードドロップ時のプロパティ反映
+            if (isCardDrop) {
+                newItem.category = 'card';
+                newItem.isCard = true;
+                newItem.cardId = entry.cardId;
+                newItem.cardRank = entry.cardRank;
+                newItem.rank = entry.cardRank;
+                newItem.monsterKey = entry.monsterKey;
+                newItem.name = entry.name;
+                newItem.displayName = entry.displayName;
+                newItem.display_name = entry.display_name;
+                newItem.iconUrl = entry.iconUrl;
+                newItem.icon_url = entry.icon_url;
+            }
+
             // 特殊処理（メダル・金塊・写真ドロップ）
             if (type === 'medal1') {
                 newItem.goldValue = enemy.money;
@@ -9563,48 +10738,29 @@ function spawnDropItems(enemy, chId) {
             } else if (type === 'gold_heart') {
                 newItem.goldValue = enemy.money * 3;
             } else if (type === 'photo_drop') {
+                const pickedPhoto = validWikiPhotos[Math.floor(Math.random() * validWikiPhotos.length)];
+                const src = pickedPhoto ? String(pickedPhoto.image_url || pickedPhoto.image_data || pickedPhoto.photo_src || '').trim() : '';
+
+                if (!pickedPhoto || !src) {
+                    return;
+                }
+
+                const resolvedId = pickedPhoto.image_id ?? pickedPhoto.id ?? null;
                 newItem.isPhoto = true;
                 newItem.category = 'photo';
-                newItem.name = '拾った写真';
-                newItem.photo_id = null;
-                newItem.photo_src = '';
-
-                const sourceList = (typeof global !== 'undefined' && Array.isArray(global.cachedMergedPhotos) && global.cachedMergedPhotos.length > 0)
-                    ? global.cachedMergedPhotos
-                    : ((typeof cachedMergedPhotos !== 'undefined' && Array.isArray(cachedMergedPhotos)) ? cachedMergedPhotos : []);
-
-                const validPhotos = sourceList.filter(p => p && p.photo_src);
-
-                if (validPhotos.length > 0) {
-                    const pickedPhoto = validPhotos[Math.floor(Math.random() * validPhotos.length)];
-                    newItem.photo_id = pickedPhoto.photo_id || null;
-                    newItem.name = pickedPhoto.photo_name || '拾った写真';
-                    newItem.photo_src = pickedPhoto.photo_src;
-                } else if (typeof fetchMergedPhotos === 'function') {
-                    fetchMergedPhotos()
-                        .then(list => {
-                            const fetchedValid = Array.isArray(list) ? list.filter(p => p && p.photo_src) : [];
-                            if (fetchedValid.length === 0) return;
-                            const pickedPhoto = fetchedValid[Math.floor(Math.random() * fetchedValid.length)];
-                            const chList = droppedItems[chId];
-                            const targetItem = Array.isArray(chList)
-                                ? chList.find(d => d && d.id === newItem.id && !d.isPickedUp)
-                                : null;
-                            if (targetItem) {
-                                targetItem.photo_id = pickedPhoto.photo_id || null;
-                                targetItem.name = pickedPhoto.photo_name || '拾った写真';
-                                targetItem.photo_src = pickedPhoto.photo_src;
-                                if (typeof sendState === 'function') sendState();
-                            }
-                        })
-                        .catch(err => {
-                            console.error('❌ [PHOTO_DROP_FETCH_ERROR]:', err);
-                        });
-                }
+                newItem.sourceTable = 'wiki_images';
+                newItem.wiki_image_id = resolvedId;
+                newItem.photo_id = resolvedId;
+                newItem.name = pickedPhoto.title || pickedPhoto.file_name || pickedPhoto.name || '拾った写真';
+                newItem.photo_src = src;
+                newItem.photoSrc = src;
+                newItem.iconUrl = src;
+                newItem.icon_url = src;
 
                 console.log('🔍 [PHOTO_DROP_SERVER]', {
                     itemId: newItem.id,
-                    validPhotosCount: validPhotos.length,
+                    sourceTable: newItem.sourceTable,
+                    validPhotosCount: validWikiPhotos.length,
                     hasPhotoSrc: Boolean(newItem.photo_src),
                     pickedId: newItem.photo_id,
                     srcHead: String(newItem.photo_src || '').slice(0, 80)
@@ -9727,7 +10883,24 @@ const SHOP_CONFIG = {
     targetIds: {
         consume: [201, 202, 203, 211, 213, 214, 215, 216, 217, 218],
         etc: [301, 302],
-        equip: [101, 102]
+        equip: [
+            101, 102,
+            // 剣 (10001〜10035)
+            10001, 10002, 10003, 10004, 10005, 10006, 10007,
+            10008, 10009, 10010, 10011, 10012, 10013, 10014,
+            10015, 10016, 10017, 10018, 10019, 10020, 10021,
+            10022, 10023, 10024, 10025, 10026, 10027, 10028,
+            10029, 10030, 10031, 10032, 10033, 10034, 10035,
+            // 盾 (20001〜20029)
+            20001, 20002, 20003, 20004, 20005, 20006,
+            20007, 20008, 20009, 20010, 20011,
+            20012, 20013, 20014, 20015, 20016, 20017,
+            20018, 20019, 20020, 20021, 20022, 20023,
+            20024, 20025, 20026, 20027, 20028, 20029,
+            // 指輪 (30001〜30010)
+            30001, 30002, 30003, 30004, 30005,
+            30006, 30007, 30008, 30009, 30010
+        ]
     }
 };
 
@@ -10869,7 +12042,7 @@ if (isFatalBlow) {
     spawnDropItems(nearest, chId);
 	
 	// 🌟 【ここに追加！】モンスターカードのドロップ判定
-    spawnMonsterCardDrop(nearest, chId);
+    //spawnMonsterCardDrop(nearest, chId);
 	
     p.score = (Number(p.score) || 0) + 100;
 }
@@ -12700,6 +13873,36 @@ async function broadcastLoginLogs(limit = 20) {
     } catch (err) {
         console.error('❌ [LOGIN_LOG] ブロードキャストエラー:', err.message);
     }
+}
+
+// 共通の登録処理（Socket.IO / ws どちらからでも呼べるようにする）
+async function handleCreatePage(rawPayload) {
+  const { page_name, page_reading, is_public } = rawPayload ?? {};
+
+  if (typeof page_name !== "string" || page_name.trim() === "") {
+    return { ok: false, message: "page_name は必須です" };
+  }
+
+  const cleanName = page_name.trim();
+  const cleanReading = typeof page_reading === "string" ? page_reading.trim() : "";
+  const publicFlag =
+    is_public === 1 || is_public === true || is_public === "1" ? 1 : 0;
+
+  // ※ テーブル名・カラム名・pool 変数は実際のDB構成に合わせて変更してください
+  const [result] = await pool.execute(
+    "INSERT INTO wiki_pages (page_name, page_reading, is_public) VALUES (?, ?, ?)",
+    [cleanName, cleanReading, publicFlag]
+  );
+
+  return {
+    ok: true,
+    id: result.insertId,
+    data: {
+      page_name: cleanName,
+      page_reading: cleanReading,
+      is_public: publicFlag,
+    },
+  };
 }
 
 // ============================================================

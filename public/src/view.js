@@ -994,69 +994,49 @@ for (let g = 0; g < 16; g++) {
 // ============================================================
 // :::LOAD_CHAR_FRAMES::: 🏃 プレイヤーキャラクター全フレームのロード
 // ============================================================
-/**
- * 役割：
- * - 特定のグループ・キャラ番号に基づき、全アニメーションのアセットパスを生成
- * - `IMAGE_DOMAIN` を用いたサーバーからの画像リクエスト
- * - 画像ロード完了時の `playerSprites` への動的格納
- * - デバッグ用の読み込み成否ログおよびロード済みチェックによる重複防止
- */
 function loadCharFrames(groupIndex, variantIndex) {
-    // 🛡️ 引数が未定義の場合のデフォルト値（00/01）
     if (groupIndex === undefined) groupIndex = 0;
     if (variantIndex === undefined) variantIndex = 1;
 
-    // 🛡️ 設定を見て、読み込みを制限するか決める
-	/*
-    if (VIEW_CONFIG.debug.onlyLoadSpecificChar) {
-        if (groupIndex !== selectedGroup || 
-            variantIndex !== selectedCharVar) {
-            console.warn(`⚠️ 読み込みスキップ: デバッグ設定により (${groupIndex}/${variantIndex}) は除外されました`);
-            return; 
-        }
-    }
-	*/
-
-    // 1. 🛑 異常な数値や読み込み済みチェック
     if (groupIndex < 0 || variantIndex < 1) return;
-    
+
     if (!playerSprites[groupIndex]) playerSprites[groupIndex] = {};
     if (playerSprites[groupIndex][variantIndex] && Object.keys(playerSprites[groupIndex][variantIndex]).length > 0) return;
 
-    // 2. 📂 フォルダ名の準備 (00, 01 のように2桁に揃える)
     playerSprites[groupIndex][variantIndex] = {};
     const groupNum = String(groupIndex).padStart(2, '0');
     const varNum = String(variantIndex).padStart(2, '0');
+    const baseDomain = (typeof IMAGE_DOMAIN === 'string' && IMAGE_DOMAIN.length > 0)
+        ? (IMAGE_DOMAIN.endsWith('/') ? IMAGE_DOMAIN : IMAGE_DOMAIN + '/')
+        : '';
 
-    // 3. 🏃 各アクションごとに画像を検索
     ACTIONS.forEach(action => {
         playerSprites[groupIndex][variantIndex][action] = [];
         const maxFrames = VIEW_CONFIG.actionFrames[action] || 1;
-        
+
         if (maxFrames <= 0) return;
 
         for (let i = 0; i < maxFrames; i++) {
             const img = new Image();
             const frameNum = String(i).padStart(2, '0');
-            
-            // 🖼️ 修正：数値だけの階層パス（group_ / Character プレフィックスを削除）
-            // 結果：char_assets/00/01/Idle/Characters-Character01-Idle_00.png
-            img.src = `${IMAGE_DOMAIN}char_assets/${groupNum}/${varNum}/${action}/Characters-Character${varNum}-${action}_${frameNum}.png`;
 
-            // 成功時
+            // クロスオリジン画像でも getImageData を使えるよう src 代入前に指定
+            img.crossOrigin = 'anonymous';
+            img.src = `${baseDomain}char_assets/${groupNum}/${varNum}/${action}/Characters-Character${varNum}-${action}_${frameNum}.png`;
+
             img.onload = () => {
-                playerSprites[groupIndex][variantIndex][action][i] = img; 
+                playerSprites[groupIndex][variantIndex][action][i] = img;
             };
-            
-            // 失敗時（デバッグ用にエラーを表示）
+
             img.onerror = () => {
                 console.error(`❌ 画像が見つかりません: ${img.src}`);
             };
         }
     });
-    
+
     console.log(`✅ グループ${groupNum} キャラ${varNum} の読み込みを開始しました`);
 }
+
 
 // ============================================================
 // 🧠 [SECTION 4: LOGIC] 判定・共通計算
@@ -3734,21 +3714,31 @@ function updateProfileEquipment(p) {
     const container = document.getElementById("profile-equip-slots");
     if (!container) return;
 
-    // 最新の hero 状態があれば優先して参照（プロフィール再オープン時の古いスナップショット巻き戻し防止）
     const latestHero = (typeof hero !== 'undefined' && hero && typeof hero === 'object')
         ? hero
         : ((typeof window !== 'undefined' && window.hero && typeof window.hero === 'object') ? window.hero : null);
 
-    const targetPlayer = latestHero
-        ? Object.assign({}, p || {}, latestHero, {
+    // 表示対象 p が自分自身かどうかを判定
+    const isSelf = Boolean(
+        p && latestHero && (
+            p === latestHero ||
+            (p.id !== undefined && latestHero.id !== undefined && String(p.id) === String(latestHero.id)) ||
+            (p.dbId !== undefined && latestHero.dbId !== undefined && String(p.dbId) === String(latestHero.dbId)) ||
+            (p.userId !== undefined && latestHero.userId !== undefined && String(p.userId) === String(latestHero.userId))
+        )
+    );
+
+    // 自分自身のときだけ最新の hero 状態を優先し、他プレイヤーは p 自身のデータのみを使う
+    const targetPlayer = isSelf
+        ? Object.assign({}, p, latestHero, {
             inventory: Array.isArray(latestHero.inventory)
                 ? latestHero.inventory
-                : (p && Array.isArray(p.inventory) ? p.inventory : []),
+                : (Array.isArray(p.inventory) ? p.inventory : []),
             equipment: (latestHero.equipment && typeof latestHero.equipment === 'object')
                 ? latestHero.equipment
-                : (p && p.equipment)
+                : p.equipment
         })
-        : p;
+        : (p || {});
 
     // 一旦中身をクリア
     container.innerHTML = "";
@@ -5953,6 +5943,38 @@ socket.on('inventory_update', (data) => {
                 shield: null,
                 cape: null
             };
+            targetHero.equippedRing = null;
+            targetHero.ringKey = null;
+            if (!targetHero.equipped || typeof targetHero.equipped !== 'object') {
+                targetHero.equipped = {};
+            }
+            targetHero.equipped.ring = null;
+
+            const resolveEquippedRingKey = (eqItem) => {
+                if (!eqItem) return null;
+                const rawId = Number(eqItem.item_id ?? eqItem.itemId ?? eqItem.id ?? 0);
+                const candidates = [
+                    eqItem.item_key,
+                    eqItem.itemKey,
+                    eqItem.equip_key,
+                    eqItem.equipKey,
+                    eqItem.type,
+                    eqItem.item_type,
+                    eqItem.name,
+                    eqItem.code,
+                    eqItem.slug,
+                ];
+                for (const c of candidates) {
+                    if (typeof c === 'string' && c.trim() !== '') {
+                        const lower = c.trim().toLowerCase();
+                        if (lower === 'ring_emerald' || lower.startsWith('ring_')) {
+                            return lower;
+                        }
+                    }
+                }
+                if (rawId === 30005) return 'ring_emerald';
+                return 'ring';
+            };
 
             // インベントリから装備中（isEquipped または is_equipped === 1）のものを探してセット
             newInventory.forEach(item => {
@@ -5978,6 +6000,10 @@ socket.on('inventory_update', (data) => {
                         targetHero.equipment.belt = item;
                     } else if (itemIdNum === 30005 || itemType === 'ring' || itemType.startsWith('ring_') || itemCat === 'ring') {
                         targetHero.equipment.ring = item;
+                        const ringKey = resolveEquippedRingKey(item);
+                        targetHero.equippedRing = ringKey;
+                        targetHero.ringKey = ringKey;
+                        targetHero.equipped.ring = ringKey;
                     } else if (itemType === 'cape' || itemType === 'cloak' || itemCat === 'cape') {
                         targetHero.equipment.cape = item;
                     }
@@ -10820,7 +10846,7 @@ window.badgeImg.src = '//imglive.net/badge.png';
 // :::PLAYER_NAME_STYLE::: ✨ プレイヤー名装飾設定
 // ============================================================
 // 'default' / 'gold' / 'neon' / 'sakura' / 'crimson'
-let PLAYER_NAME_STYLE_PRESET = 'neon';
+let PLAYER_NAME_STYLE_PRESET = 'default';
 
 const PLAYER_NAME_STYLES = {
     default: {
@@ -10931,6 +10957,75 @@ function setPlayerNameStyle(presetName) {
     return PLAYER_NAME_STYLE_PRESET;
 }
 
+const RING_ITEMS = new Set([
+    'ring_silver',
+    'ring_amber',
+    'ring_amethyst',
+    'ring_crimson',
+    'ring_emerald',
+    'ring_gold',
+    'ring_ice',
+    'ring_neon',
+    'ring_obsidian',
+    'ring_sakura'
+]);
+
+function isAnyRingEquipped(p, isMe, targetRings = RING_ITEMS) {
+    const target = isMe ? ((typeof hero !== 'undefined' && hero) ? hero : p) : p;
+    if (!target) return false;
+
+    const ringSet = (targetRings instanceof Set)
+        ? targetRings
+        : new Set(Array.isArray(targetRings) ? targetRings : [targetRings]);
+
+    const matchesRing = (entry) => {
+        if (!entry) return false;
+
+        if (typeof entry === 'string') {
+            return ringSet.has(entry) || entry.startsWith('ring_');
+        }
+
+        if (typeof entry === 'object') {
+            const candidates = [
+                entry.id,
+                entry.item_id,
+                entry.itemId,
+                entry.code,
+                entry.name
+            ];
+            if (candidates.some((v) => v !== undefined && v !== null && ringSet.has(String(v)))) {
+                return true;
+            }
+            if (entry.category === 'ring') {
+                return true;
+            }
+            if (typeof entry.name === 'string' && entry.name.startsWith('ring_')) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+
+    const eq = target.equipped ?? target.equipment ?? target.equip ?? null;
+    if (!eq) return false;
+
+    if (Array.isArray(eq)) {
+        return eq.some(matchesRing);
+    }
+
+    if (typeof eq === 'object') {
+        return Object.values(eq).some(matchesRing);
+    }
+
+    return false;
+}
+
+// 既存の関数名で呼び出している箇所がある場合の後方互換ラッパー
+function isRingEmeraldEquipped(p, isMe) {
+    return isAnyRingEquipped(p, isMe, RING_ITEMS);
+}
+
 // ============================================================
 // :::PLAYER_NAME_STYLE_CMD::: 💬 /namestyle チャットコマンド処理
 // ============================================================
@@ -10968,6 +11063,68 @@ function handlePlayerNameStyleCommand(text) {
 // ============================================================
 // :::DRAW_PLAYER_UI::: 🏷️ キャラクター頭上UI（HPバー・名前）の表示
 // ============================================================
+const RING_STYLE_MAP = {
+    '30001': 'silver',
+    '30002': 'amber',
+    '30003': 'amethyst',
+    '30004': 'crimson',
+    '30005': 'emerald',
+    '30006': 'gold',
+    '30007': 'ice',
+    '30008': 'neon',
+    '30009': 'obsidian',
+    '30010': 'sakura',
+    ring_silver: 'silver',
+    ring_amber: 'amber',
+    ring_amethyst: 'amethyst',
+    ring_crimson: 'crimson',
+    ring_emerald: 'emerald',
+    ring_gold: 'gold',
+    ring_ice: 'ice',
+    ring_neon: 'neon',
+    ring_obsidian: 'obsidian',
+    ring_sakura: 'sakura'
+};
+
+function resolveEquippedRingStyleKey(p, isMe) {
+    const target = isMe ? ((typeof hero !== 'undefined' && hero) ? hero : p) : p;
+    if (!target) return null;
+
+    const eq = target.equipped ?? target.equipment ?? target.equip ?? null;
+    if (!eq) return null;
+
+    const entries = Array.isArray(eq) ? eq : Object.values(eq);
+
+    for (const entry of entries) {
+        if (!entry) continue;
+
+        if (typeof entry === 'string') {
+            if (RING_STYLE_MAP[entry]) return RING_STYLE_MAP[entry];
+            if (entry.startsWith('ring_')) {
+                const suffix = entry.slice('ring_'.length);
+                if (typeof PLAYER_NAME_STYLES !== 'undefined' && PLAYER_NAME_STYLES[suffix]) {
+                    return suffix;
+                }
+            }
+        } else if (typeof entry === 'object') {
+            const keys = [entry.id, entry.item_id, entry.itemId, entry.code, entry.name];
+            for (const k of keys) {
+                if (k !== undefined && k !== null && RING_STYLE_MAP[String(k)]) {
+                    return RING_STYLE_MAP[String(k)];
+                }
+            }
+            if (typeof entry.name === 'string' && entry.name.startsWith('ring_')) {
+                const suffix = entry.name.slice('ring_'.length);
+                if (typeof PLAYER_NAME_STYLES !== 'undefined' && PLAYER_NAME_STYLES[suffix]) {
+                    return suffix;
+                }
+            }
+        }
+    }
+
+    return null;
+}
+
 function drawPlayerUI(ctx, p, isMe, pW, frame) {
 
     // 💡 自分(isMe)なら hero を、他人なら p を参照するステータス判定
@@ -10999,7 +11156,11 @@ function drawPlayerUI(ctx, p, isMe, pW, frame) {
     }
 
     // --- 2. 装飾プリセットと表示名の決定 ---
-    const styleCfg = PLAYER_NAME_STYLES[PLAYER_NAME_STYLE_PRESET] || PLAYER_NAME_STYLES.default;
+    const ringStyleKey = resolveEquippedRingStyleKey(p, isMe);
+    const activeStyleKey = (ringStyleKey && PLAYER_NAME_STYLES[ringStyleKey])
+        ? ringStyleKey
+        : PLAYER_NAME_STYLE_PRESET;
+    const styleCfg = PLAYER_NAME_STYLES[activeStyleKey] || PLAYER_NAME_STYLES.default;
     const rawName = p.name || "Player";
     
     // フォントの設定
@@ -11689,7 +11850,6 @@ baseY = (typeLower === 'monster3' || en.y > VIEW_CONFIG.groundThreshold)
     }
 }
 
-// 🌟 スプライト画像の透明余白を除いた実描画領域（比率）を取得・キャッシュする関数
 function getSpriteOpaqueBoundsRatio(img) {
     if (!img || !img.complete || img.naturalWidth === 0 || img.naturalHeight === 0) {
         return null;
@@ -11710,14 +11870,17 @@ function getSpriteOpaqueBoundsRatio(img) {
         offCanvas.width = w;
         offCanvas.height = h;
         const offCtx = offCanvas.getContext('2d', { willReadFrequently: true });
-        if (!offCtx) return null;
+        if (!offCtx) {
+            window._spriteOpaqueBoundsCache.set(img, null);
+            return null;
+        }
 
         offCtx.clearRect(0, 0, w, h);
         offCtx.drawImage(img, 0, 0, w, h);
 
         const data = offCtx.getImageData(0, 0, w, h).data;
         let minX = w, minY = h, maxX = -1, maxY = -1;
-        const alphaThreshold = 16; // ほぼ透明なノイズを除外
+        const alphaThreshold = 16;
 
         for (let y = 0; y < h; y++) {
             const rowOffset = y * w * 4;
@@ -11732,7 +11895,6 @@ function getSpriteOpaqueBoundsRatio(img) {
             }
         }
 
-        // 完全透明画像の場合はフォールバック
         if (maxX < minX || maxY < minY) {
             const fallback = { left: 0, right: 1, top: 0, bottom: 1 };
             window._spriteOpaqueBoundsCache.set(img, fallback);
@@ -11748,7 +11910,8 @@ function getSpriteOpaqueBoundsRatio(img) {
         window._spriteOpaqueBoundsCache.set(img, ratios);
         return ratios;
     } catch (err) {
-        // セキュリティ制限（CORS等）でピクセル読取不可の場合は全体枠を返す
+        // CORS等で読めない画像はキャッシュして繰り返しエラーが出ないようにする
+        window._spriteOpaqueBoundsCache.set(img, null);
         return null;
     }
 }
@@ -23949,10 +24112,18 @@ canvas.addEventListener('click', (event) => {
 // 🛡️ 装備着脱などでステータスが更新された時の受け取り
 // 🖥️ クライアント側の受信処理の例
 socket.on('player_status_update', (data) => {
-    if (!hero) return;
+    if (!hero || !data) return;
 
     // 🌟 サーバーから送られてきたすべてのステータス（baseStrやbonusStrを含む）を hero に反映！
     Object.assign(hero, data);
+
+    if ('equippedRing' in data) {
+        hero.equippedRing = data.equippedRing;
+        hero.ringKey = data.equippedRing;
+    }
+    if (data.equipped && typeof data.equipped === 'object') {
+        hero.equipped = Object.assign({}, hero.equipped || {}, data.equipped);
+    }
 
     console.log('[StatusUpdate Received]', hero);
 });
