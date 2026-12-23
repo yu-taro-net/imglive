@@ -1418,14 +1418,107 @@ async function fetchMergedPhotos() {
     return mergedPhotos;
 }
 
-// 📖 クライアントからの写真データ要求を受けて、PHP経由でロリポップのDBから取得する（フォトテーブル追加版）
+// ============================================================
+// :::SPAWN_DROP::: 🎁 アイテムの抽選・性能鑑定・チャンネル配置
+// ============================================================
+function resolveWikiPhotoSrc(row) {
+    if (!row || typeof row !== 'object') return '';
+
+    const directUrl = typeof row.image_url === 'string' ? row.image_url.trim() : '';
+    if (directUrl) return directUrl;
+
+    const rawData = typeof row.image_data === 'string'
+        ? row.image_data.trim()
+        : (typeof row.photo_src === 'string' ? row.photo_src.trim() : '');
+    if (!rawData) return '';
+
+    if (rawData.startsWith('data:') || rawData.startsWith('http://') || rawData.startsWith('https://') || rawData.startsWith('/')) {
+        return rawData;
+    }
+
+    const mimeType = (typeof row.mime_type === 'string' && row.mime_type.trim()) ? row.mime_type.trim() : 'image/png';
+    return `data:${mimeType};base64,${rawData}`;
+}
+
+function formatWikiPhotoForClient(row, index = 0) {
+    const resolvedSrc = resolveWikiPhotoSrc(row);
+    const resolvedId = row.image_id ?? row.id ?? `wiki_${index}`;
+    const resolvedName = row.title || row.file_name || `フォト：${resolvedId}`;
+
+    return {
+        ...row,
+        photo_id: resolvedId,
+        image_id: row.image_id ?? resolvedId,
+        photo_name: resolvedName,
+        title: resolvedName,
+        photo_src: resolvedSrc,
+        photo_width: row.width || 200,
+        photo_height: row.height || 200
+    };
+}
+
+async function fetchWikiImagesForDrop() {
+    const sql = `
+        SELECT
+            id,
+            image_id,
+            title,
+            file_name,
+            mime_type,
+            width,
+            height,
+            file_size_bytes,
+            storage_type,
+            image_url,
+            image_data,
+            is_public,
+            status,
+            author_id,
+            created_at,
+            updated_at
+        FROM wiki_images
+        WHERE is_public = 1
+          AND (
+            (image_url IS NOT NULL AND image_url != '')
+            OR (image_data IS NOT NULL AND image_data != '')
+          )
+        ORDER BY id DESC
+        LIMIT 200
+    `;
+
+    const [rows] = await pool.execute(sql);
+    const list = Array.isArray(rows) ? rows : [];
+
+    if (list.length > 0) {
+        if (typeof global !== 'undefined') {
+            global.cachedWikiImages = list;
+        }
+        if (typeof cachedWikiImages !== 'undefined') {
+            cachedWikiImages = list;
+        }
+    }
+
+    return list;
+}
+
+// 📖 クライアントからの写真データ要求を受けて、wiki_images から取得して返す
 socket.on('request_photo_data', async () => {
     console.log("📡 [DEBUG] クライアントから写真データの要求を受信しました");
     try {
-        const mergedPhotos = await fetchMergedPhotos();
-        if (mergedPhotos.length > 0) {
-            console.log("📡 [DEBUG] 写真データを " + mergedPhotos.length + " 件構築しました！");
-            socket.emit('receive_photo_data', { photos: mergedPhotos });
+        const existingCache = (typeof global !== 'undefined' && Array.isArray(global.cachedWikiImages) && global.cachedWikiImages.length > 0)
+            ? global.cachedWikiImages
+            : ((typeof cachedWikiImages !== 'undefined' && Array.isArray(cachedWikiImages) && cachedWikiImages.length > 0) ? cachedWikiImages : null);
+
+        const rawRows = existingCache || await fetchWikiImagesForDrop();
+        const formattedPhotos = Array.isArray(rawRows)
+            ? rawRows
+                .map((row, idx) => formatWikiPhotoForClient(row, idx))
+                .filter(item => Boolean(item.photo_src))
+            : [];
+
+        if (formattedPhotos.length > 0) {
+            console.log("📡 [DEBUG] wiki_images から写真データを " + formattedPhotos.length + " 件構築しました！");
+            socket.emit('receive_photo_data', { photos: formattedPhotos });
         } else {
             socket.emit('receive_photo_data', { photos: [] });
         }
@@ -10431,53 +10524,6 @@ function hashCode(str) {
         hash |= 0;
     }
     return Math.abs(hash);
-}
-
-// ============================================================
-// :::SPAWN_DROP::: 🎁 アイテムの抽選・性能鑑定・チャンネル配置
-// ============================================================
-async function fetchWikiImagesForDrop() {
-    const sql = `
-        SELECT
-            id,
-            image_id,
-            title,
-            file_name,
-            mime_type,
-            width,
-            height,
-            file_size_bytes,
-            storage_type,
-            image_url,
-            image_data,
-            is_public,
-            status,
-            author_id,
-            created_at,
-            updated_at
-        FROM wiki_images
-        WHERE is_public = 1
-          AND (
-            (image_url IS NOT NULL AND image_url != '')
-            OR (image_data IS NOT NULL AND image_data != '')
-          )
-        ORDER BY id DESC
-        LIMIT 200
-    `;
-
-    const [rows] = await pool.execute(sql);
-    const list = Array.isArray(rows) ? rows : [];
-
-    if (list.length > 0) {
-        if (typeof global !== 'undefined') {
-            global.cachedWikiImages = list;
-        }
-        if (typeof cachedWikiImages !== 'undefined') {
-            cachedWikiImages = list;
-        }
-    }
-
-    return list;
 }
 
 function spawnDropItems(enemy, chId) {
