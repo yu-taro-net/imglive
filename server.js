@@ -10752,10 +10752,11 @@ function spawnDropItems(enemy, chId) {
                 newItem.wiki_image_id = resolvedId;
                 newItem.photo_id = resolvedId;
                 newItem.name = pickedPhoto.title || pickedPhoto.file_name || pickedPhoto.name || '拾った写真';
-                newItem.photo_src = src;
-                newItem.photoSrc = src;
-                newItem.iconUrl = src;
-                newItem.icon_url = src;
+                // [切り分け用] src系プロパティを一時的に空にして挙動を確認
+                newItem.photo_src = '';
+                newItem.photoSrc = '';
+                newItem.iconUrl = '';
+                newItem.icon_url = '';
 
                 console.log('🔍 [PHOTO_DROP_SERVER]', {
                     itemId: newItem.id,
@@ -10763,7 +10764,7 @@ function spawnDropItems(enemy, chId) {
                     validPhotosCount: validWikiPhotos.length,
                     hasPhotoSrc: Boolean(newItem.photo_src),
                     pickedId: newItem.photo_id,
-                    srcHead: String(newItem.photo_src || '').slice(0, 80)
+                    srcHead: String(src || '').slice(0, 80)
                 });
             }
 
