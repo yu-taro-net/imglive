@@ -10752,11 +10752,10 @@ function spawnDropItems(enemy, chId) {
                 newItem.wiki_image_id = resolvedId;
                 newItem.photo_id = resolvedId;
                 newItem.name = pickedPhoto.title || pickedPhoto.file_name || pickedPhoto.name || '拾った写真';
-                // [切り分け用] src系プロパティを一時的に空にして挙動を確認
-                newItem.photo_src = '';
-                newItem.photoSrc = '';
-                newItem.iconUrl = '';
-                newItem.icon_url = '';
+                newItem.photo_src = src;
+                newItem.photoSrc = src;
+                newItem.iconUrl = src;
+                newItem.icon_url = src;
 
                 console.log('🔍 [PHOTO_DROP_SERVER]', {
                     itemId: newItem.id,
@@ -10764,7 +10763,7 @@ function spawnDropItems(enemy, chId) {
                     validPhotosCount: validWikiPhotos.length,
                     hasPhotoSrc: Boolean(newItem.photo_src),
                     pickedId: newItem.photo_id,
-                    srcHead: String(src || '').slice(0, 80)
+                    srcHead: String(newItem.photo_src || '').slice(0, 80)
                 });
             }
 
@@ -13453,7 +13452,14 @@ function sendState() {
             const channelEnemies = enemies[i] || [];
             
             // 💎 そのチャンネルのドロップアイテムを取得（なければ空配列）
-            const channelDrops = droppedItems[i] || [];
+            // [切り分け用] photo_drop の src 系プロパティを state 配信時に一時除外して挙動を確認
+            const channelDrops = (droppedItems[i] || []).map(it => {
+                if (it && (it.type === 'photo_drop' || it.isPhoto)) {
+                    const { photo_src, photoSrc, iconUrl, icon_url, ...rest } = it;
+                    return rest;
+                }
+                return it;
+            });
 
             // ✨ 🌟 そのチャンネルで発生したエフェクトだけを抽出
             const roomPickedItems = lastPickedItems.filter(item => item.ch === i);
