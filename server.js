@@ -10587,24 +10587,22 @@ function spawnDropItems(enemy, chId) {
             ? global.cachedWikiImages
             : ((typeof cachedWikiImages !== 'undefined' && Array.isArray(cachedWikiImages)) ? cachedWikiImages : []);
 
-        // 毎撃破ごとの全件 filter 走査（重さの切り分け・軽減時はコメントアウト）
-        // const validWikiPhotos = Array.isArray(rawWikiList)
-        //     ? rawWikiList.filter(r => r && typeof r === 'object' && (r.image_url || r.image_data || r.photo_src))
-        //     : [];
-        const validWikiPhotos = [];
+		console.log('[WIKI_CACHE_CHECK]', rawWikiList.length);
+		
+        const validWikiPhotos = Array.isArray(rawWikiList)
+            ? rawWikiList.filter(r => r && typeof r === 'object' && (r.image_url || r.image_data || r.photo_src))
+            : [];
 
-        // キャッシュ空時の自動プリフェッチ呼び出し（重さの切り分け・軽減時はコメントアウト）
-        // if (validWikiPhotos.length === 0 && typeof fetchWikiImagesForDrop === 'function') {
-        //     fetchWikiImagesForDrop().catch(err => {
-        //         console.error('❌ [PHOTO_DROP_WIKI_PREFETCH_ERROR]:', err);
-        //     });
-        // }
+        if (validWikiPhotos.length === 0 && typeof fetchWikiImagesForDrop === 'function') {
+            fetchWikiImagesForDrop().catch(err => {
+                console.error('❌ [PHOTO_DROP_WIKI_PREFETCH_ERROR]:', err);
+            });
+        }
 
         // ★ wiki_images に有効な画像があるときのみ、他のアイテムと同時に追加
-        // photo_drop のドロップ追加（重さの切り分け・軽減時はコメントアウト）
-        // if (validWikiPhotos.length > 0) {
-        //     itemsToDrop.push('photo_drop');
-        // }
+        if (validWikiPhotos.length > 0) {
+            itemsToDrop.push('photo_drop');
+        }
 
         // 🌟 モンスターカードも「他のアイテムと同じ並び」に入れるため itemsToDrop へ合流
         const rawMonsterType = enemy.type || enemy.monsterKey || enemy.name || 'monster1';
@@ -10648,10 +10646,9 @@ function spawnDropItems(enemy, chId) {
         const stepX = totalCount > 10 ? 7 : (totalCount > 5 ? 9 : 11);
         const maxHalf = Math.max(1, (totalCount - 1) / 2);
 
-        // グローバル写真マップの初期化（重さの切り分け・軽減時はコメントアウト）
-        // if (typeof global !== 'undefined' && !global._photoSrcById) {
-        //     global._photoSrcById = Object.create(null);
-        // }
+        if (typeof global !== 'undefined' && !global._photoSrcById) {
+            global._photoSrcById = Object.create(null);
+        }
 
         itemsToDrop.forEach((entry, i) => {
             const isCardDrop = Boolean(entry && typeof entry === 'object' && entry.type === 'monster_card');
@@ -10766,35 +10763,35 @@ function spawnDropItems(enemy, chId) {
             } else if (type === 'gold_heart') {
                 newItem.goldValue = enemy.money * 3;
             } else if (type === 'photo_drop') {
-				console.log('[PHOTO_DROP_CHECK]', {
-    id: resolvedId,
-    isDataUrl: src.startsWith('data:'),
-    length: src.length
-});
-                // photo_drop のデータ付与処理（重さの切り分け・軽減時はコメントアウト）
-                // const pickedPhoto = validWikiPhotos[Math.floor(Math.random() * validWikiPhotos.length)];
-                // const src = pickedPhoto
-                //     ? ((typeof resolveWikiPhotoSrc === 'function')
-                //         ? resolveWikiPhotoSrc(pickedPhoto)
-                //         : String(pickedPhoto.image_url || pickedPhoto.image_data || pickedPhoto.photo_src || ''))
-                //     : '';
-                //
-                // if (!pickedPhoto || !src) {
-                //     return;
-                // }
-                //
-                // const resolvedId = pickedPhoto.image_id ?? pickedPhoto.id ?? null;
-                // if (typeof global !== 'undefined' && global._photoSrcById && resolvedId != null) {
-                //     global._photoSrcById[String(resolvedId)] = src;
-                // }
-                //
-                // newItem.isPhoto = true;
-                // newItem.category = 'photo';
-                // newItem.sourceTable = 'wiki_images';
-                // newItem.wiki_image_id = resolvedId;
-                // newItem.photo_id = resolvedId;
-                // newItem.name = pickedPhoto.title || pickedPhoto.file_name || pickedPhoto.name || '拾った写真';
-                // newItem.photo_src = src;
+                const pickedPhoto = validWikiPhotos[Math.floor(Math.random() * validWikiPhotos.length)];
+                const src = pickedPhoto
+                    ? ((typeof resolveWikiPhotoSrc === 'function')
+                        ? resolveWikiPhotoSrc(pickedPhoto)
+                        : String(pickedPhoto.image_url || pickedPhoto.image_data || pickedPhoto.photo_src || ''))
+                    : '';
+
+                if (!pickedPhoto || !src) {
+                    return;
+                }
+
+                const resolvedId = pickedPhoto.image_id ?? pickedPhoto.id ?? null;
+                if (typeof global !== 'undefined' && global._photoSrcById && resolvedId != null) {
+                    global._photoSrcById[String(resolvedId)] = src;
+                }
+
+                newItem.isPhoto = true;
+                newItem.category = 'photo';
+                newItem.sourceTable = 'wiki_images';
+                newItem.wiki_image_id = resolvedId;
+                newItem.photo_id = resolvedId;
+                newItem.name = pickedPhoto.title || pickedPhoto.file_name || pickedPhoto.name || '拾った写真';
+                newItem.photo_src = src;
+
+                console.log('[PHOTO_DROP_CHECK]', {
+                    id: resolvedId,
+                    isDataUrl: String(src).startsWith('data:'),
+                    length: String(src).length
+                });
             }
 
             droppedItems[chId].push(newItem);
