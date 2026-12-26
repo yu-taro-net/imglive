@@ -1095,18 +1095,63 @@ function toggleSeriesWindow() {
 // 📦 サーバーから受け取った写真データを格納する変数
 let currentPhotoItems = [];
 
-// 📥 サーバーからの写真データを受信（1か所に集約）
-if (typeof socket !== 'undefined' && socket) {
+// 📥 サーバーからの写真データ受信＆写真ドロップ関連イベント（1か所に集約）
+if (typeof socket !== 'undefined' && socket && !socket._photoHandlersBound) {
+    socket._photoHandlersBound = true;
+
     socket.on('receive_photo_data', (data) => {
         console.log("📥 写真データを受信しました:", data);
-        const photos = (data && Array.isArray(data.photos)) ? data.photos : [];
+        const rawPhotos = (data && Array.isArray(data.photos)) ? data.photos : [];
+        const validPhotos = rawPhotos.filter(
+            p => p && typeof p.photo_src === 'string' && p.photo_src.trim() !== ''
+        );
 
-        currentPhotoItems = photos;
-        window.clientPhotoPool = photos;
+        currentPhotoItems = rawPhotos;
+        window.clientPhotoPool = validPhotos;
         window._photoPoolRequested = false;
+
+        console.log('受信した写真件数（有効）:', validPhotos.length);
+
+        if (validPhotos.length > 0 && window._pendingPhotoPickup) {
+            window._pendingPhotoPickup = false;
+            const picked = validPhotos[Math.floor(Math.random() * validPhotos.length)];
+            if (typeof collectDroppedPhoto === 'function') {
+                collectDroppedPhoto({
+                    type: 'photo_drop',
+                    isPhoto: true,
+                    photo_id: picked.photo_id || null,
+                    name: picked.photo_name || picked.name || '拾った写真',
+                    photo_src: picked.photo_src
+                });
+            }
+        }
 
         if (typeof renderPhotoList === 'function') {
             renderPhotoList();
+        }
+    });
+
+    socket.on('pickup_photo', (data) => {
+        const hasSrc = Boolean(data && typeof data.photo_src === 'string' && data.photo_src.trim() !== '');
+        if (!hasSrc && (!Array.isArray(window.clientPhotoPool) || window.clientPhotoPool.length === 0)) {
+            window._pendingPhotoPickup = true;
+            if (typeof requestPhotosFromServer === 'function') {
+                requestPhotosFromServer();
+            } else if (!window._photoPoolRequested && typeof socket !== 'undefined' && socket) {
+                window._photoPoolRequested = true;
+                socket.emit('request_photo_data');
+            }
+            return;
+        }
+
+        if (typeof collectDroppedPhoto === 'function') {
+            collectDroppedPhoto({
+                type: 'photo_drop',
+                isPhoto: true,
+                photo_id: data && data.photo_id ? data.photo_id : null,
+                name: data && data.photo_name ? data.photo_name : '拾った写真',
+                photo_src: hasSrc ? data.photo_src : ''
+            });
         }
     });
 }
@@ -14321,47 +14366,6 @@ function collectDroppedPhoto(item) {
     console.log('✅ [PICKUP_PHOTO] 拾った写真に追加しました:', normalizedSrc.slice(0, 80));
   }
   return added;
-}
-
-// Socket.IO イベント登録（重複防止）
-if (typeof socket !== 'undefined' && socket && !socket._photoHandlersBound) {
-  socket._photoHandlersBound = true;
-
-  socket.on('receive_photo_data', (data) => {
-    const photos = (data && Array.isArray(data.photos)) ? data.photos : [];
-    const validPhotos = photos.filter(p => p && typeof p.photo_src === 'string' && p.photo_src.trim() !== '');
-    window.clientPhotoPool = validPhotos;
-    console.log('受信した写真件数:', validPhotos.length);
-
-    if (validPhotos.length > 0 && window._pendingPhotoPickup) {
-      window._pendingPhotoPickup = false;
-      const picked = validPhotos[Math.floor(Math.random() * validPhotos.length)];
-      collectDroppedPhoto({
-        type: 'photo_drop',
-        isPhoto: true,
-        photo_id: picked.photo_id || null,
-        name: picked.photo_name || picked.name || '拾った写真',
-        photo_src: picked.photo_src
-      });
-    }
-  });
-
-  socket.on('pickup_photo', (data) => {
-    const hasSrc = Boolean(data && typeof data.photo_src === 'string' && data.photo_src.trim() !== '');
-    if (!hasSrc && (!Array.isArray(window.clientPhotoPool) || window.clientPhotoPool.length === 0)) {
-      window._pendingPhotoPickup = true;
-      requestPhotosFromServer();
-      return;
-    }
-
-    collectDroppedPhoto({
-      type: 'photo_drop',
-      isPhoto: true,
-      photo_id: data && data.photo_id ? data.photo_id : null,
-      name: data && data.photo_name ? data.photo_name : '拾った写真',
-      photo_src: data && data.photo_src ? data.photo_src : ''
-    });
-  });
 }
 
 // 初期表示

@@ -9759,8 +9759,8 @@ const DROP_DATABASE = {
 };
 
 const DROP_CHANCE_TABLES = {
-  //"Drop_Monster1": { "drop_rate": 100, "paper": 50, "paper2": 50, "paper3": 50, "sword_r5_07": 50, "ring_sakura": 50, "ring_emerald": 50, "shield": 80,　"sword": 80, "exp": 80, "scroll30_shield": 80, "scroll30_sword": 80, "avatar_x11_y15": 50, "proof_monster1": 80, "scroll60_shield": 50, "normal_gold": 70, "avatar": 10, "pouch": 10 }, // 50%でドロップ、そのうち20%で金塊
-  "Drop_Monster1": { "drop_rate": 100, "proof_monster1": 80}, // 50%でドロップ、そのうち20%で金塊
+  "Drop_Monster1": { "drop_rate": 100, "paper": 50, "paper2": 50, "paper3": 50, "sword_r5_07": 50, "ring_sakura": 50, "ring_emerald": 50, "shield": 80,　"sword": 80, "exp": 80, "scroll30_shield": 80, "scroll30_sword": 80, "avatar_x11_y15": 50, "proof_monster1": 80, "scroll60_shield": 50, "normal_gold": 70, "avatar": 10, "pouch": 10 }, // 50%でドロップ、そのうち20%で金塊
+  //"Drop_Monster1": { "drop_rate": 100, "proof_monster1": 80}, // 50%でドロップ、そのうち20%で金塊
   "Drop_Monster2": { "drop_rate": 100, "normal_gold": 70, "shield": 100,　"sword": 100, "avatar_x11_y15": 80, "avatar_x07_y12": 80 },
   "Drop_Monster3": { "drop_rate": 100, "normal_gold": 50 },
   "Drop_Monster4": { "drop_rate": 100, "normal_gold": 80, "treasure": 80, "sweets": 80, "shield": 20 },
@@ -10592,7 +10592,9 @@ function spawnDropItems(enemy, chId) {
         const validWikiPhotos = Array.isArray(rawWikiList)
             ? rawWikiList.filter(r => {
                 if (!r || typeof r !== 'object') return false;
-                const src = r.image_url || r.image_data || r.photo_src || '';
+                const src = (typeof resolveWikiPhotoSrc === 'function')
+                    ? resolveWikiPhotoSrc(r)
+                    : (r.image_url || r.image_data || r.photo_src || '');
                 return typeof src === 'string' && src.trim().length > 0;
             })
             : [];
@@ -10786,7 +10788,11 @@ function spawnDropItems(enemy, chId) {
                 newItem.goldValue = enemy.money * 3;
             } else if (type === 'photo_drop') {
                 const pickedPhoto = validWikiPhotos[Math.floor(Math.random() * validWikiPhotos.length)];
-                const src = pickedPhoto ? String(pickedPhoto.image_url || pickedPhoto.image_data || pickedPhoto.photo_src || '').trim() : '';
+                const src = pickedPhoto
+                    ? ((typeof resolveWikiPhotoSrc === 'function')
+                        ? resolveWikiPhotoSrc(pickedPhoto)
+                        : String(pickedPhoto.image_url || pickedPhoto.image_data || pickedPhoto.photo_src || '').trim())
+                    : '';
 
                 if (!pickedPhoto || !src) {
                     return;
@@ -10799,11 +10805,10 @@ function spawnDropItems(enemy, chId) {
                 newItem.wiki_image_id = resolvedId;
                 newItem.photo_id = resolvedId;
                 newItem.name = pickedPhoto.title || pickedPhoto.file_name || pickedPhoto.name || '拾った写真';
-                // [切り分け用] src系プロパティを一時的に空にして挙動を確認
-                newItem.photo_src = '';
-                newItem.photoSrc = '';
-                newItem.iconUrl = '';
-                newItem.icon_url = '';
+                newItem.photo_src = src;
+                newItem.photoSrc = src;
+                newItem.iconUrl = src;
+                newItem.icon_url = src;
 
                 console.log('🔍 [PHOTO_DROP_SERVER]', {
                     itemId: newItem.id,
