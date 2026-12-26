@@ -10766,6 +10766,11 @@ function spawnDropItems(enemy, chId) {
             } else if (type === 'gold_heart') {
                 newItem.goldValue = enemy.money * 3;
             } else if (type === 'photo_drop') {
+				console.log('[PHOTO_DROP_CHECK]', {
+    id: resolvedId,
+    isDataUrl: src.startsWith('data:'),
+    length: src.length
+});
                 // photo_drop のデータ付与処理（重さの切り分け・軽減時はコメントアウト）
                 // const pickedPhoto = validWikiPhotos[Math.floor(Math.random() * validWikiPhotos.length)];
                 // const src = pickedPhoto
