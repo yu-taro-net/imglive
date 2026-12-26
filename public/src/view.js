@@ -12408,20 +12408,28 @@ function drawPickupEffects(hero, others) {
             }
         } else if (isPhotoEffect) {
             let rawPhotoSrc = eff.photo_src || eff.photoSrc || '';
+            const targetPhotoId = eff.photo_id ?? eff.wiki_image_id ?? eff.image_id ?? null;
 
-            if (!rawPhotoSrc && Array.isArray(window.clientPhotoPool) && window.clientPhotoPool.length > 0) {
-                const validPool = window.clientPhotoPool.filter(p => p && p.photo_src);
-                if (validPool.length > 0) {
-                    const picked = validPool[Math.floor(Math.random() * validPool.length)];
-                    rawPhotoSrc = picked.photo_src;
-                    eff.photo_src = picked.photo_src;
-                }
-            }
+            if (!rawPhotoSrc && targetPhotoId != null) {
+                const poolList = Array.isArray(window.clientPhotoPool) && window.clientPhotoPool.length > 0
+                    ? window.clientPhotoPool
+                    : ((typeof currentPhotoItems !== 'undefined' && Array.isArray(currentPhotoItems)) ? currentPhotoItems : []);
 
-            if (!rawPhotoSrc && window.photoDropImageCache) {
-                const cachedKeys = Object.keys(window.photoDropImageCache);
-                if (cachedKeys.length > 0) {
-                    rawPhotoSrc = cachedKeys[0];
+                const matched = poolList.find(p => {
+                    if (!p || typeof p !== 'object') return false;
+                    const pId = p.photo_id ?? p.wiki_image_id ?? p.image_id ?? p.id;
+                    return pId != null && String(pId) === String(targetPhotoId);
+                });
+
+                if (matched) {
+                    const matchedSrc = matched.photo_src || matched.image_data || matched.image_url || '';
+                    if (matchedSrc) {
+                        rawPhotoSrc = matchedSrc;
+                        eff.photo_src = matchedSrc;
+                        if (!eff.name && (matched.photo_name || matched.title || matched.file_name)) {
+                            eff.name = matched.photo_name || matched.title || matched.file_name;
+                        }
+                    }
                 }
             }
 
@@ -12454,23 +12462,6 @@ function drawPickupEffects(hero, others) {
                     candidate.naturalHeight > 0
                 ) {
                     img = candidate;
-                }
-            }
-
-            if (!img && window.photoDropImageCache) {
-                for (const key of Object.keys(window.photoDropImageCache)) {
-                    const cachedImg = window.photoDropImageCache[key];
-                    if (
-                        cachedImg &&
-                        cachedImg.complete &&
-                        typeof cachedImg.naturalWidth === 'number' &&
-                        cachedImg.naturalWidth > 0 &&
-                        typeof cachedImg.naturalHeight === 'number' &&
-                        cachedImg.naturalHeight > 0
-                    ) {
-                        img = cachedImg;
-                        break;
-                    }
                 }
             }
         } else if (isAvatarEffect) {
@@ -12526,6 +12517,12 @@ function drawPickupEffects(hero, others) {
                 const imgDrawW = natW * coverScale;
                 const imgDrawH = natH * coverScale;
                 ctx.drawImage(img, -imgDrawW / 2, -imgDrawH / 2, imgDrawW, imgDrawH);
+            } else {
+                ctx.font = `${Math.max(11, Math.round(circleSize * 0.42))}px sans-serif`;
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillStyle = '#ffffff';
+                ctx.fillText('📷', 0, 0.5);
             }
             ctx.restore();
 

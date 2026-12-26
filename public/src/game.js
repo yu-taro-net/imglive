@@ -3904,7 +3904,7 @@ function saveLogsToStorage() {
 }
 
 // ============================================================
-// 4. ログを追加して保存する関数
+// 4. ログを追加して保存する関数（追加が一番上・スクロールも上）
 // ============================================================
 function addNetworkLog(message, type = 'login', createdAt = Date.now()) {
     const logContainer = document.getElementById('login-activity-log');
@@ -3924,15 +3924,25 @@ function addNetworkLog(message, type = 'login', createdAt = Date.now()) {
     newLog.style.transform = 'translateY(-5px)';
     newLog.style.transition = 'all 0.3s ease';
 
-    logContainer.appendChild(newLog);
+    // 一番上（先頭）に追加
+    logContainer.prepend(newLog);
 
     setTimeout(() => {
         newLog.style.opacity = '1';
         newLog.style.transform = 'translateY(0)';
     }, 10);
 
+    // 20件を超えたら一番下（末尾＝最も古いログ）から削除
     while (logContainer.children.length > 20) {
-        logContainer.removeChild(logContainer.firstElementChild);
+        logContainer.removeChild(logContainer.lastElementChild);
+    }
+
+    // スクロール位置を一番上（最新ログ）に戻す
+    logContainer.scrollTop = 0;
+    if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => {
+            logContainer.scrollTop = 0;
+        });
     }
 
     saveLogsToStorage();
@@ -10778,6 +10788,7 @@ function formatRelativeTime(createdAt) {
 
 // ============================================================
 // 🖥️ ログイン画面の NETWORK FEED（#login-activity-log）描画
+// 配列の最初（index 0）に最新ログを配置し、画面上部（scrollTop = 0）に表示
 // ============================================================
 function renderLoginActivityLog(logs) {
     const logBox = document.getElementById('login-activity-log');
@@ -10785,10 +10796,22 @@ function renderLoginActivityLog(logs) {
 
     if (!Array.isArray(logs) || logs.length === 0) {
         logBox.innerHTML = `<div style="color: #777;">履歴はまだありません。 </div>`;
+        logBox.scrollTop = 0;
         return;
     }
 
-    logBox.innerHTML = logs.map((row) => {
+    // 配列の最初（index 0）が最新になるよう降順（新しい日時 → 古い日時）に並べる
+    const newestFirstLogs = [...logs].sort((a, b) => {
+        const timeA = a && a.created_at ? new Date(a.created_at).getTime() : NaN;
+        const timeB = b && b.created_at ? new Date(b.created_at).getTime() : NaN;
+
+        if (!Number.isNaN(timeA) && !Number.isNaN(timeB) && timeA !== timeB) {
+            return timeB - timeA;
+        }
+        return 0;
+    });
+
+    logBox.innerHTML = newestFirstLogs.map((row) => {
         const isLogin = row.event_type === 'LOGIN';
         const color = isLogin ? '#4CAF50' : '#ff6b6b';
         const suffix = isLogin ? 'さんがログインしました' : 'さんがログアウトしました';
@@ -10822,8 +10845,9 @@ function renderLoginActivityLog(logs) {
         `;
     }).join('');
 
-    logBox.scrollTop = logBox.scrollHeight;
+    logBox.scrollTop = 0;
 }
+
 
 function loadLoginActivityLog() {
     console.log("🔍 [LOGIN_LOG DEBUG] loadLoginActivityLog 呼び出し開始");

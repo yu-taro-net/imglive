@@ -2331,3 +2331,189 @@ registerMediaCreateForm({
     }
   });
 })();
+
+// ============================================================
+// 🔗 リンクボタンのオンマウスURLポップアップ制御（https:// 補完なし）
+// ============================================================
+(function initLinkUrlPopover() {
+  if (window.__acLinkUrlPopoverInitialized) return;
+  window.__acLinkUrlPopoverInitialized = true;
+
+  const LINK_SELECTOR = '#purpose-blocks-wrap a.purpose-link-block, #ac-wiki-hero-search a[href]';
+
+  function stripNativeTitles(root = document) {
+    root.querySelectorAll('#purpose-blocks-wrap a.purpose-link-block[title], #ac-wiki-hero-search a[title]').forEach((el) => {
+      if (!el.dataset.origTitle) {
+        el.dataset.origTitle = el.getAttribute('title') || '';
+      }
+      el.removeAttribute('title');
+    });
+  }
+
+  stripNativeTitles();
+
+  let popover = document.getElementById('ac-url-popover');
+  if (!popover) {
+    popover = document.createElement('div');
+    popover.id = 'ac-url-popover';
+    popover.setAttribute('role', 'tooltip');
+    popover.innerHTML = `
+      <div class="ac-url-pop-head">
+        <span class="ac-url-pop-title"></span>
+        <span class="ac-url-pop-badge">LINK URL</span>
+      </div>
+      <div class="ac-url-pop-url"></div>
+    `;
+    document.body.appendChild(popover);
+  }
+
+  const titleEl = popover.querySelector('.ac-url-pop-title');
+  const badgeEl = popover.querySelector('.ac-url-pop-badge');
+  const urlEl = popover.querySelector('.ac-url-pop-url');
+
+  let activeLink = null;
+
+  function formatDisplayUrl(rawHref) {
+    const trimmed = (rawHref || '').trim();
+    if (!trimmed || trimmed === '#' || /^\/+$/.test(trimmed)) {
+      return { display: 'リンク先URL未設定', isEmpty: true };
+    }
+    return { display: trimmed, isEmpty: false };
+  }
+
+  function positionPopover(clientX, clientY) {
+    const offset = 12;
+    const rect = popover.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+
+    let left = clientX + offset;
+    let top = clientY + offset;
+
+    if (left + rect.width > vw - 10) {
+      left = Math.max(10, clientX - rect.width - offset);
+    }
+    if (top + rect.height > vh - 10) {
+      top = Math.max(10, clientY - rect.height - offset);
+    }
+
+    popover.style.left = `${Math.round(left)}px`;
+    popover.style.top = `${Math.round(top)}px`;
+  }
+
+  function showPopoverForLink(linkEl, clientX, clientY) {
+    if (!linkEl) return;
+
+    if (linkEl.hasAttribute('title')) {
+      if (!linkEl.dataset.origTitle) {
+        linkEl.dataset.origTitle = linkEl.getAttribute('title') || '';
+      }
+      linkEl.removeAttribute('title');
+    }
+
+    const rawHref = linkEl.getAttribute('href') || '';
+    const { display, isEmpty } = formatDisplayUrl(rawHref);
+
+    const labelText =
+      linkEl.querySelector('.purpose-link-label')?.textContent?.trim() ||
+      linkEl.dataset.origTitle?.trim() ||
+      linkEl.textContent?.trim() ||
+      'リンク';
+
+    titleEl.textContent = labelText;
+    badgeEl.textContent = isEmpty ? 'UNSET' : 'URL';
+    urlEl.textContent = display;
+    popover.classList.toggle('is-empty', isEmpty);
+    popover.classList.add('is-visible');
+
+    if (typeof clientX === 'number' && typeof clientY === 'number') {
+      positionPopover(clientX, clientY);
+    } else {
+      const r = linkEl.getBoundingClientRect();
+      positionPopover(r.left + r.width / 2, r.bottom);
+    }
+  }
+
+  function hidePopover() {
+    activeLink = null;
+    popover.classList.remove('is-visible');
+  }
+
+  document.addEventListener('pointerover', (e) => {
+    const link = e.target.closest(LINK_SELECTOR);
+    if (!link) return;
+    activeLink = link;
+    showPopoverForLink(link, e.clientX, e.clientY);
+  });
+
+  document.addEventListener('pointermove', (e) => {
+    if (!activeLink) return;
+    if (!e.target.closest || e.target.closest(LINK_SELECTOR) !== activeLink) return;
+    positionPopover(e.clientX, e.clientY);
+  }, { passive: true });
+
+  document.addEventListener('pointerout', (e) => {
+    if (!activeLink) return;
+    const related = e.relatedTarget;
+    if (related && activeLink.contains(related)) return;
+    hidePopover();
+  });
+
+  document.addEventListener('focusin', (e) => {
+    const link = e.target.closest(LINK_SELECTOR);
+    if (!link) return;
+    activeLink = link;
+    showPopoverForLink(link);
+  });
+
+  document.addEventListener('focusout', (e) => {
+    if (e.target.closest && e.target.closest(LINK_SELECTOR) === activeLink) {
+      hidePopover();
+    }
+  });
+
+  window.addEventListener('scroll', hidePopover, { passive: true, capture: true });
+  window.addEventListener('blur', hidePopover);
+})();
+
+// ============================================================
+// 📰 ログイン画面タブ切り替え（ログイン / 今日の新聞）
+// ============================================================
+function switchLoginOverlayTab(tabName = 'login') {
+  const isNews = tabName === 'news';
+
+  const loginBtn = document.getElementById('tab-btn-login');
+  const newsBtn = document.getElementById('tab-btn-news');
+  const loginPanel = document.getElementById('login-tab-panel-login');
+  const newsPanel = document.getElementById('login-tab-panel-news');
+  const descEl = document.getElementById('form-mode-desc');
+  const dateEl = document.getElementById('ac-today-newspaper-date');
+
+  if (loginBtn) {
+    loginBtn.classList.toggle('is-active', !isNews);
+    loginBtn.setAttribute('aria-selected', String(!isNews));
+  }
+  if (newsBtn) {
+    newsBtn.classList.toggle('is-active', isNews);
+    newsBtn.setAttribute('aria-selected', String(isNews));
+  }
+  if (loginPanel) {
+    loginPanel.hidden = isNews;
+  }
+  if (newsPanel) {
+    newsPanel.hidden = !isNews;
+  }
+  if (descEl) {
+    descEl.textContent = isNews ? "TODAY'S VILLAGE NEWSPAPER" : 'WELCOME TO THE VILLAGE GATE';
+  }
+
+  if (isNews && dateEl) {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = now.getMonth() + 1;
+    const d = now.getDate();
+    const weekdays = ['日', '月', '火', '水', '木', '金', '土'];
+    const w = weekdays[now.getDay()];
+    dateEl.textContent = `${y}年${m}月${d}日（${w}）号`;
+  }
+}
