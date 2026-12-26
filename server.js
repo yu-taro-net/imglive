@@ -9759,7 +9759,8 @@ const DROP_DATABASE = {
 };
 
 const DROP_CHANCE_TABLES = {
-  "Drop_Monster1": { "drop_rate": 100, "paper": 50, "paper2": 50, "paper3": 50, "sword_r5_07": 50, "ring_sakura": 50, "ring_emerald": 50, "shield": 80,　"sword": 80, "exp": 80, "scroll30_shield": 80, "scroll30_sword": 80, "avatar_x11_y15": 50, "proof_monster1": 80, "scroll60_shield": 50, "normal_gold": 70, "avatar": 10, "pouch": 10 }, // 50%でドロップ、そのうち20%で金塊
+  //"Drop_Monster1": { "drop_rate": 100, "paper": 50, "paper2": 50, "paper3": 50, "sword_r5_07": 50, "ring_sakura": 50, "ring_emerald": 50, "shield": 80,　"sword": 80, "exp": 80, "scroll30_shield": 80, "scroll30_sword": 80, "avatar_x11_y15": 50, "proof_monster1": 80, "scroll60_shield": 50, "normal_gold": 70, "avatar": 10, "pouch": 10 }, // 50%でドロップ、そのうち20%で金塊
+  "Drop_Monster1": { "drop_rate": 100, "proof_monster1": 80}, // 50%でドロップ、そのうち20%で金塊
   "Drop_Monster2": { "drop_rate": 100, "normal_gold": 70, "shield": 100,　"sword": 100, "avatar_x11_y15": 80, "avatar_x07_y12": 80 },
   "Drop_Monster3": { "drop_rate": 100, "normal_gold": 50 },
   "Drop_Monster4": { "drop_rate": 100, "normal_gold": 80, "treasure": 80, "sweets": 80, "shield": 20 },
