@@ -12057,7 +12057,7 @@ if (isFatalBlow) {
     const rewardExp = nearest.exp || 10; 
     socket.emit('exp_log', { amount: rewardExp }); 
     addExperience(p, rewardExp, socket);
-    spawnDropItems(nearest, chId);
+    //spawnDropItems(nearest, chId);
 	
 	// 🌟 【ここに追加！】モンスターカードのドロップ判定
     //spawnMonsterCardDrop(nearest, chId);
