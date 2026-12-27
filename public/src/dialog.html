@@ -14,59 +14,6 @@
     </div>
 </div>
 
-<!-- 日記を書く -->
-<div id="wikiCreateDiaryWrap" class="wiki-modal-wrap is-draggable-window" style="display: none;">
-  <div class="np-head">
-    <h2 class="np-title">日記を書く</h2>
-    <button type="button" class="np-close" onclick="toggleNewDiaryForm(false)" aria-label="閉じる">&times;</button>
-  </div>
-
-  <form id="wikiCreateDiaryForm">
-    <div class="np-row">
-      <label class="np-label" for="diaryDate">日付</label>
-      <input id="diaryDate" name="diary_date" type="date" class="np-input">
-    </div>
-
-    <div class="np-row">
-      <label class="np-label" for="diaryTitle">タイトル</label>
-      <input id="diaryTitle" name="title" type="text" class="np-input" placeholder="例：今日の出来事（任意・未入力なら日付になります）">
-    </div>
-
-    <div class="np-row">
-      <label class="np-label" for="diaryMood">気分・コンディション</label>
-      <input id="diaryMood" name="mood" type="text" class="np-input" placeholder="例：おだやか、やや疲れ気味（任意）">
-    </div>
-
-    <div class="np-row">
-      <label class="np-label" for="diaryBody">本文</label>
-      <textarea id="diaryBody" name="body" class="np-input" rows="5" placeholder="今日の記録を入力してください" required></textarea>
-    </div>
-
-    <div class="np-row">
-      <label class="np-label" for="diaryPublic">公開状態</label>
-      <select id="diaryPublic" name="is_public" class="np-select">
-        <option value="0" selected>非公開（自分用）</option>
-        <option value="1">公開</option>
-      </select>
-    </div>
-
-    <div id="wikiCreatedDiaryMetaBox" style="display: none;">
-      <div class="np-row">
-        <span class="np-label">日記No</span>
-        <span id="createdDiaryNo" class="np-value">—</span>
-      </div>
-      <div class="np-row">
-        <span class="np-label">生成日記ID</span>
-        <span id="createdDiaryId" class="np-value">—</span>
-      </div>
-    </div>
-
-    <div class="np-actions">
-      <button type="submit" class="np-submit">保存</button>
-    </div>
-  </form>
-</div>
-
 <div id="wikiCreatePageWrap">
   <div class="np-head">
     <h2 class="np-title">新規ページ作成</h2>
@@ -752,6 +699,27 @@
   </form>
 </div>
 
+<style>
+  #wikiUserListWrap.wiki-modal-wrap.is-draggable-window {
+    position: fixed;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    z-index: 9500;
+    margin: 0;
+  }
+
+  #wikiUserListWrap .np-head {
+    cursor: grab;
+    user-select: none;
+    touch-action: none;
+  }
+
+  #wikiUserListWrap.is-dragging .np-head {
+    cursor: grabbing;
+  }
+</style>
+
 <div id="wikiUserListWrap" class="wiki-modal-wrap is-draggable-window" style="display: none;">
   <div class="np-head">
     <h2 class="np-title">ユーザ一覧</h2>
@@ -783,420 +751,199 @@
   </div>
 </div>
 
-<!-- 新規アプリ登録 -->
-<div id="wikiCreateAppWrap" class="wiki-modal-wrap is-draggable-window" style="display: none;">
-  <div class="np-head">
-    <h2 class="np-title">新規アプリ登録</h2>
-    <button type="button" class="np-close" onclick="toggleNewAppForm(false)" aria-label="閉じる">&times;</button>
-  </div>
+<script>
+(function () {
+  var wrap = document.getElementById('wikiUserListWrap');
+  if (!wrap) return;
 
-  <form id="wikiCreateAppForm">
-    <div class="np-row">
-      <label class="np-label" for="appTitle">アプリ名</label>
-      <input id="appTitle" name="title" type="text" class="np-input" placeholder="例：サンプルアプリ" required>
-    </div>
+  var header = wrap.querySelector('.np-head');
+  var isDragging = false;
+  var startClientX = 0;
+  var startClientY = 0;
+  var startLeft = 0;
+  var startTop = 0;
+  var hasCustomPosition = false;
 
-    <div class="np-row">
-      <label class="np-label" for="appCategory">カテゴリ</label>
-      <input id="appCategory" name="category" type="text" class="np-input" placeholder="例：ユーティリティ（任意）">
-    </div>
+  function centerWindow() {
+    wrap.style.left = '50%';
+    wrap.style.top = '50%';
+    wrap.style.transform = 'translate(-50%, -50%)';
+    hasCustomPosition = false;
+  }
 
-    <div class="np-row">
-      <label class="np-label" for="appUrl">アプリURL</label>
-      <input id="appUrl" name="app_url" type="url" class="np-input" placeholder="https://...（任意）">
-    </div>
+  function convertToFixedCoords() {
+    var rect = wrap.getBoundingClientRect();
+    wrap.style.transform = 'none';
+    wrap.style.left = rect.left + 'px';
+    wrap.style.top = rect.top + 'px';
+    hasCustomPosition = true;
+    return rect;
+  }
 
-    <div class="np-row">
-      <label class="np-label" for="appSummary">概要</label>
-      <textarea id="appSummary" name="summary" class="np-input" rows="3" placeholder="説明文（任意）"></textarea>
-    </div>
+  function clampPosition(nextLeft, nextTop) {
+    var rect = wrap.getBoundingClientRect();
+    var minMargin = 8;
+    var maxLeft = Math.max(minMargin, window.innerWidth - rect.width - minMargin);
+    var maxTop = Math.max(minMargin, window.innerHeight - rect.height - minMargin);
+    var clampedLeft = Math.min(Math.max(minMargin, nextLeft), maxLeft);
+    var clampedTop = Math.min(Math.max(minMargin, nextTop), maxTop);
+    wrap.style.left = clampedLeft + 'px';
+    wrap.style.top = clampedTop + 'px';
+  }
 
-    <div class="np-row">
-      <label class="np-label" for="appPublic">公開状態</label>
-      <select id="appPublic" name="is_public" class="np-select">
-        <option value="1" selected>公開</option>
-        <option value="0">非公開</option>
-      </select>
-    </div>
+  function onPointerDown(e) {
+    if (e.button !== undefined && e.button !== 0) return;
+    if (e.target && e.target.closest('button, input, textarea, select, a')) return;
 
-    <div id="wikiCreatedAppMetaBox" style="display: none;">
-      <div class="np-row">
-        <span class="np-label">アプリNo</span>
-        <span id="createdAppNo" class="np-value">—</span>
-      </div>
-      <div class="np-row">
-        <span class="np-label">生成アプリID</span>
-        <span id="createdAppId" class="np-value">—</span>
-      </div>
-    </div>
+    var rect = convertToFixedCoords();
+    isDragging = true;
+    startClientX = e.clientX;
+    startClientY = e.clientY;
+    startLeft = rect.left;
+    startTop = rect.top;
+    wrap.classList.add('is-dragging');
 
-    <div class="np-actions">
-      <button type="submit" class="np-submit">登録</button>
-    </div>
-  </form>
-</div>
+    if (header && typeof header.setPointerCapture === 'function' && e.pointerId !== undefined) {
+      try { header.setPointerCapture(e.pointerId); } catch (_) {}
+    }
+    e.preventDefault();
+  }
 
-<!-- 新規本登録 -->
-<div id="wikiCreateBookWrap" class="wiki-modal-wrap is-draggable-window" style="display: none;">
-  <div class="np-head">
-    <h2 class="np-title">新規本登録</h2>
-    <button type="button" class="np-close" onclick="toggleNewBookForm(false)" aria-label="閉じる">&times;</button>
-  </div>
+  function onPointerMove(e) {
+    if (!isDragging) return;
+    var dx = e.clientX - startClientX;
+    var dy = e.clientY - startClientY;
+    clampPosition(startLeft + dx, startTop + dy);
+  }
 
-  <form id="wikiCreateBookForm">
-    <div class="np-row">
-      <label class="np-label" for="bookTitle">タイトル</label>
-      <input id="bookTitle" name="title" type="text" class="np-input" placeholder="例：サンプル書籍" required>
-    </div>
+  function onPointerUp(e) {
+    if (!isDragging) return;
+    isDragging = false;
+    wrap.classList.remove('is-dragging');
+    if (header && typeof header.releasePointerCapture === 'function' && e && e.pointerId !== undefined) {
+      try { header.releasePointerCapture(e.pointerId); } catch (_) {}
+    }
+  }
 
-    <div class="np-row">
-      <label class="np-label" for="bookAuthor">著者</label>
-      <input id="bookAuthor" name="author" type="text" class="np-input" placeholder="例：サンプル著者（任意）">
-    </div>
+  if (header) {
+    header.addEventListener('pointerdown', onPointerDown);
+  }
+  document.addEventListener('pointermove', onPointerMove);
+  document.addEventListener('pointerup', onPointerUp);
+  document.addEventListener('pointercancel', onPointerUp);
 
-    <div class="np-row">
-      <label class="np-label" for="bookCategory">カテゴリ</label>
-      <input id="bookCategory" name="category" type="text" class="np-input" placeholder="例：ガイド（任意）">
-    </div>
+  window.addEventListener('resize', function () {
+    if (!hasCustomPosition) return;
+    var rect = wrap.getBoundingClientRect();
+    clampPosition(rect.left, rect.top);
+  });
 
-    <div class="np-row">
-      <label class="np-label" for="bookSummary">概要</label>
-      <textarea id="bookSummary" name="summary" class="np-input" rows="3" placeholder="説明文（任意）"></textarea>
-    </div>
+  window.toggleUserListWindow = function (show) {
+    var computed = window.getComputedStyle(wrap).display;
+    var isVisible = computed !== 'none';
+    var nextShow = (typeof show === 'boolean') ? show : !isVisible;
 
-    <div class="np-row">
-      <label class="np-label" for="bookPublic">公開状態</label>
-      <select id="bookPublic" name="is_public" class="np-select">
-        <option value="1" selected>公開</option>
-        <option value="0">非公開</option>
-      </select>
-    </div>
+    if (nextShow) {
+      if (!hasCustomPosition) {
+        centerWindow();
+      }
+      wrap.style.setProperty('display', 'block', 'important');
+      if (typeof window.requestWikiUserList === 'function') {
+        window.requestWikiUserList();
+      }
+    } else {
+      wrap.style.setProperty('display', 'none', 'important');
+    }
+  };
 
-    <div id="wikiCreatedBookMetaBox" style="display: none;">
-      <div class="np-row">
-        <span class="np-label">本No</span>
-        <span id="createdBookNo" class="np-value">—</span>
-      </div>
-      <div class="np-row">
-        <span class="np-label">生成本ID</span>
-        <span id="createdBookId" class="np-value">—</span>
-      </div>
-    </div>
+  window.toggleNewUserListWindow = window.toggleUserListWindow;
+})();
+</script>
 
-    <div class="np-actions">
-      <button type="submit" class="np-submit">登録</button>
-    </div>
-  </form>
-</div>
+<script>
+(function () {
+  var allUsers = [];
 
-<!-- 新規ゲーム登録 -->
-<div id="wikiCreateGameWrap" class="wiki-modal-wrap is-draggable-window" style="display: none;">
-  <div class="np-head">
-    <h2 class="np-title">新規ゲーム登録</h2>
-    <button type="button" class="np-close" onclick="toggleNewGameForm(false)" aria-label="閉じる">&times;</button>
-  </div>
+  window.toggleUserListWindow = function (show) {
+    var wrap = document.getElementById('wikiUserListWrap');
+    if (!wrap) return;
+    var nextShow = (typeof show === 'boolean') ? show : (wrap.style.display === 'none');
+    wrap.style.display = nextShow ? '' : 'none';
+    if (nextShow && allUsers.length === 0 && typeof window.requestWikiUserList === 'function') {
+      window.requestWikiUserList();
+    }
+  };
 
-  <form id="wikiCreateGameForm">
-    <div class="np-row">
-      <label class="np-label" for="gameTitle">ゲーム名</label>
-      <input id="gameTitle" name="title" type="text" class="np-input" placeholder="例：サンプルゲーム" required>
-    </div>
+  window.renderWikiUserList = function (users) {
+    if (Array.isArray(users)) {
+      allUsers = users;
+    }
+    var tbody = document.getElementById('wikiUserListBody');
+    var input = document.getElementById('wikiUserSearchInput');
+    if (!tbody) return;
 
-    <div class="np-row">
-      <label class="np-label" for="gameGenre">ジャンル</label>
-      <input id="gameGenre" name="genre" type="text" class="np-input" placeholder="例：アクション（任意）">
-    </div>
+    var q = input ? input.value.trim().toLowerCase() : '';
+    var filtered = allUsers.filter(function (u) {
+      if (!q) return true;
+      var name = String(u.name || '').toLowerCase();
+      var id = String(u.id || '').toLowerCase();
+      var rank = String(u.rank || '').toLowerCase();
+      return name.indexOf(q) !== -1 || id.indexOf(q) !== -1 || rank.indexOf(q) !== -1;
+    });
 
-    <div class="np-row">
-      <label class="np-label" for="gameUrl">ゲームURL</label>
-      <input id="gameUrl" name="game_url" type="url" class="np-input" placeholder="https://...（任意）">
-    </div>
+    if (filtered.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="5" class="wl-empty">該当するユーザがいません</td></tr>';
+      return;
+    }
 
-    <div class="np-row">
-      <label class="np-label" for="gameSummary">概要</label>
-      <textarea id="gameSummary" name="summary" class="np-input" rows="3" placeholder="説明文（任意）"></textarea>
-    </div>
+    tbody.innerHTML = filtered.map(function (u, idx) {
+      var safeName = String(u.name || '名称未設定').replace(/</g, '&lt;');
+      var safeId = String(u.id || '').replace(/</g, '&lt;');
+      var statusText = u.online ? 'オンライン' : 'オフライン';
+      var rankText = String(u.rank || '-').replace(/</g, '&lt;');
+      var ptText = Number(u.pt || 0).toLocaleString();
 
-    <div class="np-row">
-      <label class="np-label" for="gamePublic">公開状態</label>
-      <select id="gamePublic" name="is_public" class="np-select">
-        <option value="1" selected>公開</option>
-        <option value="0">非公開</option>
-      </select>
-    </div>
+      return (
+        '<tr>' +
+          '<td>' + (idx + 1) + '</td>' +
+          '<td><strong>' + safeName + '</strong><br><small>' + safeId + '</small></td>' +
+          '<td>' + statusText + ' / ' + rankText + '</td>' +
+          '<td>' + ptText + '</td>' +
+          '<td><button type="button" class="wl-btn" onclick="openUserProfile(\'' + safeId.replace(/'/g, "\\'") + '\')">表示</button></td>' +
+        '</tr>'
+      );
+    }).join('');
+  };
 
-    <div id="wikiCreatedGameMetaBox" style="display: none;">
-      <div class="np-row">
-        <span class="np-label">ゲームNo</span>
-        <span id="createdGameNo" class="np-value">—</span>
-      </div>
-      <div class="np-row">
-        <span class="np-label">生成ゲームID</span>
-        <span id="createdGameId" class="np-value">—</span>
-      </div>
-    </div>
+  window.requestWikiUserList = function () {
+    var tbody = document.getElementById('wikiUserListBody');
+    if (tbody) {
+      tbody.innerHTML = '<tr><td colspan="5" class="wl-empty">読み込み中...</td></tr>';
+    }
 
-    <div class="np-actions">
-      <button type="submit" class="np-submit">登録</button>
-    </div>
-  </form>
-</div>
+    // WebSocketやAPIがある場合はここで送信（例: socket.emit('wiki:getUsers') / fetch('/api/users')）
+    if (window.socket && typeof window.socket.emit === 'function') {
+      window.socket.emit('wiki:getUsers');
+      return;
+    }
 
-<!-- 新規動画登録 -->
-<div id="wikiCreateVideoWrap" class="wiki-modal-wrap is-draggable-window" style="display: none;">
-  <div class="np-head">
-    <h2 class="np-title">新規動画登録</h2>
-    <button type="button" class="np-close" onclick="toggleNewVideoForm(false)" aria-label="閉じる">&times;</button>
-  </div>
+    // フォールバック用サンプルデータ
+    setTimeout(function () {
+      window.renderWikiUserList([
+        { id: 'u_001', name: 'PlayerA', online: true, rank: '村長', pt: 1240 },
+        { id: 'u_002', name: 'PlayerB', online: false, rank: '住民', pt: 580 }
+      ]);
+    }, 150);
+  };
 
-  <form id="wikiCreateVideoForm">
-    <div class="np-row">
-      <label class="np-label" for="videoTitle">動画タイトル</label>
-      <input id="videoTitle" name="title" type="text" class="np-input" placeholder="例：サンプル動画" required>
-    </div>
-
-    <div class="np-row">
-      <label class="np-label" for="videoCategory">カテゴリ</label>
-      <input id="videoCategory" name="category" type="text" class="np-input" placeholder="例：紹介（任意）">
-    </div>
-
-    <div class="np-row">
-      <label class="np-label" for="videoTag">タグ</label>
-      <input id="videoTag" name="tag" type="text" class="np-input" placeholder="例：サンプル,テスト（任意）">
-    </div>
-
-    <div class="np-row">
-      <label class="np-label" for="videoUrl">動画URL</label>
-      <input id="videoUrl" name="video_url" type="url" class="np-input" placeholder="https://...（任意）">
-    </div>
-
-    <div class="np-row">
-      <label class="np-label" for="videoDuration">再生時間（秒）</label>
-      <input id="videoDuration" name="duration_sec" type="number" min="0" class="np-input" placeholder="例：120（任意）">
-    </div>
-
-    <div class="np-row">
-      <label class="np-label" for="videoPublic">公開状態</label>
-      <select id="videoPublic" name="is_public" class="np-select">
-        <option value="1" selected>公開</option>
-        <option value="0">非公開</option>
-      </select>
-    </div>
-
-    <div id="wikiCreatedVideoMetaBox" style="display: none;">
-      <div class="np-row">
-        <span class="np-label">動画No</span>
-        <span id="createdVideoNo" class="np-value">—</span>
-      </div>
-      <div class="np-row">
-        <span class="np-label">生成動画ID</span>
-        <span id="createdVideoId" class="np-value">—</span>
-      </div>
-    </div>
-
-    <div class="np-actions">
-      <button type="submit" class="np-submit">登録</button>
-    </div>
-  </form>
-</div>
-
-<!-- 新規音楽登録 -->
-<div id="wikiCreateMusicWrap" class="wiki-modal-wrap is-draggable-window" style="display: none;">
-  <div class="np-head">
-    <h2 class="np-title">新規音楽登録</h2>
-    <button type="button" class="np-close" onclick="toggleNewMusicForm(false)" aria-label="閉じる">&times;</button>
-  </div>
-
-  <form id="wikiCreateMusicForm">
-    <div class="np-row">
-      <label class="np-label" for="musicTitle">曲名</label>
-      <input id="musicTitle" name="title" type="text" class="np-input" placeholder="例：サンプル楽曲" required>
-    </div>
-
-    <div class="np-row">
-      <label class="np-label" for="musicArtist">アーティスト</label>
-      <input id="musicArtist" name="artist" type="text" class="np-input" placeholder="例：サンプルアーティスト（任意）">
-    </div>
-
-    <div class="np-row">
-      <label class="np-label" for="musicGenre">ジャンル</label>
-      <input id="musicGenre" name="genre" type="text" class="np-input" placeholder="例：BGM（任意）">
-    </div>
-
-    <div class="np-row">
-      <label class="np-label" for="musicUrl">音源URL</label>
-      <input id="musicUrl" name="audio_url" type="url" class="np-input" placeholder="https://...（任意）">
-    </div>
-
-    <div class="np-row">
-      <label class="np-label" for="musicDuration">再生時間（秒）</label>
-      <input id="musicDuration" name="duration_sec" type="number" min="0" class="np-input" placeholder="例：180（任意）">
-    </div>
-
-    <div class="np-row">
-      <label class="np-label" for="musicPublic">公開状態</label>
-      <select id="musicPublic" name="is_public" class="np-select">
-        <option value="1" selected>公開</option>
-        <option value="0">非公開</option>
-      </select>
-    </div>
-
-    <div id="wikiCreatedMusicMetaBox" style="display: none;">
-      <div class="np-row">
-        <span class="np-label">音楽No</span>
-        <span id="createdMusicNo" class="np-value">—</span>
-      </div>
-      <div class="np-row">
-        <span class="np-label">生成音楽ID</span>
-        <span id="createdMusicId" class="np-value">—</span>
-      </div>
-    </div>
-
-    <div class="np-actions">
-      <button type="submit" class="np-submit">登録</button>
-    </div>
-  </form>
-</div>
-
-<!-- アプリ一覧 -->
-<div id="wikiAppListWrap" class="wiki-modal-wrap is-draggable-window" style="display: none;">
-  <div class="np-head">
-    <h2 class="np-title">アプリ一覧</h2>
-    <button type="button" class="np-close" onclick="toggleAppListWindow(false)" aria-label="閉じる">&times;</button>
-  </div>
-  <div class="wl-toolbar">
-    <input id="wikiAppSearchInput" type="text" class="np-input" placeholder="アプリ名・ID・カテゴリで検索">
-    <button type="button" id="wikiAppRefreshBtn" class="wl-btn" onclick="requestWikiAppList()">更新</button>
-  </div>
-  <div class="wl-table-wrap">
-    <table class="wl-table">
-      <thead>
-        <tr>
-          <th>No</th>
-          <th>アプリ名 / ID</th>
-          <th>種別 / 状態</th>
-          <th>更新日</th>
-          <th>操作</th>
-        </tr>
-      </thead>
-      <tbody id="wikiAppListBody">
-        <tr><td colspan="5" class="wl-empty">読み込み中...</td></tr>
-      </tbody>
-    </table>
-  </div>
-</div>
-
-<!-- 本一覧 -->
-<div id="wikiBookListWrap" class="wiki-modal-wrap is-draggable-window" style="display: none;">
-  <div class="np-head">
-    <h2 class="np-title">本一覧</h2>
-    <button type="button" class="np-close" onclick="toggleBookListWindow(false)" aria-label="閉じる">&times;</button>
-  </div>
-  <div class="wl-toolbar">
-    <input id="wikiBookSearchInput" type="text" class="np-input" placeholder="タイトル・ID・著者で検索">
-    <button type="button" id="wikiBookRefreshBtn" class="wl-btn" onclick="requestWikiBookList()">更新</button>
-  </div>
-  <div class="wl-table-wrap">
-    <table class="wl-table">
-      <thead>
-        <tr>
-          <th>No</th>
-          <th>タイトル / ID</th>
-          <th>著者 / 状態</th>
-          <th>登録日</th>
-          <th>操作</th>
-        </tr>
-      </thead>
-      <tbody id="wikiBookListBody">
-        <tr><td colspan="5" class="wl-empty">読み込み中...</td></tr>
-      </tbody>
-    </table>
-  </div>
-</div>
-
-<!-- ゲーム一覧 -->
-<div id="wikiGameListWrap" class="wiki-modal-wrap is-draggable-window" style="display: none;">
-  <div class="np-head">
-    <h2 class="np-title">ゲーム一覧</h2>
-    <button type="button" class="np-close" onclick="toggleGameListWindow(false)" aria-label="閉じる">&times;</button>
-  </div>
-  <div class="wl-toolbar">
-    <input id="wikiGameSearchInput" type="text" class="np-input" placeholder="ゲーム名・ID・ジャンルで検索">
-    <button type="button" id="wikiGameRefreshBtn" class="wl-btn" onclick="requestWikiGameList()">更新</button>
-  </div>
-  <div class="wl-table-wrap">
-    <table class="wl-table">
-      <thead>
-        <tr>
-          <th>No</th>
-          <th>ゲーム名 / ID</th>
-          <th>ジャンル / 状態</th>
-          <th>更新日</th>
-          <th>操作</th>
-        </tr>
-      </thead>
-      <tbody id="wikiGameListBody">
-        <tr><td colspan="5" class="wl-empty">読み込み中...</td></tr>
-      </tbody>
-    </table>
-  </div>
-</div>
-
-<!-- 動画一覧 -->
-<div id="wikiVideoListWrap" class="wiki-modal-wrap is-draggable-window" style="display: none;">
-  <div class="np-head">
-    <h2 class="np-title">動画一覧</h2>
-    <button type="button" class="np-close" onclick="toggleVideoListWindow(false)" aria-label="閉じる">&times;</button>
-  </div>
-  <div class="wl-toolbar">
-    <input id="wikiVideoSearchInput" type="text" class="np-input" placeholder="動画タイトル・ID・タグで検索">
-    <button type="button" id="wikiVideoRefreshBtn" class="wl-btn" onclick="requestWikiVideoList()">更新</button>
-  </div>
-  <div class="wl-table-wrap">
-    <table class="wl-table">
-      <thead>
-        <tr>
-          <th>No</th>
-          <th>タイトル / ID</th>
-          <th>区分 / 状態</th>
-          <th>投稿日</th>
-          <th>操作</th>
-        </tr>
-      </thead>
-      <tbody id="wikiVideoListBody">
-        <tr><td colspan="5" class="wl-empty">読み込み中...</td></tr>
-      </tbody>
-    </table>
-  </div>
-</div>
-
-<!-- 音楽一覧 -->
-<div id="wikiMusicListWrap" class="wiki-modal-wrap is-draggable-window" style="display: none;">
-  <div class="np-head">
-    <h2 class="np-title">音楽一覧</h2>
-    <button type="button" class="np-close" onclick="toggleMusicListWindow(false)" aria-label="閉じる">&times;</button>
-  </div>
-  <div class="wl-toolbar">
-    <input id="wikiMusicSearchInput" type="text" class="np-input" placeholder="曲名・アーティスト・IDで検索">
-    <button type="button" id="wikiMusicRefreshBtn" class="wl-btn" onclick="requestWikiMusicList()">更新</button>
-  </div>
-  <div class="wl-table-wrap">
-    <table class="wl-table">
-      <thead>
-        <tr>
-          <th>No</th>
-          <th>曲名 / ID</th>
-          <th>アーティスト / 区分</th>
-          <th>追加日</th>
-          <th>操作</th>
-        </tr>
-      </thead>
-      <tbody id="wikiMusicListBody">
-        <tr><td colspan="5" class="wl-empty">読み込み中...</td></tr>
-      </tbody>
-    </table>
-  </div>
-</div>
+  var searchInput = document.getElementById('wikiUserSearchInput');
+  if (searchInput) {
+    searchInput.addEventListener('input', function () {
+      window.renderWikiUserList();
+    });
+  }
+})();
+</script>
 
 <!-- 拾った画像格納ウィンドウ本体（最初は隠しておく） -->
 <div id="photo-window" style="display: none;">

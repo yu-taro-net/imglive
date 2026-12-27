@@ -1418,107 +1418,14 @@ async function fetchMergedPhotos() {
     return mergedPhotos;
 }
 
-// ============================================================
-// :::SPAWN_DROP::: 🎁 アイテムの抽選・性能鑑定・チャンネル配置
-// ============================================================
-function resolveWikiPhotoSrc(row) {
-    if (!row || typeof row !== 'object') return '';
-
-    const directUrl = typeof row.image_url === 'string' ? row.image_url.trim() : '';
-    if (directUrl) return directUrl;
-
-    const rawData = typeof row.image_data === 'string'
-        ? row.image_data.trim()
-        : (typeof row.photo_src === 'string' ? row.photo_src.trim() : '');
-    if (!rawData) return '';
-
-    if (rawData.startsWith('data:') || rawData.startsWith('http://') || rawData.startsWith('https://') || rawData.startsWith('/')) {
-        return rawData;
-    }
-
-    const mimeType = (typeof row.mime_type === 'string' && row.mime_type.trim()) ? row.mime_type.trim() : 'image/png';
-    return `data:${mimeType};base64,${rawData}`;
-}
-
-function formatWikiPhotoForClient(row, index = 0) {
-    const resolvedSrc = resolveWikiPhotoSrc(row);
-    const resolvedId = row.image_id ?? row.id ?? `wiki_${index}`;
-    const resolvedName = row.title || row.file_name || `フォト：${resolvedId}`;
-
-    return {
-        ...row,
-        photo_id: resolvedId,
-        image_id: row.image_id ?? resolvedId,
-        photo_name: resolvedName,
-        title: resolvedName,
-        photo_src: resolvedSrc,
-        photo_width: row.width || 200,
-        photo_height: row.height || 200
-    };
-}
-
-async function fetchWikiImagesForDrop() {
-    const sql = `
-        SELECT
-            id,
-            image_id,
-            title,
-            file_name,
-            mime_type,
-            width,
-            height,
-            file_size_bytes,
-            storage_type,
-            image_url,
-            image_data,
-            is_public,
-            status,
-            author_id,
-            created_at,
-            updated_at
-        FROM wiki_images
-        WHERE is_public = 1
-          AND (
-            (image_url IS NOT NULL AND image_url != '')
-            OR (image_data IS NOT NULL AND image_data != '')
-          )
-        ORDER BY id DESC
-        LIMIT 200
-    `;
-
-    const [rows] = await pool.execute(sql);
-    const list = Array.isArray(rows) ? rows : [];
-
-    if (list.length > 0) {
-        if (typeof global !== 'undefined') {
-            global.cachedWikiImages = list;
-        }
-        if (typeof cachedWikiImages !== 'undefined') {
-            cachedWikiImages = list;
-        }
-    }
-
-    return list;
-}
-
-// 📖 クライアントからの写真データ要求を受けて、wiki_images から取得して返す
+// 📖 クライアントからの写真データ要求を受けて、PHP経由でロリポップのDBから取得する（フォトテーブル追加版）
 socket.on('request_photo_data', async () => {
     console.log("📡 [DEBUG] クライアントから写真データの要求を受信しました");
     try {
-        const existingCache = (typeof global !== 'undefined' && Array.isArray(global.cachedWikiImages) && global.cachedWikiImages.length > 0)
-            ? global.cachedWikiImages
-            : ((typeof cachedWikiImages !== 'undefined' && Array.isArray(cachedWikiImages) && cachedWikiImages.length > 0) ? cachedWikiImages : null);
-
-        const rawRows = existingCache || await fetchWikiImagesForDrop();
-        const formattedPhotos = Array.isArray(rawRows)
-            ? rawRows
-                .map((row, idx) => formatWikiPhotoForClient(row, idx))
-                .filter(item => Boolean(item.photo_src))
-            : [];
-
-        if (formattedPhotos.length > 0) {
-            console.log("📡 [DEBUG] wiki_images から写真データを " + formattedPhotos.length + " 件構築しました！");
-            socket.emit('receive_photo_data', { photos: formattedPhotos });
+        const mergedPhotos = await fetchMergedPhotos();
+        if (mergedPhotos.length > 0) {
+            console.log("📡 [DEBUG] 写真データを " + mergedPhotos.length + " 件構築しました！");
+            socket.emit('receive_photo_data', { photos: mergedPhotos });
         } else {
             socket.emit('receive_photo_data', { photos: [] });
         }
@@ -7750,191 +7657,6 @@ socket.on("list_images", async (payload, callback) => {
   }
 });
 
-socket.on("list_users", async (payload, callback) => {
-  try {
-    const keyword =
-      typeof payload?.keyword === "string" ? payload.keyword.trim() : "";
-    const likePattern = keyword ? `%${keyword}%` : null;
-
-    const sql = `
-      SELECT
-        id,
-        username,
-        created_at,
-        last_login,
-        is_banned,
-        wiki_id,
-        is_linked,
-        is_online,
-        game_linked_wiki_id,
-        game_linked_wiki_name,
-        fame
-      FROM users
-      WHERE (
-        ? IS NULL
-        OR username LIKE ?
-        OR CAST(id AS CHAR) LIKE ?
-        OR wiki_id LIKE ?
-        OR game_linked_wiki_id LIKE ?
-        OR game_linked_wiki_name LIKE ?
-      )
-      ORDER BY id DESC
-      LIMIT 200
-    `;
-
-    const [rows] = await pool.execute(sql, [
-      likePattern,
-      likePattern,
-      likePattern,
-      likePattern,
-      likePattern,
-      likePattern,
-    ]);
-
-    const response = { ok: true, users: rows };
-    if (typeof callback === "function") {
-      callback(response);
-    } else {
-      socket.emit("list_users_result", response);
-    }
-  } catch (err) {
-    console.error("[SERVER] list_users エラー:", err);
-    const errResponse = { ok: false, message: "ユーザ一覧の取得に失敗しました" };
-    if (typeof callback === "function") {
-      callback(errResponse);
-    } else {
-      socket.emit("list_users_result", errResponse);
-    }
-  }
-});
-
-// 1. アプリ一覧（wiki_apps）
-socket.on(
-  "list_apps",
-  createListHandler({
-    eventName: "list_apps",
-    responseKey: "apps",
-    tableName: "wiki_apps",
-    selectColumns: [
-      "id",
-      "app_id",
-      "title",
-      "category",
-      "summary",
-      "app_url",
-      "is_public",
-      "status",
-      "author_id",
-      "created_at",
-      "updated_at",
-    ],
-    searchColumns: ["title", "CAST(id AS CHAR)", "app_id", "category"],
-    errorMessage: "アプリ一覧の取得に失敗しました",
-  })
-);
-
-// 2. 本一覧（wiki_books）
-socket.on(
-  "list_books",
-  createListHandler({
-    eventName: "list_books",
-    responseKey: "books",
-    tableName: "wiki_books",
-    selectColumns: [
-      "id",
-      "book_id",
-      "title",
-      "author",
-      "category",
-      "summary",
-      "is_public",
-      "status",
-      "author_id",
-      "created_at",
-      "updated_at",
-    ],
-    searchColumns: ["title", "CAST(id AS CHAR)", "book_id", "author", "category"],
-    errorMessage: "本一覧の取得に失敗しました",
-  })
-);
-
-// 3. ゲーム一覧（wiki_games）
-socket.on(
-  "list_games",
-  createListHandler({
-    eventName: "list_games",
-    responseKey: "games",
-    tableName: "wiki_games",
-    selectColumns: [
-      "id",
-      "game_id",
-      "title",
-      "genre",
-      "summary",
-      "game_url",
-      "is_public",
-      "status",
-      "author_id",
-      "created_at",
-      "updated_at",
-    ],
-    searchColumns: ["title", "CAST(id AS CHAR)", "game_id", "genre"],
-    errorMessage: "ゲーム一覧の取得に失敗しました",
-  })
-);
-
-// 4. 動画一覧（wiki_videos）
-socket.on(
-  "list_videos",
-  createListHandler({
-    eventName: "list_videos",
-    responseKey: "videos",
-    tableName: "wiki_videos",
-    selectColumns: [
-      "id",
-      "video_id",
-      "title",
-      "category",
-      "tag",
-      "video_url",
-      "duration_sec",
-      "is_public",
-      "status",
-      "author_id",
-      "created_at",
-      "updated_at",
-    ],
-    searchColumns: ["title", "CAST(id AS CHAR)", "video_id", "category", "tag"],
-    errorMessage: "動画一覧の取得に失敗しました",
-  })
-);
-
-// 5. 音楽一覧（wiki_music）
-socket.on(
-  "list_music",
-  createListHandler({
-    eventName: "list_music",
-    responseKey: "music",
-    tableName: "wiki_music",
-    selectColumns: [
-      "id",
-      "music_id",
-      "title",
-      "artist",
-      "genre",
-      "audio_url",
-      "duration_sec",
-      "is_public",
-      "status",
-      "author_id",
-      "created_at",
-      "updated_at",
-    ],
-    searchColumns: ["title", "CAST(id AS CHAR)", "music_id", "artist", "genre"],
-    errorMessage: "音楽一覧の取得に失敗しました",
-  })
-);
-
 // ============================================================
 // :::CONSUME::: 🧪 消費アイテムの使用処理（DBカタログ連動型）
 // ============================================================
@@ -8129,57 +7851,6 @@ socket.on('useConsumableItem', async (data) => {
         debugChat(`🚨 Socket接続処理で重大な不具合: ${globalError.message}`, 'error');
     }
 });
-
-function createListHandler({ eventName, responseKey, tableName, selectColumns, searchColumns, errorMessage }) {
-  return async (payload, callback) => {
-    try {
-      const keyword =
-        typeof payload?.keyword === "string" ? payload.keyword.trim() : "";
-      const likePattern = keyword ? `%${keyword}%` : null;
-
-      const whereClause =
-        Array.isArray(searchColumns) && searchColumns.length > 0
-          ? `
-            WHERE (
-              ? IS NULL
-              ${searchColumns.map((col) => `OR ${col} LIKE ?`).join("\n              ")}
-            )
-          `
-          : "";
-
-      const sql = `
-        SELECT
-          ${selectColumns.join(",\n          ")}
-        FROM ${tableName}
-        ${whereClause}
-        ORDER BY id DESC
-        LIMIT 200
-      `;
-
-      const params =
-        Array.isArray(searchColumns) && searchColumns.length > 0
-          ? searchColumns.reduce((acc) => [...acc, likePattern], [likePattern])
-          : [];
-
-      const [rows] = await pool.execute(sql, params);
-
-      const response = { ok: true, [responseKey]: rows };
-      if (typeof callback === "function") {
-        callback(response);
-      } else {
-        socket.emit(`${eventName}_result`, response);
-      }
-    } catch (err) {
-      console.error(`[SERVER] ${eventName} エラー:`, err);
-      const errResponse = { ok: false, message: errorMessage };
-      if (typeof callback === "function") {
-        callback(errResponse);
-      } else {
-        socket.emit(`${eventName}_result`, errResponse);
-      }
-    }
-  };
-}
 
 // アバターアイテムの着脱処理
 async function handleAvatarItemUse({ socket, player, connection, item, slotIndex, catalogItem, requestedItemName }) {
@@ -10526,6 +10197,53 @@ function hashCode(str) {
     return Math.abs(hash);
 }
 
+// ============================================================
+// :::SPAWN_DROP::: 🎁 アイテムの抽選・性能鑑定・チャンネル配置
+// ============================================================
+async function fetchWikiImagesForDrop() {
+    const sql = `
+        SELECT
+            id,
+            image_id,
+            title,
+            file_name,
+            mime_type,
+            width,
+            height,
+            file_size_bytes,
+            storage_type,
+            image_url,
+            image_data,
+            is_public,
+            status,
+            author_id,
+            created_at,
+            updated_at
+        FROM wiki_images
+        WHERE is_public = 1
+          AND (
+            (image_url IS NOT NULL AND image_url != '')
+            OR (image_data IS NOT NULL AND image_data != '')
+          )
+        ORDER BY id DESC
+        LIMIT 200
+    `;
+
+    const [rows] = await pool.execute(sql);
+    const list = Array.isArray(rows) ? rows : [];
+
+    if (list.length > 0) {
+        if (typeof global !== 'undefined') {
+            global.cachedWikiImages = list;
+        }
+        if (typeof cachedWikiImages !== 'undefined') {
+            cachedWikiImages = list;
+        }
+    }
+
+    return list;
+}
+
 function spawnDropItems(enemy, chId) {
 
 	// 停止 2026-9-24
@@ -10798,11 +10516,10 @@ function spawnDropItems(enemy, chId) {
                 newItem.wiki_image_id = resolvedId;
                 newItem.photo_id = resolvedId;
                 newItem.name = pickedPhoto.title || pickedPhoto.file_name || pickedPhoto.name || '拾った写真';
-                // [切り分け用] src系プロパティを一時的に空にして挙動を確認
-                newItem.photo_src = '';
-                newItem.photoSrc = '';
-                newItem.iconUrl = '';
-                newItem.icon_url = '';
+                newItem.photo_src = src;
+                newItem.photoSrc = src;
+                newItem.iconUrl = src;
+                newItem.icon_url = src;
 
                 console.log('🔍 [PHOTO_DROP_SERVER]', {
                     itemId: newItem.id,
@@ -10810,7 +10527,7 @@ function spawnDropItems(enemy, chId) {
                     validPhotosCount: validWikiPhotos.length,
                     hasPhotoSrc: Boolean(newItem.photo_src),
                     pickedId: newItem.photo_id,
-                    srcHead: String(src || '').slice(0, 80)
+                    srcHead: String(newItem.photo_src || '').slice(0, 80)
                 });
             }
 

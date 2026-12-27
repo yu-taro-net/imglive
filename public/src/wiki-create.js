@@ -1,4 +1,4 @@
-// src/wiki-create.js（ページ作成・編集・ページ一覧(新)・コラム作成・コラム一覧(新)・シリーズ作成・シリーズ一覧(新)・新規画像作成・切り抜き画像一覧・ユーザ一覧(新)・アプリ/本/ゲーム/動画/音楽一覧 統合版）
+// src/wiki-create.js（ページ作成・編集・ページ一覧(新)・コラム作成・コラム一覧(新)・シリーズ作成・シリーズ一覧(新)・新規画像作成・切り抜き画像一覧・ユーザ一覧(新) 統合版）
 (() => {
   const MODAL_IDS = [
     "wikiCreatePageWrap",
@@ -12,11 +12,6 @@
     "wikiImageListNewWrap",
     "wikiEditProfileWrap",
     "wikiUserListWrap",
-    "wikiAppListWrap",
-    "wikiBookListWrap",
-    "wikiGameListWrap",
-    "wikiVideoListWrap",
-    "wikiMusicListWrap",
   ];
 
   const getSocket = () => window.socket || window.ws || null;
@@ -26,8 +21,7 @@
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;")
-      .replace(/'/g, "&#39;");
+      .replace(/"/g, "&quot;");
   }
 
   function formatShortId(id) {
@@ -132,7 +126,6 @@
         : !wrap.classList.contains("is-open");
 
     wrap.classList.toggle("is-open", nextOpen);
-    wrap.style.display = nextOpen ? "flex" : "none";
     if (nextOpen) centerModal(wrap);
   };
 
@@ -201,7 +194,6 @@
     setVal("editSummaryText", page.summary_text || "");
 
     wrap.classList.add("is-open");
-    wrap.style.display = "flex";
     centerModal(wrap);
   };
 
@@ -215,7 +207,6 @@
         : !wrap.classList.contains("is-open");
 
     wrap.classList.toggle("is-open", nextOpen);
-    wrap.style.display = nextOpen ? "flex" : "none";
     if (nextOpen) centerModal(wrap);
   };
 
@@ -400,7 +391,6 @@
         : !wrap.classList.contains("is-open");
 
     wrap.classList.toggle("is-open", nextOpen);
-    wrap.style.display = nextOpen ? "flex" : "none";
     if (nextOpen) {
       centerModal(wrap);
       window.requestWikiPageListNew();
@@ -434,7 +424,6 @@
         : !wrap.classList.contains("is-open");
 
     wrap.classList.toggle("is-open", nextOpen);
-    wrap.style.display = nextOpen ? "flex" : "none";
     if (nextOpen) centerModal(wrap);
   };
 
@@ -605,7 +594,6 @@
         : !wrap.classList.contains("is-open");
 
     wrap.classList.toggle("is-open", nextOpen);
-    wrap.style.display = nextOpen ? "flex" : "none";
     if (nextOpen) {
       centerModal(wrap);
       window.requestWikiColumnListNew();
@@ -639,7 +627,6 @@
         : !wrap.classList.contains("is-open");
 
     wrap.classList.toggle("is-open", nextOpen);
-    wrap.style.display = nextOpen ? "flex" : "none";
     if (nextOpen) centerModal(wrap);
   };
 
@@ -654,7 +641,12 @@
     const isPublic = Number(document.getElementById("seriesPublic")?.value ?? 1);
     const description = (document.getElementById("seriesDescription")?.value || "").trim();
 
-    if (!title) return;
+    console.log("[SERIES] 送信入力値:", { title, reading, category, isPublic, description });
+
+    if (!title) {
+      console.warn("[SERIES] title が空のため送信中止");
+      return;
+    }
 
     const payload = {
       title,
@@ -665,8 +657,11 @@
     };
 
     const socket = getSocket();
+    console.log("[SERIES] socket:", !!socket, "connected:", socket?.connected, "readyState:", socket?.readyState);
+
     if (socket && typeof socket.emit === "function") {
       socket.emit("create_series", payload, (res) => {
+        console.log("[SERIES] サーバー応答:", res);
         if (res?.ok) {
           showCreatedSeriesMeta(res.id, res.series_id);
           if (res.data) window.currentWikiSeries = res.data;
@@ -679,6 +674,8 @@
       });
     } else if (socket && socket.readyState === WebSocket.OPEN) {
       socket.send(JSON.stringify({ type: "create_series", payload }));
+    } else {
+      console.error("[SERIES] 送信可能なソケットがありません");
     }
   });
 
@@ -812,7 +809,6 @@
         : !wrap.classList.contains("is-open");
 
     wrap.classList.toggle("is-open", nextOpen);
-    wrap.style.display = nextOpen ? "flex" : "none";
     if (nextOpen) {
       centerModal(wrap);
       window.requestWikiSeriesListNew();
@@ -919,7 +915,6 @@
         : !wrap.classList.contains("is-open");
 
     wrap.classList.toggle("is-open", nextOpen);
-    wrap.style.display = nextOpen ? "flex" : "none";
     if (nextOpen) centerModal(wrap);
   };
 
@@ -1049,6 +1044,7 @@
       const socket = getSocket();
       if (socket && typeof socket.emit === "function") {
         socket.emit("create_image", payload, (res) => {
+          console.log("[IMAGE] create_image 応答:", res);
           if (res?.ok) {
             window.currentWikiImage = res.data;
             if (getImageListWrap()?.classList.contains("is-open")) {
@@ -1096,10 +1092,10 @@
     const imgEl = document.getElementById("wikiImagePreviewImg");
     const idEl = document.getElementById("wikiImagePreviewId");
     const specEl = document.getElementById("wikiImagePreviewSpec");
-    if (!box || !imgEl) return;
+    if (!box || !img) return;
 
     if (titleEl) titleEl.textContent = img.title || img.file_name || "無題の画像";
-    imgEl.src = src || "";
+    if (imgEl) imgEl.src = src || "";
     if (idEl) {
       idEl.textContent = img.image_id || "—";
       idEl.setAttribute("data-copy-id", img.image_id || "");
@@ -1274,7 +1270,6 @@
         : !wrap.classList.contains("is-open");
 
     wrap.classList.toggle("is-open", nextOpen);
-    wrap.style.display = nextOpen ? "flex" : "none";
     if (nextOpen) {
       centerModal(wrap);
       window.requestWikiImageListNew();
@@ -1414,8 +1409,6 @@
         : !wrap.classList.contains("is-open");
 
     wrap.classList.toggle("is-open", nextOpen);
-    wrap.style.display = nextOpen ? "flex" : "none";
-
     if (nextOpen) {
       centerModal(wrap);
       window.requestWikiUserList();
@@ -1423,278 +1416,6 @@
   };
 
   window.toggleNewUserListWindow = window.toggleUserListWindow;
-
-  // =========================================================
-  // 11. メディア一覧（アプリ・本・ゲーム・動画・音楽）コントローラ
-  // =========================================================
-  const mediaStores = new Map();
-
-  function createMediaListController(cfg) {
-    const getWrap = () => document.getElementById(cfg.wrapId);
-    const getBody = () => document.getElementById(cfg.bodyId);
-    const getSearch = () => document.getElementById(cfg.searchId);
-
-    let cache = [];
-
-    const store = {
-      genre: cfg.genre,
-      attrName: cfg.attrName,
-      currentGlobalKey: cfg.currentGlobalKey,
-      detailFnName: cfg.detailFnName,
-      findById: (targetId) =>
-        cache.find((item) => String(cfg.getItemId(item)) === String(targetId)) || null,
-    };
-    mediaStores.set(cfg.attrName, store);
-
-    function renderRows(items) {
-      const tbody = getBody();
-      if (!tbody) return;
-
-      if (!Array.isArray(items) || items.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="5" class="wl-empty">${escapeHtml(cfg.emptyText)}</td></tr>`;
-        return;
-      }
-
-      tbody.innerHTML = items
-        .map((item, idx) => cfg.rowTemplate(item, idx))
-        .join("");
-    }
-
-    function filterAndRender() {
-      const q = (getSearch()?.value || "").trim().toLowerCase();
-      if (!q) {
-        renderRows(cache);
-        return;
-      }
-
-      const filtered = cache.filter((item) =>
-        cfg.searchFields(item)
-          .filter((v) => v !== null && v !== undefined)
-          .join(" ")
-          .toLowerCase()
-          .includes(q)
-      );
-
-      renderRows(filtered);
-    }
-
-    const requestList = function () {
-      const tbody = getBody();
-      if (tbody) {
-        tbody.innerHTML = `<tr><td colspan="5" class="wl-empty">読み込み中...</td></tr>`;
-      }
-
-      const socket = getSocket();
-      if (!socket || typeof socket.emit !== "function") {
-        if (tbody) {
-          tbody.innerHTML = `<tr><td colspan="5" class="wl-empty">Socket未接続です</td></tr>`;
-        }
-        return;
-      }
-
-      let settled = false;
-      const timer = setTimeout(() => {
-        if (settled) return;
-        settled = true;
-        if (tbody) {
-          tbody.innerHTML = `<tr><td colspan="5" class="wl-empty">応答がありません（${escapeHtml(cfg.socketEvent)} を確認してください）</td></tr>`;
-        }
-      }, 5000);
-
-      socket.emit(cfg.socketEvent, {}, (res) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-
-        const list = Array.isArray(res?.[cfg.responseKey])
-          ? res[cfg.responseKey]
-          : (Array.isArray(res) ? res : null);
-
-        if (res?.ok !== false && Array.isArray(list)) {
-          cache = list;
-          filterAndRender();
-        } else if (tbody) {
-          tbody.innerHTML = `<tr><td colspan="5" class="wl-empty">${escapeHtml(res?.message || cfg.errorText)}</td></tr>`;
-        }
-      });
-    };
-
-    const toggleWindow = function (forceState) {
-      const wrap = getWrap();
-      if (!wrap) return;
-
-      const nextOpen =
-        typeof forceState === "boolean"
-          ? forceState
-          : !wrap.classList.contains("is-open");
-
-      wrap.classList.toggle("is-open", nextOpen);
-      wrap.style.display = nextOpen ? "flex" : "none";
-
-      if (nextOpen) {
-        centerModal(wrap);
-        requestList();
-      }
-    };
-
-    const searchEl = getSearch();
-    if (searchEl) {
-      searchEl.addEventListener("input", filterAndRender);
-    }
-
-    window[cfg.requestFnName] = requestList;
-    window[cfg.toggleFnName] = toggleWindow;
-  }
-
-  createMediaListController({
-    genre: "app",
-    attrName: "data-app-id",
-    currentGlobalKey: "currentWikiApp",
-    detailFnName: "openWikiAppDetail",
-    getItemId: (a) => a.app_id ?? a.id ?? "",
-    wrapId: "wikiAppListWrap",
-    bodyId: "wikiAppListBody",
-    searchId: "wikiAppSearchInput",
-    socketEvent: "list_apps",
-    responseKey: "apps",
-    requestFnName: "requestWikiAppList",
-    toggleFnName: "toggleAppListWindow",
-    emptyText: "該当するアプリがありません",
-    errorText: "アプリ一覧の取得に失敗しました",
-    searchFields: (a) => [a.id, a.app_id, a.title, a.name, a.category],
-    rowTemplate: (a, idx) => {
-      const rawId = String(a.app_id ?? a.id ?? "");
-      return `
-        <tr>
-          <td>${escapeHtml(a.id ?? idx + 1)}</td>
-          <td><strong>${escapeHtml(a.title || a.name || "（名称未設定）")}</strong> <code class="wl-id-badge" title="${escapeHtml(rawId)}" data-copy-id="${escapeHtml(rawId)}">${escapeHtml(formatShortId(rawId))}</code></td>
-          <td>${escapeHtml(a.category || a.status || "-")}</td>
-          <td>${escapeHtml(formatDateJa(a.updated_at || a.created_at))}</td>
-          <td><button type="button" class="wl-btn" data-app-id="${escapeHtml(rawId)}">表示</button></td>
-        </tr>
-      `;
-    },
-  });
-
-  createMediaListController({
-    genre: "book",
-    attrName: "data-book-id",
-    currentGlobalKey: "currentWikiBook",
-    detailFnName: "openWikiBookDetail",
-    getItemId: (b) => b.book_id ?? b.id ?? "",
-    wrapId: "wikiBookListWrap",
-    bodyId: "wikiBookListBody",
-    searchId: "wikiBookSearchInput",
-    socketEvent: "list_books",
-    responseKey: "books",
-    requestFnName: "requestWikiBookList",
-    toggleFnName: "toggleBookListWindow",
-    emptyText: "該当する本がありません",
-    errorText: "本一覧の取得に失敗しました",
-    searchFields: (b) => [b.id, b.book_id, b.title, b.name, b.author],
-    rowTemplate: (b, idx) => {
-      const rawId = String(b.book_id ?? b.id ?? "");
-      return `
-        <tr>
-          <td>${escapeHtml(b.id ?? idx + 1)}</td>
-          <td><strong>${escapeHtml(b.title || b.name || "（名称未設定）")}</strong> <code class="wl-id-badge" title="${escapeHtml(rawId)}" data-copy-id="${escapeHtml(rawId)}">${escapeHtml(formatShortId(rawId))}</code></td>
-          <td>${escapeHtml(b.author || b.status || "-")}</td>
-          <td>${escapeHtml(formatDateJa(b.created_at || b.updated_at))}</td>
-          <td><button type="button" class="wl-btn" data-book-id="${escapeHtml(rawId)}">表示</button></td>
-        </tr>
-      `;
-    },
-  });
-
-  createMediaListController({
-    genre: "game",
-    attrName: "data-game-id",
-    currentGlobalKey: "currentWikiGame",
-    detailFnName: "openWikiGameDetail",
-    getItemId: (g) => g.game_id ?? g.id ?? "",
-    wrapId: "wikiGameListWrap",
-    bodyId: "wikiGameListBody",
-    searchId: "wikiGameSearchInput",
-    socketEvent: "list_games",
-    responseKey: "games",
-    requestFnName: "requestWikiGameList",
-    toggleFnName: "toggleGameListWindow",
-    emptyText: "該当するゲームがありません",
-    errorText: "ゲーム一覧の取得に失敗しました",
-    searchFields: (g) => [g.id, g.game_id, g.title, g.name, g.genre],
-    rowTemplate: (g, idx) => {
-      const rawId = String(g.game_id ?? g.id ?? "");
-      return `
-        <tr>
-          <td>${escapeHtml(g.id ?? idx + 1)}</td>
-          <td><strong>${escapeHtml(g.title || g.name || "（名称未設定）")}</strong> <code class="wl-id-badge" title="${escapeHtml(rawId)}" data-copy-id="${escapeHtml(rawId)}">${escapeHtml(formatShortId(rawId))}</code></td>
-          <td>${escapeHtml(g.genre || g.status || "-")}</td>
-          <td>${escapeHtml(formatDateJa(g.updated_at || g.created_at))}</td>
-          <td><button type="button" class="wl-btn" data-game-id="${escapeHtml(rawId)}">表示</button></td>
-        </tr>
-      `;
-    },
-  });
-
-  createMediaListController({
-    genre: "video",
-    attrName: "data-video-id",
-    currentGlobalKey: "currentWikiVideo",
-    detailFnName: "openWikiVideoDetail",
-    getItemId: (v) => v.video_id ?? v.id ?? "",
-    wrapId: "wikiVideoListWrap",
-    bodyId: "wikiVideoListBody",
-    searchId: "wikiVideoSearchInput",
-    socketEvent: "list_videos",
-    responseKey: "videos",
-    requestFnName: "requestWikiVideoList",
-    toggleFnName: "toggleVideoListWindow",
-    emptyText: "該当する動画がありません",
-    errorText: "動画一覧の取得に失敗しました",
-    searchFields: (v) => [v.id, v.video_id, v.title, v.name, v.category, v.tag],
-    rowTemplate: (v, idx) => {
-      const rawId = String(v.video_id ?? v.id ?? "");
-      return `
-        <tr>
-          <td>${escapeHtml(v.id ?? idx + 1)}</td>
-          <td><strong>${escapeHtml(v.title || v.name || "（名称未設定）")}</strong> <code class="wl-id-badge" title="${escapeHtml(rawId)}" data-copy-id="${escapeHtml(rawId)}">${escapeHtml(formatShortId(rawId))}</code></td>
-          <td>${escapeHtml(v.category || v.status || "-")}</td>
-          <td>${escapeHtml(formatDateJa(v.created_at || v.updated_at))}</td>
-          <td><button type="button" class="wl-btn" data-video-id="${escapeHtml(rawId)}">表示</button></td>
-        </tr>
-      `;
-    },
-  });
-
-  createMediaListController({
-    genre: "music",
-    attrName: "data-music-id",
-    currentGlobalKey: "currentWikiMusic",
-    detailFnName: "openWikiMusicDetail",
-    getItemId: (m) => m.music_id ?? m.id ?? "",
-    wrapId: "wikiMusicListWrap",
-    bodyId: "wikiMusicListBody",
-    searchId: "wikiMusicSearchInput",
-    socketEvent: "list_music",
-    responseKey: "music",
-    requestFnName: "requestWikiMusicList",
-    toggleFnName: "toggleMusicListWindow",
-    emptyText: "該当する音楽がありません",
-    errorText: "音楽一覧の取得に失敗しました",
-    searchFields: (m) => [m.id, m.music_id, m.title, m.name, m.artist],
-    rowTemplate: (m, idx) => {
-      const rawId = String(m.music_id ?? m.id ?? "");
-      return `
-        <tr>
-          <td>${escapeHtml(m.id ?? idx + 1)}</td>
-          <td><strong>${escapeHtml(m.title || m.name || "（名称未設定）")}</strong> <code class="wl-id-badge" title="${escapeHtml(rawId)}" data-copy-id="${escapeHtml(rawId)}">${escapeHtml(formatShortId(rawId))}</code></td>
-          <td>${escapeHtml(m.artist || m.genre || "-")}</td>
-          <td>${escapeHtml(formatDateJa(m.created_at || m.updated_at))}</td>
-          <td><button type="button" class="wl-btn" data-music-id="${escapeHtml(rawId)}">表示</button></td>
-        </tr>
-      `;
-    },
-  });
 
   // =========================================================
   // 共通イベント（検索入力・編集/詳細/表示ボタン・IDコピー）
@@ -1796,26 +1517,6 @@
       return;
     }
 
-    for (const [attrName, store] of mediaStores.entries()) {
-      const mediaBtn = e.target.closest?.(`[${attrName}]`);
-      if (mediaBtn) {
-        const targetId = mediaBtn.getAttribute(attrName);
-        const item = store.findById(targetId);
-        if (item) {
-          window[store.currentGlobalKey] = item;
-          if (typeof window[store.detailFnName] === "function") {
-            window[store.detailFnName](item);
-          } else {
-            const socket = getSocket();
-            if (socket && typeof socket.emit === "function") {
-              socket.emit("open_wiki_media_detail", { genre: store.genre, item, id: targetId });
-            }
-          }
-        }
-        return;
-      }
-    }
-
     const badge = e.target.closest?.("[data-copy-id]");
     if (badge) {
       const fullId = badge.getAttribute("data-copy-id");
@@ -1826,32 +1527,102 @@
   });
 })();
 
-const socketRef = window.socket || window.ws || (typeof socket !== "undefined" ? socket : null);
-
-if (socketRef && typeof socketRef.on === "function") {
-  socketRef.on("open_new_page_form", (payload) => {
-    if (typeof window.toggleNewPageForm === "function") {
-      window.toggleNewPageForm(payload);
+socket.on('open_new_page_form', (payload) => {
+    if (typeof toggleNewPageForm === 'function') {
+        toggleNewPageForm(payload);
+    } else if (typeof openNewPageForm === 'function') {
+        openNewPageForm(payload);
     } else {
-      console.warn("⚠️ toggleNewPageForm が見つかりません:", payload);
+        console.warn('⚠️ toggleNewPageForm が見つかりません:', payload);
     }
-  });
+});
 
-  socketRef.on("open_new_column_form", (payload) => {
-    if (typeof window.toggleNewColumnForm === "function") {
-      window.toggleNewColumnForm(payload);
+socket.on('open_new_column_form', (payload) => {
+    if (typeof toggleNewColumnForm === 'function') {
+        toggleNewColumnForm(payload);
+    } else if (typeof openNewColumnForm === 'function') {
+        openNewColumnForm(payload);
     } else {
-      console.warn("⚠️ toggleNewColumnForm が見つかりません:", payload);
+        console.warn('⚠️ toggleNewColumnForm が見つかりません:', payload);
     }
-  });
+});
 
-  socketRef.on("open_new_series_form", (payload) => {
-    if (typeof window.toggleNewSeriesForm === "function") {
-      window.toggleNewSeriesForm(payload);
+socket.on('open_new_series_form', (payload) => {
+    if (typeof toggleNewSeriesForm === 'function') {
+        toggleNewSeriesForm(payload);
+    } else if (typeof openNewSeriesForm === 'function') {
+        openNewSeriesForm(payload);
     } else {
-      console.warn("⚠️ toggleNewSeriesForm が見つかりません:", payload);
+        console.warn('⚠️ toggleNewSeriesForm が見つかりません:', payload);
     }
-  });
+});
+
+function renderWikiImageListNewRows(items) {
+    const tbody = document.getElementById('wikiImageListNewBody');
+    if (!tbody) return;
+
+    if (!Array.isArray(items) || items.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="6" class="wl-empty">画像がありません。</td></tr>';
+        return;
+    }
+
+    tbody.innerHTML = '';
+
+    items.forEach((item, index) => {
+        const tr = document.createElement('tr');
+        const imgSrc = item.image_url || item.url || item.file_url || item.imageUrl || '';
+        const title = item.title || item.name || '(無題)';
+        const idText = item.id ?? item.image_id ?? '—';
+        const specText = [
+            (item.width && item.height) ? `${item.width}x${item.height}` : (item.size || ''),
+            item.format || item.mime_type || ''
+        ].filter(Boolean).join(' / ') || '—';
+        const authorText = [
+            item.is_public === 0 || item.is_public === false ? '非公開' : '公開',
+            item.author_name || item.creator || item.user_name || ''
+        ].filter(Boolean).join(' / ') || '—';
+        const updatedText = item.updated_at || item.created_at || '—';
+
+        tr.innerHTML = `
+            <td>${index + 1}</td>
+            <td>
+                <div class="wi-cell-main">
+                    ${imgSrc ? `<img src="${imgSrc}" alt="${title}" class="wi-thumb" loading="lazy">` : `<div class="wi-thumb"></div>`}
+                    <div class="wi-cell-meta">
+                        <span class="wi-cell-title">${title}</span>
+                        <span class="wi-cell-sub">ID: <code>${idText}</code></span>
+                    </div>
+                </div>
+            </td>
+            <td>${specText}</td>
+            <td>${authorText}</td>
+            <td>${updatedText}</td>
+            <td>
+                <button type="button" class="wl-btn wi-preview-trigger">プレビュー</button>
+            </td>
+        `;
+
+        const openPreview = () => {
+            const box = document.getElementById('wikiImagePreviewBox');
+            const pTitle = document.getElementById('wikiImagePreviewTitle');
+            const pImg = document.getElementById('wikiImagePreviewImg');
+            const pId = document.getElementById('wikiImagePreviewId');
+            const pSpec = document.getElementById('wikiImagePreviewSpec');
+
+            if (pTitle) pTitle.textContent = title;
+            if (pImg && imgSrc) pImg.src = imgSrc;
+            if (pId) pId.textContent = idText;
+            if (pSpec) pSpec.textContent = specText;
+            if (box) box.style.display = 'block';
+        };
+
+        const thumbEl = tr.querySelector('.wi-thumb');
+        const previewBtn = tr.querySelector('.wi-preview-trigger');
+        if (thumbEl) thumbEl.addEventListener('click', openPreview);
+        if (previewBtn) previewBtn.addEventListener('click', openPreview);
+
+        tbody.appendChild(tr);
+    });
 }
 
 const getProfileEditWrap = () => document.getElementById("wikiEditProfileWrap");
@@ -1939,10 +1710,7 @@ window.openWikiEditProfile = function (profile = {}) {
   setProfileInputValue("profFavWord", p.fav_word ?? p.favorites?.word);
 
   wrap.classList.add("is-open");
-  wrap.style.display = "flex";
-  if (typeof window.centerWikiModal === "function") {
-    window.centerWikiModal("wikiEditProfileWrap");
-  }
+  centerModal(wrap);
 };
 
 window.toggleWikiEditProfile = function (forceState) {
@@ -1958,7 +1726,6 @@ window.toggleWikiEditProfile = function (forceState) {
     window.openWikiEditProfile(window.currentUserProfile || window.hero || {});
   } else {
     wrap.classList.remove("is-open");
-    wrap.style.display = "none";
   }
 };
 
@@ -2021,9 +1788,9 @@ document.addEventListener("submit", (e) => {
     fav_word: readNullOrTrim("profFavWord"),
   };
 
-  const s = window.socket || window.ws || (typeof socket !== "undefined" ? socket : null);
-  if (s && typeof s.emit === "function") {
-    s.emit("update_profile", payload, (res) => {
+  const socket = getSocket();
+  if (socket && typeof socket.emit === "function") {
+    socket.emit("update_profile", payload, (res) => {
       if (res?.ok) {
         if (res.profile) {
           window.currentUserProfile = res.profile;
@@ -2033,301 +1800,16 @@ document.addEventListener("submit", (e) => {
         console.error("[PROFILE] 更新失敗:", res?.message);
       }
     });
-  } else if (s && s.readyState === WebSocket.OPEN) {
-    s.send(JSON.stringify({ type: "update_profile", payload }));
+  } else if (socket && socket.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify({ type: "update_profile", payload }));
   }
 });
 
-function registerMediaCreateForm(cfg) {
-  const getWrap = () => document.getElementById(cfg.wrapId);
-  const getForm = () => document.getElementById(cfg.formId);
+/*
+```[cite: 4]
 
-  function showCreatedMeta(noVal, idVal) {
-    const box = document.getElementById(cfg.metaBoxId);
-    const noEl = document.getElementById(cfg.noElId);
-    const idEl = document.getElementById(cfg.idElId);
-    if (!box || !noEl || !idEl) return;
+### 補足（CSS側の確認）
+このコードでは他のウィンドウと同じく `.is-open` クラスで表示を切り替えています[cite: 4]。もし CSS 側で `#wikiUserListWrap` が `display: none` になっていて `.wiki-modal-wrap.is-open { display: block; }` のようなルールがない場合は、CSS側に `.wiki-modal-wrap.is-open { display: block; }` を入れておくと確実に表示されます。
 
-    noEl.textContent = noVal ?? "—";
-    idEl.textContent = idVal ?? "—";
-    box.style.display = "block";
-  }
-
-  window[cfg.toggleFnName] = function (forceState) {
-    const wrap = getWrap();
-    if (!wrap) return;
-
-    const nextOpen =
-      typeof forceState === "boolean"
-        ? forceState
-        : !wrap.classList.contains("is-open");
-
-    wrap.classList.toggle("is-open", nextOpen);
-    wrap.style.display = nextOpen ? "flex" : "none";
-    if (nextOpen) centerModal(wrap);
-  };
-
-  document.addEventListener("submit", (e) => {
-    const form = getForm();
-    if (!form || e.target !== form) return;
-    e.preventDefault();
-
-    const payload = cfg.buildPayload();
-    if (!payload) return;
-
-    const socket = getSocket();
-    if (socket && typeof socket.emit === "function") {
-      socket.emit(cfg.socketEvent, payload, (res) => {
-        if (res?.ok) {
-          showCreatedMeta(res.id, res[cfg.idResponseKey]);
-          if (res.data && cfg.currentGlobalKey) {
-            window[cfg.currentGlobalKey] = res.data;
-          }
-          const listWrap = document.getElementById(cfg.listWrapId);
-          if (listWrap?.classList.contains("is-open") && typeof window[cfg.refreshListFnName] === "function") {
-            window[cfg.refreshListFnName]();
-          }
-        } else {
-          console.error(`[${cfg.socketEvent}] 登録失敗:`, res?.message);
-        }
-      });
-    } else if (socket && socket.readyState === WebSocket.OPEN) {
-      socket.send(JSON.stringify({ type: cfg.socketEvent, payload }));
-    }
-  });
-}
-
-const readTrim = (id) => (document.getElementById(id)?.value || "").trim();
-const readNull = (id) => {
-  const v = readTrim(id);
-  return v === "" ? null : v;
-};
-const readNumOrNull = (id) => {
-  const v = readTrim(id);
-  if (v === "") return null;
-  const n = Number(v);
-  return Number.isNaN(n) ? null : n;
-};
-
-registerMediaCreateForm({
-  wrapId: "wikiCreateAppWrap",
-  formId: "wikiCreateAppForm",
-  toggleFnName: "toggleNewAppForm",
-  metaBoxId: "wikiCreatedAppMetaBox",
-  noElId: "createdAppNo",
-  idElId: "createdAppId",
-  socketEvent: "create_app",
-  idResponseKey: "app_id",
-  currentGlobalKey: "currentWikiApp",
-  listWrapId: "wikiAppListWrap",
-  refreshListFnName: "requestWikiAppList",
-  buildPayload: () => {
-    const title = readTrim("appTitle");
-    if (!title) return null;
-    return {
-      title,
-      category: readNull("appCategory"),
-      app_url: readNull("appUrl"),
-      summary: readNull("appSummary"),
-      is_public: Number(document.getElementById("appPublic")?.value ?? 1),
-    };
-  },
-});
-
-registerMediaCreateForm({
-  wrapId: "wikiCreateBookWrap",
-  formId: "wikiCreateBookForm",
-  toggleFnName: "toggleNewBookForm",
-  metaBoxId: "wikiCreatedBookMetaBox",
-  noElId: "createdBookNo",
-  idElId: "createdBookId",
-  socketEvent: "create_book",
-  idResponseKey: "book_id",
-  currentGlobalKey: "currentWikiBook",
-  listWrapId: "wikiBookListWrap",
-  refreshListFnName: "requestWikiBookList",
-  buildPayload: () => {
-    const title = readTrim("bookTitle");
-    if (!title) return null;
-    return {
-      title,
-      author: readNull("bookAuthor"),
-      category: readNull("bookCategory"),
-      summary: readNull("bookSummary"),
-      is_public: Number(document.getElementById("bookPublic")?.value ?? 1),
-    };
-  },
-});
-
-registerMediaCreateForm({
-  wrapId: "wikiCreateGameWrap",
-  formId: "wikiCreateGameForm",
-  toggleFnName: "toggleNewGameForm",
-  metaBoxId: "wikiCreatedGameMetaBox",
-  noElId: "createdGameNo",
-  idElId: "createdGameId",
-  socketEvent: "create_game",
-  idResponseKey: "game_id",
-  currentGlobalKey: "currentWikiGame",
-  listWrapId: "wikiGameListWrap",
-  refreshListFnName: "requestWikiGameList",
-  buildPayload: () => {
-    const title = readTrim("gameTitle");
-    if (!title) return null;
-    return {
-      title,
-      genre: readNull("gameGenre"),
-      game_url: readNull("gameUrl"),
-      summary: readNull("gameSummary"),
-      is_public: Number(document.getElementById("gamePublic")?.value ?? 1),
-    };
-  },
-});
-
-registerMediaCreateForm({
-  wrapId: "wikiCreateVideoWrap",
-  formId: "wikiCreateVideoForm",
-  toggleFnName: "toggleNewVideoForm",
-  metaBoxId: "wikiCreatedVideoMetaBox",
-  noElId: "createdVideoNo",
-  idElId: "createdVideoId",
-  socketEvent: "create_video",
-  idResponseKey: "video_id",
-  currentGlobalKey: "currentWikiVideo",
-  listWrapId: "wikiVideoListWrap",
-  refreshListFnName: "requestWikiVideoList",
-  buildPayload: () => {
-    const title = readTrim("videoTitle");
-    if (!title) return null;
-    return {
-      title,
-      category: readNull("videoCategory"),
-      tag: readNull("videoTag"),
-      video_url: readNull("videoUrl"),
-      duration_sec: readNumOrNull("videoDuration"),
-      is_public: Number(document.getElementById("videoPublic")?.value ?? 1),
-    };
-  },
-});
-
-registerMediaCreateForm({
-  wrapId: "wikiCreateMusicWrap",
-  formId: "wikiCreateMusicForm",
-  toggleFnName: "toggleNewMusicForm",
-  metaBoxId: "wikiCreatedMusicMetaBox",
-  noElId: "createdMusicNo",
-  idElId: "createdMusicId",
-  socketEvent: "create_music",
-  idResponseKey: "music_id",
-  currentGlobalKey: "currentWikiMusic",
-  listWrapId: "wikiMusicListWrap",
-  refreshListFnName: "requestWikiMusicList",
-  buildPayload: () => {
-    const title = readTrim("musicTitle");
-    if (!title) return null;
-    return {
-      title,
-      artist: readNull("musicArtist"),
-      genre: readNull("musicGenre"),
-      audio_url: readNull("musicUrl"),
-      duration_sec: readNumOrNull("musicDuration"),
-      is_public: Number(document.getElementById("musicPublic")?.value ?? 1),
-    };
-  },
-});
-
-(() => {
-  const getDiaryWrap = () => document.getElementById("wikiCreateDiaryWrap");
-  const getDiaryForm = () => document.getElementById("wikiCreateDiaryForm");
-
-  function getTodayLocalDateStr() {
-    const now = new Date();
-    const pad = (n) => String(n).padStart(2, "0");
-    return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-  }
-
-  function showCreatedDiaryMeta(diaryNo, diaryId) {
-    const box = document.getElementById("wikiCreatedDiaryMetaBox");
-    const noEl = document.getElementById("createdDiaryNo");
-    const idEl = document.getElementById("createdDiaryId");
-    if (!box || !noEl || !idEl) return;
-
-    noEl.textContent = diaryNo ?? "—";
-    idEl.textContent = diaryId ?? "—";
-    box.style.display = "block";
-  }
-
-  window.toggleNewDiaryForm = function (forceState) {
-    const wrap = getDiaryWrap();
-    if (!wrap) return;
-
-    const nextOpen =
-      typeof forceState === "boolean"
-        ? forceState
-        : !wrap.classList.contains("is-open");
-
-    wrap.classList.toggle("is-open", nextOpen);
-    wrap.style.display = nextOpen ? "flex" : "none";
-
-    if (nextOpen) {
-      const dateInput = document.getElementById("diaryDate");
-      if (dateInput && !dateInput.value) {
-        dateInput.value = getTodayLocalDateStr();
-      }
-      if (typeof centerModal === "function") {
-        centerModal(wrap);
-      } else if (typeof window.centerWikiModal === "function") {
-        window.centerWikiModal("wikiCreateDiaryWrap");
-      }
-    }
-  };
-
-  document.addEventListener("submit", (e) => {
-    const form = getDiaryForm();
-    if (!form || e.target !== form) return;
-    e.preventDefault();
-
-    const diaryDate = (document.getElementById("diaryDate")?.value || "").trim() || getTodayLocalDateStr();
-    const rawTitle = (document.getElementById("diaryTitle")?.value || "").trim();
-    const title = rawTitle || `${diaryDate} の日記`;
-    const mood = (document.getElementById("diaryMood")?.value || "").trim() || null;
-    const body = (document.getElementById("diaryBody")?.value || "").trim();
-    const isPublic = Number(document.getElementById("diaryPublic")?.value ?? 0);
-
-    if (!body) return;
-
-    const payload = {
-      diary_date: diaryDate,
-      title,
-      mood,
-      body,
-      is_public: isPublic,
-    };
-
-    const socket =
-      typeof getSocket === "function"
-        ? getSocket()
-        : (window.socket || window.ws || null);
-
-    if (socket && typeof socket.emit === "function") {
-      socket.emit("create_diary", payload, (res) => {
-        if (res?.ok) {
-          showCreatedDiaryMeta(res.id, res.diary_id);
-          if (res.data) {
-            window.currentWikiDiary = res.data;
-          }
-          if (
-            document.getElementById("wikiDiaryListWrap")?.classList.contains("is-open") &&
-            typeof window.requestWikiDiaryList === "function"
-          ) {
-            window.requestWikiDiaryList();
-          }
-        } else {
-          console.error("[DIARY] 登録失敗:", res?.message);
-        }
-      });
-    } else if (socket && socket.readyState === WebSocket.OPEN) {
-      socket.send(JSON.stringify({ type: "create_diary", payload }));
-    }
-  });
-})();
+サーバー側（Node.js / Socket.IO）の `list_users` イベント側の実装もあわせて用意しますか？
+*/
