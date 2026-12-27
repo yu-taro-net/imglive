@@ -14091,190 +14091,6 @@ function drawMonsterCardDrop(ctx, item, img, isImageSafe, pulse, frame) {
 }
 
 // ============================================================
-// 📷 写真ドロップ描画ヘルパー（Select_FX_5_Sheet_Blue.png 4x4 枠拡大版）
-// ============================================================
-function drawPhotoDropItem(ctx, item, drawSize, pulse, offset, frame) {
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
-
-    const circleSize = drawSize;
-    const radius = circleSize / 2;
-
-    const rawPhotoSrc = item.photo_src || item.photoSrc || '';
-    const resolvedPhotoSrc = rawPhotoSrc
-        ? (typeof normalizePhotoSrc === 'function' ? normalizePhotoSrc(rawPhotoSrc) : String(rawPhotoSrc))
-        : '';
-
-    let photoImg = null;
-    if (resolvedPhotoSrc) {
-        if (!window.photoDropImageCache) window.photoDropImageCache = {};
-        if (!window.photoDropImageCache[resolvedPhotoSrc]) {
-            const pImg = new Image();
-            if (!resolvedPhotoSrc.startsWith('data:') && resolvedPhotoSrc.startsWith('http')) {
-                try {
-                    const urlObj = new URL(resolvedPhotoSrc);
-                    if (urlObj.origin === window.location.origin) {
-                        pImg.crossOrigin = 'anonymous';
-                    }
-                } catch (_) {}
-            }
-            pImg.onload = () => {
-                pImg._photoReady = true;
-            };
-            pImg.onerror = () => {
-                pImg._photoError = true;
-            };
-            pImg.src = resolvedPhotoSrc;
-            window.photoDropImageCache[resolvedPhotoSrc] = pImg;
-        }
-        photoImg = window.photoDropImageCache[resolvedPhotoSrc];
-    }
-
-    const hasPhotoImg = Boolean(
-        photoImg &&
-        !photoImg._photoError &&
-        photoImg.complete &&
-        typeof photoImg.naturalWidth === 'number' &&
-        photoImg.naturalWidth > 0 &&
-        typeof photoImg.naturalHeight === 'number' &&
-        photoImg.naturalHeight > 0
-    );
-
-    // 🌟 4x4 スプライトシート（Select_FX_5_Sheet_Blue.png）枠拡大版
-    const blueSheetSrc = '//imglive.net/item_assets/Select_FX_5_Sheet_Blue.png';
-    if (!window.itemImageCache) window.itemImageCache = {};
-    if (!window.itemImageCache[blueSheetSrc]) {
-        const sheetImg = new Image();
-        sheetImg.crossOrigin = "anonymous";
-        sheetImg.src = blueSheetSrc;
-        window.itemImageCache[blueSheetSrc] = sheetImg;
-    }
-    const blueSheetImg = window.itemImageCache[blueSheetSrc];
-
-    if (
-        blueSheetImg &&
-        blueSheetImg.complete &&
-        typeof blueSheetImg.naturalWidth === 'number' &&
-        blueSheetImg.naturalWidth > 0 &&
-        typeof blueSheetImg.naturalHeight === 'number' &&
-        blueSheetImg.naturalHeight > 0
-    ) {
-        const cols = 4;
-        const rows = 4;
-        const totalFrames = cols * rows;
-        item._photoEffectTick = (item._photoEffectTick || 0) + 1;
-
-        const phaseOffset = Math.abs(Math.floor(Number(offset) || 0));
-        const animFrame = (Math.floor(item._photoEffectTick / 2) + phaseOffset) % totalFrames;
-
-        const col = animFrame % cols;
-        const row = Math.floor(animFrame / cols);
-        const cellW = blueSheetImg.naturalWidth / cols;
-        const cellH = blueSheetImg.naturalHeight / rows;
-        const effectSize = circleSize * 2.1;
-
-        ctx.save();
-        ctx.rotate(-(item.angle || 0));
-        ctx.globalCompositeOperation = 'lighter';
-        ctx.globalAlpha = 0.78;
-        ctx.drawImage(
-            blueSheetImg,
-            col * cellW,
-            row * cellH,
-            cellW,
-            cellH,
-            -effectSize / 2,
-            -effectSize / 2,
-            effectSize,
-            effectSize
-        );
-        ctx.restore();
-    }
-
-    ctx.save();
-    const outerGlow = ctx.createRadialGradient(0, 0, radius * 0.65, 0, 0, radius + 9 + pulse * 3);
-    outerGlow.addColorStop(0, `rgba(125, 211, 252, ${0.28 + pulse * 0.14})`);
-    outerGlow.addColorStop(0.65, `rgba(167, 243, 208, ${0.16 + pulse * 0.10})`);
-    outerGlow.addColorStop(1, "rgba(125, 211, 252, 0)");
-    ctx.fillStyle = outerGlow;
-    ctx.beginPath();
-    ctx.arc(0, 0, radius + 12, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(0, 0, radius, 0, Math.PI * 2);
-    ctx.fillStyle = "rgba(15, 23, 42, 0.82)";
-    ctx.fill();
-    ctx.closePath();
-    ctx.clip();
-
-    if (hasPhotoImg) {
-        const natW = photoImg.naturalWidth;
-        const natH = photoImg.naturalHeight;
-        const coverScale = Math.max(circleSize / natW, circleSize / natH);
-        const imgDrawW = natW * coverScale;
-        const imgDrawH = natH * coverScale;
-        ctx.drawImage(photoImg, -imgDrawW / 2, -imgDrawH / 2, imgDrawW, imgDrawH);
-    } else {
-        ctx.font = `${Math.max(12, Math.round(circleSize * 0.42))}px sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillStyle = '#ffffff';
-        ctx.fillText('📷', 0, 0.5);
-    }
-
-    const glossGrad = ctx.createLinearGradient(0, -radius, 0, radius * 0.55);
-    glossGrad.addColorStop(0, "rgba(255, 255, 255, 0.30)");
-    glossGrad.addColorStop(0.45, "rgba(255, 255, 255, 0.06)");
-    glossGrad.addColorStop(1, "rgba(255, 255, 255, 0)");
-    ctx.fillStyle = glossGrad;
-    ctx.fillRect(-radius, -radius, circleSize, circleSize);
-    ctx.restore();
-
-    const ringGrad = ctx.createLinearGradient(-radius, -radius, radius, radius);
-    ringGrad.addColorStop(0, "#e0f2fe");
-    ringGrad.addColorStop(0.5, "#38bdf8");
-    ringGrad.addColorStop(1, "#bae6fd");
-
-    ctx.save();
-    ctx.shadowColor = `rgba(56, 189, 248, ${0.45 + pulse * 0.25})`;
-    ctx.shadowBlur = 7 + pulse * 3;
-    ctx.beginPath();
-    ctx.arc(0, 0, radius, 0, Math.PI * 2);
-    ctx.strokeStyle = ringGrad;
-    ctx.lineWidth = 2.2;
-    ctx.stroke();
-
-    ctx.shadowBlur = 0;
-    ctx.beginPath();
-    ctx.arc(0, 0, Math.max(1, radius - 2.2), 0, Math.PI * 2);
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.35)";
-    ctx.lineWidth = 0.8;
-    ctx.stroke();
-    ctx.restore();
-
-    const sparkleAlpha = 0.45 + 0.55 * Math.sin((frame || 0) * 0.14 + offset);
-    const sx = -radius * 0.62;
-    const sy = -radius * 0.62;
-    const sr = 3.0 + pulse * 0.8;
-    ctx.save();
-    ctx.globalAlpha = sparkleAlpha;
-    ctx.fillStyle = "#ffffff";
-    ctx.beginPath();
-    ctx.moveTo(sx, sy - sr);
-    ctx.quadraticCurveTo(sx, sy, sx + sr, sy);
-    ctx.quadraticCurveTo(sx, sy, sx, sy + sr);
-    ctx.quadraticCurveTo(sx, sy, sx - sr, sy);
-    ctx.quadraticCurveTo(sx, sy, sx, sy - sr);
-    ctx.fill();
-    ctx.restore();
-
-    ctx.imageSmoothingEnabled = false;
-}
-
-// ============================================================
 // 🟢 アバター・通常アイテム描画ヘルパー
 // ============================================================
 function drawAvatarOrStandardDrop(ctx, item, img, isImageSafe, isAvatarItem, drawSize, halfSize, pulse, offset, frame, rawConfig, config) {
@@ -14695,6 +14511,190 @@ function drawItems(items, frame) {
 
         ctx.restore();
     }
+}
+
+// ============================================================
+// 📷 写真ドロップ描画ヘルパー（Select_FX_5_Sheet_Blue.png 4x4 枠拡大版）
+// ============================================================
+function drawPhotoDropItem(ctx, item, drawSize, pulse, offset, frame) {
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+
+    const circleSize = drawSize;
+    const radius = circleSize / 2;
+
+    const rawPhotoSrc = item.photo_src || item.photoSrc || '';
+    const resolvedPhotoSrc = rawPhotoSrc
+        ? (typeof normalizePhotoSrc === 'function' ? normalizePhotoSrc(rawPhotoSrc) : String(rawPhotoSrc))
+        : '';
+
+    let photoImg = null;
+    if (resolvedPhotoSrc) {
+        if (!window.photoDropImageCache) window.photoDropImageCache = {};
+        if (!window.photoDropImageCache[resolvedPhotoSrc]) {
+            const pImg = new Image();
+            if (!resolvedPhotoSrc.startsWith('data:') && resolvedPhotoSrc.startsWith('http')) {
+                try {
+                    const urlObj = new URL(resolvedPhotoSrc);
+                    if (urlObj.origin === window.location.origin) {
+                        pImg.crossOrigin = 'anonymous';
+                    }
+                } catch (_) {}
+            }
+            pImg.onload = () => {
+                pImg._photoReady = true;
+            };
+            pImg.onerror = () => {
+                pImg._photoError = true;
+            };
+            pImg.src = resolvedPhotoSrc;
+            window.photoDropImageCache[resolvedPhotoSrc] = pImg;
+        }
+        photoImg = window.photoDropImageCache[resolvedPhotoSrc];
+    }
+
+    const hasPhotoImg = Boolean(
+        photoImg &&
+        !photoImg._photoError &&
+        photoImg.complete &&
+        typeof photoImg.naturalWidth === 'number' &&
+        photoImg.naturalWidth > 0 &&
+        typeof photoImg.naturalHeight === 'number' &&
+        photoImg.naturalHeight > 0
+    );
+
+    // 🌟 4x4 スプライトシート（Select_FX_5_Sheet_Blue.png）枠拡大版
+    const blueSheetSrc = '//imglive.net/item_assets/Select_FX_5_Sheet_Blue.png';
+    if (!window.itemImageCache) window.itemImageCache = {};
+    if (!window.itemImageCache[blueSheetSrc]) {
+        const sheetImg = new Image();
+        sheetImg.crossOrigin = "anonymous";
+        sheetImg.src = blueSheetSrc;
+        window.itemImageCache[blueSheetSrc] = sheetImg;
+    }
+    const blueSheetImg = window.itemImageCache[blueSheetSrc];
+
+    if (
+        blueSheetImg &&
+        blueSheetImg.complete &&
+        typeof blueSheetImg.naturalWidth === 'number' &&
+        blueSheetImg.naturalWidth > 0 &&
+        typeof blueSheetImg.naturalHeight === 'number' &&
+        blueSheetImg.naturalHeight > 0
+    ) {
+        const cols = 4;
+        const rows = 4;
+        const totalFrames = cols * rows;
+        item._photoEffectTick = (item._photoEffectTick || 0) + 1;
+
+        const phaseOffset = Math.abs(Math.floor(Number(offset) || 0));
+        const animFrame = (Math.floor(item._photoEffectTick / 2) + phaseOffset) % totalFrames;
+
+        const col = animFrame % cols;
+        const row = Math.floor(animFrame / cols);
+        const cellW = blueSheetImg.naturalWidth / cols;
+        const cellH = blueSheetImg.naturalHeight / rows;
+        const effectSize = circleSize * 2.1;
+
+        ctx.save();
+        ctx.rotate(-(item.angle || 0));
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = 0.78;
+        ctx.drawImage(
+            blueSheetImg,
+            col * cellW,
+            row * cellH,
+            cellW,
+            cellH,
+            -effectSize / 2,
+            -effectSize / 2,
+            effectSize,
+            effectSize
+        );
+        ctx.restore();
+    }
+
+    ctx.save();
+    const outerGlow = ctx.createRadialGradient(0, 0, radius * 0.65, 0, 0, radius + 9 + pulse * 3);
+    outerGlow.addColorStop(0, `rgba(125, 211, 252, ${0.28 + pulse * 0.14})`);
+    outerGlow.addColorStop(0.65, `rgba(167, 243, 208, ${0.16 + pulse * 0.10})`);
+    outerGlow.addColorStop(1, "rgba(125, 211, 252, 0)");
+    ctx.fillStyle = outerGlow;
+    ctx.beginPath();
+    ctx.arc(0, 0, radius + 12, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(0, 0, radius, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(15, 23, 42, 0.82)";
+    ctx.fill();
+    ctx.closePath();
+    ctx.clip();
+
+    if (hasPhotoImg) {
+        const natW = photoImg.naturalWidth;
+        const natH = photoImg.naturalHeight;
+        const coverScale = Math.max(circleSize / natW, circleSize / natH);
+        const imgDrawW = natW * coverScale;
+        const imgDrawH = natH * coverScale;
+        ctx.drawImage(photoImg, -imgDrawW / 2, -imgDrawH / 2, imgDrawW, imgDrawH);
+    } else {
+        ctx.font = `${Math.max(12, Math.round(circleSize * 0.42))}px sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText('📷', 0, 0.5);
+    }
+
+    const glossGrad = ctx.createLinearGradient(0, -radius, 0, radius * 0.55);
+    glossGrad.addColorStop(0, "rgba(255, 255, 255, 0.30)");
+    glossGrad.addColorStop(0.45, "rgba(255, 255, 255, 0.06)");
+    glossGrad.addColorStop(1, "rgba(255, 255, 255, 0)");
+    ctx.fillStyle = glossGrad;
+    ctx.fillRect(-radius, -radius, circleSize, circleSize);
+    ctx.restore();
+
+    const ringGrad = ctx.createLinearGradient(-radius, -radius, radius, radius);
+    ringGrad.addColorStop(0, "#e0f2fe");
+    ringGrad.addColorStop(0.5, "#38bdf8");
+    ringGrad.addColorStop(1, "#bae6fd");
+
+    ctx.save();
+    ctx.shadowColor = `rgba(56, 189, 248, ${0.45 + pulse * 0.25})`;
+    ctx.shadowBlur = 7 + pulse * 3;
+    ctx.beginPath();
+    ctx.arc(0, 0, radius, 0, Math.PI * 2);
+    ctx.strokeStyle = ringGrad;
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+
+    ctx.shadowBlur = 0;
+    ctx.beginPath();
+    ctx.arc(0, 0, Math.max(1, radius - 2.2), 0, Math.PI * 2);
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.35)";
+    ctx.lineWidth = 0.8;
+    ctx.stroke();
+    ctx.restore();
+
+    const sparkleAlpha = 0.45 + 0.55 * Math.sin((frame || 0) * 0.14 + offset);
+    const sx = -radius * 0.62;
+    const sy = -radius * 0.62;
+    const sr = 3.0 + pulse * 0.8;
+    ctx.save();
+    ctx.globalAlpha = sparkleAlpha;
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.moveTo(sx, sy - sr);
+    ctx.quadraticCurveTo(sx, sy, sx + sr, sy);
+    ctx.quadraticCurveTo(sx, sy, sx, sy + sr);
+    ctx.quadraticCurveTo(sx, sy, sx - sr, sy);
+    ctx.quadraticCurveTo(sx, sy, sx, sy - sr);
+    ctx.fill();
+    ctx.restore();
+
+    ctx.imageSmoothingEnabled = false;
 }
 
 // --- ホットバー専用のキャッシュ用キャンバス ---

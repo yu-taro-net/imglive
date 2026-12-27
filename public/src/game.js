@@ -13616,9 +13616,71 @@ function handleLoginSuccess(data) {
 }
 
 // ============================================================
+// 🖼️ ログイン時1回だけ wiki_images を読み込んで使い回すヘルパー
+// ============================================================
+let _wikiImagesPreloadedOnce = false;
+
+function preloadWikiImagesOnceOnLogin(force = false) {
+    if (_wikiImagesPreloadedOnce && !force) return;
+
+    const targetSocket =
+        (typeof socket !== 'undefined' && socket && typeof socket.emit === 'function')
+            ? socket
+            : (typeof getSocket === 'function' ? getSocket() : null);
+
+    if (!targetSocket || typeof targetSocket.emit !== 'function') return;
+
+    _wikiImagesPreloadedOnce = true;
+
+    targetSocket.emit('list_images', { is_public: 1 }, (res) => {
+        if (!res || !res.ok || !Array.isArray(res.images)) {
+            _wikiImagesPreloadedOnce = false;
+            return;
+        }
+
+        if (typeof newImagesCache !== 'undefined') {
+            newImagesCache = res.images;
+        }
+
+        if (typeof imageSrcCache !== 'undefined' && imageSrcCache instanceof Map) {
+            res.images.forEach((img) => {
+                const key = String(img.image_id ?? img.id ?? '');
+                const src = img.image_data || img.image_url || '';
+                if (key && src) {
+                    imageSrcCache.set(key, src);
+                }
+            });
+        }
+
+        window.clientPhotoPool = res.images.filter(
+            (img) => typeof img.image_data === 'string' && img.image_data.trim() !== ''
+        );
+    });
+}
+
+// ============================================================
 // :::ON_LOGIN_DATA::: 🚀 本番ログインデータ受信・ゲーム開始・状態遷移
 // ============================================================
 socket.on('login_data', (data) => {
+
+	// 🔍 一時調査用：socket.emit の回数とイベント名を確認
+    (function () {
+        const targetSocket = (typeof socket !== 'undefined' && socket) ? socket : null;
+        if (!targetSocket || targetSocket._debugWrapped) return;
+        targetSocket._debugWrapped = true;
+
+        const origEmit = targetSocket.emit.bind(targetSocket);
+        const counts = {};
+
+        targetSocket.emit = function (eventName, ...args) {
+            counts[eventName] = (counts[eventName] || 0) + 1;
+            if (eventName === 'list_images' || eventName === 'get_image' || counts[eventName] % 10 === 1) {
+                console.log(`📡 [emit count] ${eventName}: ${counts[eventName]}回目`);
+            }
+            return origEmit(eventName, ...args);
+        };
+    })();
+	
     if (window._autoLoginTimeoutTimer) {
         clearTimeout(window._autoLoginTimeoutTimer);
         window._autoLoginTimeoutTimer = null;
@@ -13773,6 +13835,9 @@ socket.on('login_data', (data) => {
         
         // 🌟 ログインしてゲームが始まった瞬間にフレンドリストも要求する！
         socket.emit('get_friend_list');
+
+        // 🌟 ログイン時に1回だけ wiki_images を読み込んでキャッシュを使い回す
+        preloadWikiImagesOnceOnLogin();
 
         if (typeof audioCtx !== 'undefined' && audioCtx.state === 'suspended') audioCtx.resume();
         if (typeof playBGM === 'function') playBGM();

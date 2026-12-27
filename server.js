@@ -579,6 +579,11 @@ const tradeOffers = {};
 // グループ作成済みのプレイヤーIDを管理するセット（まだ無ければ追加）
 const createdGroupPlayers = new Set();
 
+const {
+    registerWikiAndExternal,
+    fetchWikiImagesForDrop
+} = require('./server/wikiAndExternal');
+
 // ============================================================
 // :::SOCKET_CONNECTION::: 📞 サーバー正門・新規接続処理・初期データ配信
 // ============================================================
@@ -793,1008 +798,12 @@ socket.on('request_login_logs', async (callback) => {
     }
 });
 
-// 📖 サーバー側で全ページ・全テーブルのデータを要求する処理（全30テーブル完結版）
-socket.on('request_pages_data', async () => {
-    console.log("📡 [DEBUG] ページデータの要求を受信しました");
-    try {
-        const response = await fetch('https://imgv.jp/get_pages2.php');
-        const data = await response.json();
-
-        console.log("📡 [DEBUG] ロリポップから全30テーブルのデータを取得成功しました！", data);
-        
-        if (data.status === 'success' && data.tables) {
-            // 🌟 これまでのテーブル群
-            const pagesTable = data.tables['mysql_page_name'] || [];
-            const authorTable = data.tables['mysql_page_author'] || [];
-            const commentPointTable = data.tables['mysql_page_comment_point'] || [];
-            const insertionTable = data.tables['mysql_page_insertion'] || [];
-            const coverStateTable = data.tables['mysql_page_cover_state'] || [];
-            const createDateTable = data.tables['mysql_page_create_date'] || [];
-            const donationTable = data.tables['mysql_page_donation'] || [];
-            const editLeaderTable = data.tables['mysql_page_edit_leader'] || [];
-            const favoriteNumTable = data.tables['mysql_page_favorite_num'] || [];
-            const framesNumTable = data.tables['mysql_page_frames_num'] || [];
-            const freezeLeaderTable = data.tables['mysql_page_freeze_leader'] || [];
-            const freezeStateTable = data.tables['mysql_page_freeze_state'] || [];
-            const historyTable = data.tables['mysql_page_history'] || [];
-            const labelSrcTable = data.tables['mysql_page_id_label_src'] || [];
-            const lastUpdateDayTable = data.tables['mysql_page_last_update_day'] || [];
-            const leaderTable = data.tables['mysql_page_leader'] || [];
-            const logoTable = data.tables['mysql_page_logo'] || [];
-            const logoLeaderTable = data.tables['mysql_page_logo_leader'] || [];
-            const logoMiniSrcTable = data.tables['mysql_page_logo_mini_src'] || [];
-            const logoSrcTable = data.tables['mysql_page_logo_src'] || [];
-            const memberPowerTable = data.tables['mysql_page_member_power'] || [];
-            const photoMemberTable = data.tables['mysql_page_photo_member'] || [];
-            const rankTable = data.tables['mysql_page_rank'] || [];
-            const readingTable = data.tables['mysql_page_reading'] || [];
-            const subTitleTable = data.tables['mysql_page_sub_title'] || [];
-            const subTitleLeaderTable = data.tables['mysql_page_sub_title_leader'] || [];
-
-            // 🌟 今回追加する最後の3つのテーブル
-            const summaryTable = data.tables['mysql_page_summary'] || [];               // 要約詳細・更新回数等
-            const summaryLeaderTable = data.tables['mysql_page_summary_leader'] || []; // 要約リーダー
-            const totalPointsTable = data.tables['mysql_page_total_points'] || [];     // トータルポイント
-
-            // 🌟 各種引き当てマップを作成
-            const authorMap = {};
-            authorTable.forEach(row => { if (row.page_id) authorMap[row.page_id] = row.author_user_id; });
-
-            const commentPointMap = {};
-            commentPointTable.forEach(row => { if (row.page_id) commentPointMap[row.page_id] = row.comment_point; });
-
-            const insertionMap = {};
-            insertionTable.forEach(row => { if (row.page_id) insertionMap[row.page_id] = row; });
-
-            const coverStateMap = {};
-            coverStateTable.forEach(row => { if (row.page_id) coverStateMap[row.page_id] = row.cover_state; });
-
-            const createDateMap = {};
-            createDateTable.forEach(row => { if (row.page_id) createDateMap[row.page_id] = row.create_date; });
-
-            const donationMap = {};
-            donationTable.forEach(row => { if (row.page_id) donationMap[row.page_id] = row.donation_amount; });
-
-            const editLeaderMap = {};
-            editLeaderTable.forEach(row => { if (row.page_id) editLeaderMap[row.page_id] = row.user_id; });
-
-            const favoriteNumMap = {};
-            favoriteNumTable.forEach(row => { if (row.page_id) favoriteNumMap[row.page_id] = row.favorite_num; });
-
-            const framesNumMap = {};
-            framesNumTable.forEach(row => { if (row.page_id) framesNumMap[row.page_id] = row.frames_num; });
-
-            const freezeLeaderMap = {};
-            freezeLeaderTable.forEach(row => { if (row.page_id) freezeLeaderMap[row.page_id] = row.user_id; });
-
-            const freezeStateMap = {};
-            freezeStateTable.forEach(row => { 
-                if (row.page_id) {
-                    freezeStateMap[row.page_id] = {
-                        freeze_state: row.freeze_state || 'unfreeze',
-                        freeze_pass: row.freeze_pass || '',
-                        count_num: row.count_num || 0,
-                        last_update: row.last_update || '未記録'
-                    };
-                }
-            });
-
-            const historyMap = {};
-            historyTable.forEach(row => {
-                if (row.page_id) {
-                    if (!historyMap[row.page_id]) historyMap[row.page_id] = [];
-                    historyMap[row.page_id].push(row);
-                }
-            });
-
-            const labelSrcMap = {};
-            labelSrcTable.forEach(row => { if (row.page_id) labelSrcMap[row.page_id] = row.label_src; });
-
-            const lastUpdateDayMap = {};
-            lastUpdateDayTable.forEach(row => { if (row.page_id) lastUpdateDayMap[row.page_id] = row.last_update_day; });
-
-            const leaderMap = {};
-            leaderTable.forEach(row => { if (row.page_id) leaderMap[row.page_id] = row.user_id; });
-
-            const logoMap = {};
-            logoTable.forEach(row => {
-                if (row.page_id) {
-                    logoMap[row.page_id] = {
-                        photo_id: row.photo_id || null,
-                        logo_frame_color: row.logo_frame_color || '',
-                        last_update_date: row.last_update_date || '未記録'
-                    };
-                }
-            });
-
-            const logoLeaderMap = {};
-            logoLeaderTable.forEach(row => { if (row.page_id) logoLeaderMap[row.page_id] = row.user_id; });
-
-            const logoMiniSrcMap = {};
-            logoMiniSrcTable.forEach(row => { if (row.page_id) logoMiniSrcMap[row.page_id] = row.logo_src; });
-
-            const logoSrcMap = {};
-            logoSrcTable.forEach(row => { if (row.page_id) logoSrcMap[row.page_id] = row.logo_src; });
-
-            const memberPowerMap = {};
-            memberPowerTable.forEach(row => { if (row.page_id) memberPowerMap[row.page_id] = row.member_power; });
-
-            const photoMemberMap = {};
-            photoMemberTable.forEach(row => {
-                if (row.page_id) {
-                    if (!photoMemberMap[row.page_id]) photoMemberMap[row.page_id] = [];
-                    photoMemberMap[row.page_id].push(row);
-                }
-            });
-
-            const rankMap = {};
-            rankTable.forEach(row => { if (row.page_id) rankMap[row.page_id] = row.page_rank; });
-
-            const readingMap = {};
-            readingTable.forEach(row => { if (row.page_id) readingMap[row.page_id] = row.page_reading; });
-
-            const subTitleMap = {};
-            subTitleTable.forEach(row => {
-                if (row.page_id) {
-                    subTitleMap[row.page_id] = {
-                        user_id: row.user_id || '未設定',
-                        sub_title: row.sub_title || '',
-                        last_update_date: row.last_update_date || '未記録'
-                    };
-                }
-            });
-
-            const subTitleLeaderMap = {};
-            subTitleLeaderTable.forEach(row => { if (row.page_id) subTitleLeaderMap[row.page_id] = row.user_id; });
-
-            // 🌟 最後の3テーブル分のマップ作成
-            const summaryMap = {};
-            summaryTable.forEach(row => {
-                if (row.page_id) {
-                    summaryMap[row.page_id] = {
-                        user_id: row.user_id || '未設定',
-                        page_summary: row.page_summary || '',
-                        update_num: row.update_num !== undefined ? row.update_num : 0,
-                        update_date: row.update_date || '未記録'
-                    };
-                }
-            });
-
-            const summaryLeaderMap = {};
-            summaryLeaderTable.forEach(row => { if (row.page_id) summaryLeaderMap[row.page_id] = row.user_id; });
-
-            const totalPointsMap = {};
-            totalPointsTable.forEach(row => { if (row.page_id) totalPointsMap[row.page_id] = row.total_points; });
-
-            // 🌟 各ページアイテムに全30テーブルのデータを合体させる
-            const mergedPages = pagesTable.map((item, index) => {
-                const pId = item.page_id || item.id;
-                const freezeInfo = freezeStateMap[pId] || { freeze_state: 'unfreeze', freeze_pass: '', count_num: 0, last_update: '未記録' };
-                const logoInfo = logoMap[pId] || { photo_id: null, logo_frame_color: '', last_update_date: '未記録' };
-                const subTitleInfo = subTitleMap[pId] || { user_id: '未設定', sub_title: '', last_update_date: '未記録' };
-                const summaryInfo = summaryMap[pId] || { user_id: '未設定', page_summary: 'なし', update_num: 0, update_date: '未記録' };
-
-                return {
-                    ...item,
-                    page_id: pId,
-                    page_name: item.page_name || item.name || ('ページ ID: ' + pId),
-                    author_user_id: authorMap[pId] || '未設定',
-                    comment_point: commentPointMap[pId] !== undefined ? commentPointMap[pId] : 0,
-                    insertion: insertionMap[pId] || null,
-                    cover_state: coverStateMap[pId] || 'no_cover',
-                    create_date: createDateMap[pId] || '未設定',
-                    donation_amount: donationMap[pId] !== undefined ? donationMap[pId] : 0,
-                    edit_leader_user_id: editLeaderMap[pId] || '未設定',
-                    favorite_num: favoriteNumMap[pId] !== undefined ? favoriteNumMap[pId] : 0,
-                    frames_num: framesNumMap[pId] !== undefined ? framesNumMap[pId] : 0,
-                    freeze_leader_user_id: freezeLeaderMap[pId] || '未設定',
-                    freeze_state: freezeInfo.freeze_state,
-                    freeze_pass: freezeInfo.freeze_pass,
-                    freeze_count_num: freezeInfo.count_num,
-                    freeze_last_update: freezeInfo.last_update,
-                    history_list: historyMap[pId] || [],
-                    label_src: labelSrcMap[pId] || null,
-                    last_update_day: lastUpdateDayMap[pId] || '未設定',
-                    leader_user_id: leaderMap[pId] || '未設定',
-                    logo_photo_id: logoInfo.photo_id,
-                    logo_frame_color: logoInfo.logo_frame_color,
-                    logo_last_update_date: logoInfo.last_update_date,
-                    logo_leader_user_id: logoLeaderMap[pId] || '未設定',
-                    logo_mini_src: logoMiniSrcMap[pId] || null,
-                    logo_src: logoSrcMap[pId] || null,
-                    member_power: memberPowerMap[pId] !== undefined ? memberPowerMap[pId] : 0,
-                    photo_member_list: photoMemberMap[pId] || [],
-                    page_rank: rankMap[pId] || 'normal',
-                    page_reading: readingMap[pId] || '',
-                    sub_title: subTitleInfo.sub_title,
-                    sub_title_user_id: subTitleInfo.user_id,
-                    sub_title_last_update: subTitleInfo.last_update_date,
-                    sub_title_leader_user_id: subTitleLeaderMap[pId] || '未設定',
-                    // 🌟 最後の3テーブルフィールド
-                    page_summary: summaryInfo.page_summary,
-                    summary_user_id: summaryInfo.user_id,
-                    summary_update_num: summaryInfo.update_num,
-                    summary_update_date: summaryInfo.update_date,
-                    summary_leader_user_id: summaryLeaderMap[pId] || '未設定',
-                    total_points: totalPointsMap[pId] !== undefined ? totalPointsMap[pId] : 0
-                };
-            });
-
-            // 統合したデータをクライアントへ送信
-            socket.emit('receive_pages_data', {
-                status: 'success',
-                tables: data.tables,
-                pages: mergedPages
-            });
-        } else {
-            socket.emit('receive_pages_data', { status: 'error', tables: {} });
-        }
-
-    } catch (err) {
-        console.error("❌ ページデータの取得エラー:", err);
-        socket.emit('receive_pages_data', { status: 'error', tables: {} });
-    }
-});
-
-// 📖 サーバー側でのコラムデータ要求処理（タイプ・バージョン追加版）
-socket.on('request_column_data', async () => {
-    console.log("📡 [DEBUG] コラムデータの要求を受信しました");
-    try {
-        const response = await fetch('https://imgv.jp/get_columns.php'); 
-        const data = await response.json();
-
-        if (data.status === 'success' && data.tables) {
-            const columnTable = data.tables['mysql_column_name'] || []; 
-            const authorTable = data.tables['mysql_column_author'] || []; 
-            const dateTable = data.tables['mysql_column_create_date'] || [];
-            const evalTable = data.tables['mysql_column_evaluation'] || [];
-            const freezeTable = data.tables['mysql_column_freeze_state'] || [];     
-            const lastUpdatedTable = data.tables['mysql_column_last_updated'] || []; 
-            const noteTable = data.tables['mysql_column_note'] || [];               
-            const openNumTable = data.tables['mysql_column_open_num'] || [];       
-            const rankTable = data.tables['mysql_column_rank'] || [];               
-            const readingTable = data.tables['mysql_column_reading'] || [];         
-            const summaryTable = data.tables['mysql_column_summary'] || [];         
-            const thumbnailTable = data.tables['mysql_column_thumbnail'] || [];     
-            const typeTable = data.tables['mysql_column_type'] || [];               // 🌟 タイプ
-            const versionTable = data.tables['mysql_column_version'] || [];         // 🌟 バージョン
-
-            // 各種マップの作成
-            const authorMap = {};
-            authorTable.forEach(row => { if (row.column_id) authorMap[row.column_id] = row.author_user_id; });
-
-            const dateMap = {};
-            dateTable.forEach(row => { if (row.column_id) dateMap[row.column_id] = row.create_date; });
-
-            const evalMap = {};
-            evalTable.forEach(row => { if (row.column_id) evalMap[row.column_id] = row.column_evaluation; });
-
-            const freezeMap = {};
-            freezeTable.forEach(row => { if (row.column_id) freezeMap[row.column_id] = row.freeze_state; });
-
-            const lastUpdatedMap = {};
-            lastUpdatedTable.forEach(row => { if (row.column_id) lastUpdatedMap[row.column_id] = row.last_updated; });
-
-            const noteMap = {};
-            noteTable.forEach(row => { if (row.column_id) noteMap[row.column_id] = row.column_note; });
-
-            const openNumMap = {};
-            openNumTable.forEach(row => { if (row.column_id) openNumMap[row.column_id] = row.open_num; });
-
-            const rankMap = {};
-            rankTable.forEach(row => { if (row.column_id) rankMap[row.column_id] = row.column_rank; });
-
-            const readingMap = {};
-            readingTable.forEach(row => { if (row.column_id) readingMap[row.column_id] = row.column_reading; });
-
-            const summaryMap = {};
-            summaryTable.forEach(row => { if (row.column_id) summaryMap[row.column_id] = row.summary; });
-
-            const thumbnailMap = {};
-            thumbnailTable.forEach(row => { 
-                if (row.column_id) {
-                    thumbnailMap[row.column_id] = {
-                        photo_id: row.photo_id || null,
-                        logo_src: row.logo_src || null
-                    };
-                }
-            });
-
-            // 🌟 新規追加分のマップ作成
-            const typeMap = {};
-            typeTable.forEach(row => { if (row.column_id) typeMap[row.column_id] = row.column_type; });
-
-            const versionMap = {};
-            versionTable.forEach(row => { if (row.column_id) versionMap[row.column_id] = row.version; });
-
-            // 各コラムアイテムに全情報を合体させる
-            const mergedColumns = columnTable.map((item, index) => {
-                const cId = item.column_id || item.id;
-                const thumb = thumbnailMap[cId] || { photo_id: null, logo_src: null };
-                
-                return {
-                    ...item,
-                    column_id: cId,
-                    author_user_id: authorMap[cId] || '未設定',
-                    create_date: dateMap[cId] || '未設定',
-                    column_evaluation: evalMap[cId] !== undefined ? evalMap[cId] : '0',
-                    freeze_state: freezeMap[cId] || 'unfreeze',
-                    last_updated: lastUpdatedMap[cId] || '未設定',
-                    mysql_column_note: noteMap[cId] || item.mysql_column_memo || '本文データがありません。',
-                    open_num: openNumMap[cId] !== undefined ? openNumMap[cId] : '0',
-                    column_rank: rankMap[cId] || 'normal',
-                    column_reading: readingMap[cId] || '',
-                    mysql_column_summary: summaryMap[cId] || item.mysql_column_summary || 'なし',
-                    thumbnail_photo_id: thumb.photo_id,
-                    thumbnail_logo_src: thumb.logo_src,
-                    column_type: typeMap[cId] || '未設定',
-                    version: versionMap[cId] || '1.0'
-                };
-            });
-
-            // 統合したデータをクライアントへ送信
-            socket.emit('receive_column_data', {
-                status: 'success',
-                columns: mergedColumns
-            });
-        } else {
-            socket.emit('receive_column_data', { status: 'success', columns: [] });
-        }
-
-    } catch (err) {
-        console.error("❌ コラムデータの取得エラー:", err);
-        socket.emit('receive_column_data', { status: 'success', columns: [] });
-    }
-});
-
-// 📖 サーバー側でシリーズデータの要求を受信してロリポップから取得・送信する処理
-socket.on('request_series_data', async () => {
-    console.log("📡 [DEBUG] シリーズデータの要求を受信しました");
-    try {
-        // 先ほど作成したシリーズ用のPHPファイルを呼び出す
-        const response = await fetch('https://imgv.jp/get_series.php'); // ※必要に応じてURLやファイル名を確認・調整してください
-        const data = await response.json();
-
-        console.log("📡 [DEBUG] ロリポップからシリーズの全テーブルデータを取得成功しました！", data);
-        
-        // クライアントへそのまま送信
-        socket.emit('receive_series_data', data);
-    } catch (err) {
-        console.error("❌ シリーズデータの取得エラー:", err);
-        socket.emit('receive_series_data', { status: 'error', tables: {} });
-    }
-});
-
-// 📖 サーバー側でサークルデータの要求を受信してロリポップから取得・送信する処理
-socket.on('request_circle_data', async () => {
-    console.log("📡 [DEBUG] サークルデータの要求を受信しました");
-    try {
-        // サークル用のPHPファイルを呼び出す
-        const response = await fetch('https://imgv.jp/get_circle.php'); // ※実際のファイル名やURLに合わせて調整してください
-        const data = await response.json();
-
-        console.log("📡 [DEBUG] ロリポップからサークルの全テーブルデータを取得成功しました！", data);
-        
-        // クライアントへ送信
-        socket.emit('receive_circle_data', data);
-    } catch (err) {
-        console.error("❌ サークルデータの取得エラー:", err);
-        socket.emit('receive_circle_data', { status: 'error', tables: {} });
-    }
-});
-
-// 📖 サーバー側でコメントデータの要求を受信してロリポップから取得・送信する処理
-socket.on('request_comment_data', async () => {
-    console.log("📡 [DEBUG] コメントデータの要求を受信しました");
-    try {
-        const response = await fetch('https://imgv.jp/get_comment.php');
-        const data = await response.json();
-
-        console.log("📡 [DEBUG] ロリポップからコメントの全テーブルデータを取得成功しました！", data);
-        
-        socket.emit('receive_comment_data', data);
-    } catch (err) {
-        console.error("❌ コメントデータの取得エラー:", err);
-        socket.emit('receive_comment_data', { status: 'error', tables: {} });
-    }
-});
-
-socket.on('request_table_data', async () => {
-    console.log("📡 [DEBUG] コメントデータの要求を受信しました");
-    try {
-        const response = await fetch('https://imgv.jp/get_tables.php');
-        const data = await response.json();
-
-        console.log("📡 [DEBUG] ロリポップからコメントの全テーブルデータを取得成功しました！", data);
-        
-        socket.emit('receive_table_data', data);
-    } catch (err) {
-        console.error("❌ コメントデータの取得エラー:", err);
-        socket.emit('receive_table_data', { status: 'error', tables: {} });
-    }
-});
-
-// ============================================================
-// 🖼️ 写真データキャッシュ＆取得ヘルパー（サーバー側トップレベル）
-// ============================================================
-let cachedMergedPhotos = [];
-
-async function fetchMergedPhotos() {
-	// 停止中：imgv.jp からの取得は行わない
-    cachedMergedPhotos = [];
-    return [];
-	
-    const response = await fetch('https://imgv.jp/get_img_list.php');
-    const data = await response.json();
-
-    if (!(data && data.status === 'success' && data.tables)) {
-        return [];
-    }
-
-    const namesTable = data.tables['mysql_new_photo_name'] || [];
-    const srcsTable = data.tables['mysql_new_photo_src'] || [];
-    const copyrightTable = data.tables['mysql_new_photo_copyright_user'] || [];
-    const evaluationTable = data.tables['mysql_new_photo_evaluation'] || [];
-    const lastUpdateTable = data.tables['mysql_new_photo_last_update_day'] || [];
-    const levelTable = data.tables['mysql_new_photo_level'] || [];
-    const niceTable = data.tables['mysql_new_photo_nice'] || [];
-    const noteTable = data.tables['mysql_new_photo_note'] || [];
-    const rankTable = data.tables['mysql_new_photo_rank'] || [];
-    const rarityTable = data.tables['mysql_new_photo_rarity'] || [];
-    const registDayTable = data.tables['mysql_new_photo_regist_day'] || [];
-    const sizeTable = data.tables['mysql_new_photo_size'] || [];
-
-    // 🌟 フォトテーブル
-    const tipTable = data.tables['mysql_new_photo_tip'] || [];                 // チップ
-    const toievaPointTable = data.tables['mysql_new_photo_toieva_point'] || []; // Toievaポイント
-    const totalViewerTable = data.tables['mysql_new_photo_total_viewer'] || []; // 閲覧数
-    const uploadUserTable = data.tables['mysql_new_photo_upload_user'] || [];   // アップロードユーザー
-
-    // 🌟 各種マップの作成（photo_id または id をキーにする）
-    const srcMap = {};
-    srcsTable.forEach(s => {
-        const key = s.photo_id || s.id;
-        if (key) srcMap[key] = s.photo_src || s.src;
-    });
-
-    const copyrightMap = {};
-    copyrightTable.forEach(row => {
-        const key = row.photo_id || row.id;
-        if (key) {
-            copyrightMap[key] = {
-                page_id: row.page_id || null,
-                photo_copyright_user_id: row.photo_copyright_user_id || '不明'
-            };
-        }
-    });
-
-    const evaluationMap = {};
-    evaluationTable.forEach(row => {
-        const key = row.photo_id || row.id;
-        if (key) {
-            evaluationMap[key] = {
-                eval1: row.photo_evaluation1 || 0,
-                eval2: row.photo_evaluation2 || 0,
-                eval3: row.photo_evaluation3 || 0,
-                eval4: row.photo_evaluation4 || 0,
-                eval5: row.photo_evaluation5 || 0
-            };
-        }
-    });
-
-    const lastUpdateMap = {};
-    lastUpdateTable.forEach(row => {
-        const key = row.photo_id || row.id;
-        if (key) lastUpdateMap[key] = row.photo_last_update_day || '未記録';
-    });
-
-    const levelMap = {};
-    levelTable.forEach(row => {
-        const key = row.photo_id || row.id;
-        if (key) levelMap[key] = row.photo_level || 1;
-    });
-
-    const niceMap = {};
-    niceTable.forEach(row => {
-        const key = row.photo_id || row.id;
-        if (key) niceMap[key] = row.photo_nice !== undefined ? row.photo_nice : 0;
-    });
-
-    const noteMap = {};
-    noteTable.forEach(row => {
-        const key = row.photo_id || row.id;
-        if (key) noteMap[key] = row.photo_note || '';
-    });
-
-    const rankMap = {};
-    rankTable.forEach(row => {
-        const key = row.photo_id || row.id;
-        if (key) rankMap[key] = row.photo_rank || 'sky';
-    });
-
-    const rarityMap = {};
-    rarityTable.forEach(row => {
-        const key = row.photo_id || row.id;
-        if (key) rarityMap[key] = row.photo_rarity || 'C';
-    });
-
-    const registDayMap = {};
-    registDayTable.forEach(row => {
-        const key = row.photo_id || row.id;
-        if (key) registDayMap[key] = row.regist_day || '未記録';
-    });
-
-    const sizeMap = {};
-    sizeTable.forEach(row => {
-        const key = row.photo_id || row.id;
-        if (key) {
-            sizeMap[key] = {
-                width: row.photo_width || 200,
-                height: row.photo_height || 200
-            };
-        }
-    });
-
-    // 🌟 新規追加分のマップ作成
-    const tipMap = {};
-    tipTable.forEach(row => {
-        const key = row.photo_id || row.id;
-        if (key) tipMap[key] = row.photo_tip !== undefined ? row.photo_tip : 0;
-    });
-
-    const toievaPointMap = {};
-    toievaPointTable.forEach(row => {
-        const key = row.photo_id || row.id;
-        if (key) {
-            toievaPointMap[key] = {
-                point: row.photo_toieva_point !== undefined ? row.photo_toieva_point : 0,
-                last_click: row.last_click_date || '未記録'
-            };
-        }
-    });
-
-    const totalViewerMap = {};
-    totalViewerTable.forEach(row => {
-        const key = row.photo_id || row.id;
-        if (key) totalViewerMap[key] = row.photo_total_viewer !== undefined ? row.photo_total_viewer : 0;
-    });
-
-    const uploadUserMap = {};
-    uploadUserTable.forEach(row => {
-        const key = row.photo_id || row.id;
-        if (key) {
-            uploadUserMap[key] = {
-                user_id: row.photo_upload_user_id || '不明',
-                upload_date: row.upload_date || '未記録'
-            };
-        }
-    });
-
-    // 🌟 各写真アイテムに情報を合体（マージ）させる
-    const mergedPhotos = namesTable.map((item, index) => {
-        const pId = item.photo_id || item.id || ('photo_' + index);
-        const cp = copyrightMap[pId] || { page_id: item.page_id || null, photo_copyright_user_id: '不明' };
-        const ev = evaluationMap[pId] || { eval1: 0, eval2: 0, eval3: 0, eval4: 0, eval5: 0 };
-        const sz = sizeMap[pId] || { width: 200, height: 200 };
-        const tv = toievaPointMap[pId] || { point: 0, last_click: '未記録' };
-        const uu = uploadUserMap[pId] || { user_id: '不明', upload_date: '未記録' };
-
-        return {
-            ...item,
-            photo_id: pId,
-            photo_no: item.photo_no || (index + 1),
-            page_id: cp.page_id,
-            photo_src: srcMap[pId] || item.photo_src || '',
-            photo_name: item.photo_name || ('フォト：' + pId),
-            photo_copyright_user_id: cp.photo_copyright_user_id,
-            photo_evaluation1: ev.eval1,
-            photo_evaluation2: ev.eval2,
-            photo_evaluation3: ev.eval3,
-            photo_evaluation4: ev.eval4,
-            photo_evaluation5: ev.eval5,
-            photo_last_update_day: lastUpdateMap[pId] || '未記録',
-            photo_level: levelMap[pId] || 1,
-            photo_nice: niceMap[pId] !== undefined ? niceMap[pId] : 0,
-            photo_note: noteMap[pId] || '',
-            photo_rank: rankMap[pId] || 'sky',
-            photo_rarity: rarityMap[pId] || 'C',
-            regist_day: registDayMap[pId] || '未記録',
-            photo_width: sz.width,
-            photo_height: sz.height,
-            // 🌟 新規追加フィールド
-            photo_tip: tipMap[pId] !== undefined ? tipMap[pId] : 0,
-            photo_toieva_point: tv.point,
-            toieva_last_click_date: tv.last_click,
-            photo_total_viewer: totalViewerMap[pId] !== undefined ? totalViewerMap[pId] : 0,
-            photo_upload_user_id: uu.user_id,
-            upload_date: uu.upload_date
-        };
-    });
-
-    if (mergedPhotos.length > 0) {
-        cachedMergedPhotos = mergedPhotos;
-    }
-
-    return mergedPhotos;
-}
-
-// ============================================================
-// :::SPAWN_DROP::: 🎁 アイテムの抽選・性能鑑定・チャンネル配置
-// ============================================================
-function resolveWikiPhotoSrc(row) {
-    if (!row || typeof row !== 'object') return '';
-
-    const directUrl = typeof row.image_url === 'string' ? row.image_url.trim() : '';
-    if (directUrl) return directUrl;
-
-    const rawData = typeof row.image_data === 'string'
-        ? row.image_data.trim()
-        : (typeof row.photo_src === 'string' ? row.photo_src.trim() : '');
-    if (!rawData) return '';
-
-    if (rawData.startsWith('data:') || rawData.startsWith('http://') || rawData.startsWith('https://') || rawData.startsWith('/')) {
-        return rawData;
-    }
-
-    const mimeType = (typeof row.mime_type === 'string' && row.mime_type.trim()) ? row.mime_type.trim() : 'image/png';
-    return `data:${mimeType};base64,${rawData}`;
-}
-
-function formatWikiPhotoForClient(row, index = 0) {
-    const resolvedSrc = resolveWikiPhotoSrc(row);
-    const resolvedId = row.image_id ?? row.id ?? `wiki_${index}`;
-    const resolvedName = row.title || row.file_name || `フォト：${resolvedId}`;
-
-    return {
-        ...row,
-        photo_id: resolvedId,
-        image_id: row.image_id ?? resolvedId,
-        photo_name: resolvedName,
-        title: resolvedName,
-        photo_src: resolvedSrc,
-        photo_width: row.width || 200,
-        photo_height: row.height || 200
-    };
-}
-
-async function fetchWikiImagesForDrop() {
-    const startAt = Date.now();
-    const callerStack = new Error().stack
-        ?.split('\n')
-        .slice(1, 5)
-        .map(line => line.trim());
-
-    console.log('[IMAGE_DATA_FETCH_START]', {
-        time: new Date().toISOString(),
-        caller: callerStack,
-    });
-
-    const sql = `
-        SELECT
-            id,
-            image_id,
-            title,
-            file_name,
-            mime_type,
-            width,
-            height,
-            file_size_bytes,
-            storage_type,
-            image_url,
-            image_data,
-            is_public,
-            status,
-            author_id,
-            created_at,
-            updated_at
-        FROM wiki_images
-        WHERE is_public = 1
-          AND (
-            (image_url IS NOT NULL AND image_url != '')
-            OR (image_data IS NOT NULL AND image_data != '')
-          )
-        ORDER BY id DESC
-        LIMIT 200
-    `;
-
-    const [rows] = await pool.execute(sql);
-    const list = Array.isArray(rows) ? rows : [];
-
-    // image_data が入っている件数と総文字数（Base64長）を集計して視認しやすくする
-    let dataUrlCount = 0;
-    let totalImageDataChars = 0;
-    for (const r of list) {
-        if (typeof r?.image_data === 'string' && r.image_data.length > 0) {
-            dataUrlCount++;
-            totalImageDataChars += r.image_data.length;
-        }
-    }
-
-    console.log('[IMAGE_DATA_FETCH_DONE]', {
-        elapsedMs: Date.now() - startAt,
-        rowCount: list.length,
-        dataUrlCount,
-        totalImageDataChars,
-        approxKB: Math.round(totalImageDataChars / 1024),
-        caller: callerStack?.[0] || 'unknown',
-    });
-
-    if (list.length > 0) {
-        if (typeof global !== 'undefined') {
-            global.cachedWikiImages = list;
-        }
-        if (typeof cachedWikiImages !== 'undefined') {
-            cachedWikiImages = list;
-        }
-    }
-
-    return list;
-}
-
-// 📖 クライアントからの写真データ要求を受けて、wiki_images から取得して返す
-socket.on('request_photo_data', async () => {
-    console.log("📡 [DEBUG] クライアントから写真データの要求を受信しました");
-    try {
-        const existingCache = (typeof global !== 'undefined' && Array.isArray(global.cachedWikiImages) && global.cachedWikiImages.length > 0)
-            ? global.cachedWikiImages
-            : ((typeof cachedWikiImages !== 'undefined' && Array.isArray(cachedWikiImages) && cachedWikiImages.length > 0) ? cachedWikiImages : null);
-
-        const rawRows = existingCache || await fetchWikiImagesForDrop();
-        const formattedPhotos = Array.isArray(rawRows)
-            ? rawRows
-                .map((row, idx) => formatWikiPhotoForClient(row, idx))
-                .filter(item => Boolean(item.photo_src))
-            : [];
-
-        if (formattedPhotos.length > 0) {
-            console.log("📡 [DEBUG] wiki_images から写真データを " + formattedPhotos.length + " 件構築しました！");
-            socket.emit('receive_photo_data', { photos: formattedPhotos });
-        } else {
-            socket.emit('receive_photo_data', { photos: [] });
-        }
-    } catch (err) {
-        console.error("❌ 写真データ取得エラー:", err);
-        socket.emit('receive_photo_data', { photos: [] });
-    }
-});
-
-// 📖 クライアントからのユーザーデータ要求を受けて、PHP経由でロリポップのDBから取得する（全63テーブル完全統合版）
-socket.on('request_users_data', async () => {
-    console.log("📡 [DEBUG] クライアントからユーザーデータの要求を受信しました");
-    try {
-        const response = await fetch('https://imgv.jp/get_users.php'); // 実際のURL環境に合わせてください
-        const data = await response.json();
-
-        if (data.status === 'success' && data.tables) {
-            const userNameTable = data.tables['mysql_user_name'] || [];
-            
-            // 既存テーブル群
-            const ageTable = data.tables['mysql_user_age'] || [];
-            const basePageTable = data.tables['mysql_user_base_page'] || [];
-            const birthdayTable = data.tables['mysql_user_birthday'] || [];
-            const blogUrlTable = data.tables['mysql_user_blog_url'] || [];
-            const communityTable = data.tables['mysql_user_community'] || [];
-            const conditionTable = data.tables['mysql_user_condition'] || [];
-            const coverPhotoTable = data.tables['mysql_user_cover_photo'] || [];
-            const degreeTable = data.tables['mysql_user_degree'] || [];
-
-            // お気に入り系10テーブル
-            const favAnimalTable = data.tables['mysql_user_favorite_animal'] || [];
-            const favBookTable = data.tables['mysql_user_favorite_book'] || [];
-            const favCharaTable = data.tables['mysql_user_favorite_chara'] || [];
-            const favColorTable = data.tables['mysql_user_favorite_color'] || [];
-            const favFoodTable = data.tables['mysql_user_favorite_food'] || [];
-            const favPageTable = data.tables['mysql_user_favorite_page'] || [];
-            const favPhotoTable = data.tables['mysql_user_favorite_photo'] || [];
-            const favSloganTable = data.tables['mysql_user_favorite_slogan'] || [];
-            const favThingTable = data.tables['mysql_user_favorite_thing'] || [];
-            const favWordTable = data.tables['mysql_user_favorite_word'] || [];
-
-            // 属性・リンク等11テーブル
-            const fromTable = data.tables['mysql_user_from'] || [];
-            const gameLinksTable = data.tables['mysql_user_game_links'] || [];
-            const goalTable = data.tables['mysql_user_goal'] || [];
-            const hobbyTable = data.tables['mysql_user_hobby'] || [];
-            const hpUrlTable = data.tables['mysql_user_hp_url'] || [];
-            const iconTable = data.tables['mysql_user_icon'] || [];
-            const itemRateTable = data.tables['mysql_user_item_rate'] || [];
-            const jobTable = data.tables['mysql_user_job'] || [];
-            const lastAccessTable = data.tables['mysql_user_last_access_time'] || [];
-            const levelTable = data.tables['mysql_user_level'] || [];
-            const mailAddressTable = data.tables['mysql_user_mail_address'] || [];
-            const mindsetTable = data.tables['mysql_user_mindset'] || [];
-
-            // 追加8テーブル
-            const myKeywordTable = data.tables['mysql_user_my_keyword'] || [];
-            const userNoTable = data.tables['mysql_user_no'] || [];
-            const occupationTable = data.tables['mysql_user_occupation'] || [];
-            const ownGameTable = data.tables['mysql_user_own_game'] || [];
-            const petsTable = data.tables['mysql_user_pets'] || [];
-            const planTable = data.tables['mysql_user_plan'] || [];
-            const popularityTable = data.tables['mysql_user_popularity'] || [];
-            const rankTable = data.tables['mysql_user_rank'] || [];
-
-            // 🌟 今回新規追加する14テーブル
-            const registDateTable = data.tables['mysql_user_regist_date'] || [];
-            const researchTable = data.tables['mysql_user_research'] || [];
-            const respectedPageTable = data.tables['mysql_user_respected_page'] || [];
-            const respectedSiteTable = data.tables['mysql_user_respected_site'] || [];
-            const respectedUserTable = data.tables['mysql_user_respected_user'] || [];
-            const routinePageTable = data.tables['mysql_user_routine_page'] || [];
-            const selfIntroTable = data.tables['mysql_user_self_introduction'] || [];
-            const signTable = data.tables['mysql_user_sign'] || [];
-            const specializationTable = data.tables['mysql_user_specialization'] || [];
-            const stateTable = data.tables['mysql_user_state'] || [];
-            const taskTable = data.tables['mysql_user_task'] || [];
-            const thumbnailTable = data.tables['mysql_user_thumbnail'] || [];
-            const typeTable = data.tables['mysql_user_type'] || [];
-            const zoneTable = data.tables['mysql_user_zone'] || [];
-
-            // 各種引き当てマップの作成
-            const ageMap = {}; ageTable.forEach(row => { const k = row.user_id || row.id; if (k) ageMap[k] = { age: row.age !== undefined ? row.age : 0, status: row.status || 'public' }; });
-            const basePageMap = {}; basePageTable.forEach(row => { const k = row.user_id || row.id; if (k) basePageMap[k] = { base_page_id: row.base_page_id || 'なし', status: row.status || 'public' }; });
-            const birthdayMap = {}; birthdayTable.forEach(row => { const k = row.user_id || row.id; if (k) birthdayMap[k] = { birthday: row.birthday || '未設定', status: row.status || 'public' }; });
-            const blogUrlMap = {}; blogUrlTable.forEach(row => { const k = row.user_id || row.id; if (k) blogUrlMap[k] = { url_id: row.url_id || null, status: row.status || 'public' }; });
-            const communityMap = {}; communityTable.forEach(row => { const k = row.user_id || row.id; if (k) communityMap[k] = { community_id: row.community_id || 'なし', status: row.status || 'public' }; });
-            const conditionMap = {}; conditionTable.forEach(row => { const k = row.user_id || row.id; if (k) conditionMap[k] = row.condition_percentage !== undefined ? row.condition_percentage : 100; });
-            const coverPhotoMap = {}; coverPhotoTable.forEach(row => { const k = row.user_id || row.id; if (k) coverPhotoMap[k] = { photo_id: row.photo_id || null, status: row.status || 'public' }; });
-            const degreeMap = {}; degreeTable.forEach(row => { const k = row.user_id || row.id; if (k) degreeMap[k] = { degree_id: row.degree_id || null, status: row.status || 'public' }; });
-
-            // お気に入りマップ
-            const favAnimalMap = {}; favAnimalTable.forEach(row => { const k = row.user_id || row.id; if (k) favAnimalMap[k] = row.animal_id || null; });
-            const favBookMap = {}; favBookTable.forEach(row => { const k = row.user_id || row.id; if (k) favBookMap[k] = row.book_id || null; });
-            const favCharaMap = {}; favCharaTable.forEach(row => { const k = row.user_id || row.id; if (k) favCharaMap[k] = row.chara_id || null; });
-            const favColorMap = {}; favColorTable.forEach(row => { const k = row.user_id || row.id; if (k) favColorMap[k] = row.color_id || null; });
-            const favFoodMap = {}; favFoodTable.forEach(row => { const k = row.user_id || row.id; if (k) favFoodMap[k] = row.food_id || null; });
-            const favPageMap = {}; favPageTable.forEach(row => { const k = row.user_id || row.id; if (k) favPageMap[k] = row.page_id || null; });
-            const favPhotoMap = {}; favPhotoTable.forEach(row => { const k = row.user_id || row.id; if (k) favPhotoMap[k] = row.photo_id || null; });
-            const favSloganMap = {}; favSloganTable.forEach(row => { const k = row.user_id || row.id; if (k) favSloganMap[k] = row.favorite_slogan || null; });
-            const favThingMap = {}; favThingTable.forEach(row => { const k = row.user_id || row.id; if (k) favThingMap[k] = row.favorite_thing || null; });
-            const favWordMap = {}; favWordTable.forEach(row => { const k = row.user_id || row.id; if (k) favWordMap[k] = row.favorite_word || null; });
-
-            // 属性・リンク等マップ
-            const fromMap = {}; fromTable.forEach(row => { const k = row.user_id || row.id; if (k) fromMap[k] = row.from_id || '未設定'; });
-            const gameLinksMap = {}; gameLinksTable.forEach(row => { const k = row.user_id || row.id; if (k) gameLinksMap[k] = { game_link_id: row.game_link_id || 'なし', update_at: row.update_at || '未記録' }; });
-            const goalMap = {}; goalTable.forEach(row => { const k = row.user_id || row.id; if (k) goalMap[k] = row.goal || '未設定'; });
-            const hobbyMap = {}; hobbyTable.forEach(row => { const k = row.user_id || row.id; if (k) hobbyMap[k] = row.hobby_id || '未設定'; });
-            const hpUrlMap = {}; hpUrlTable.forEach(row => { const k = row.user_id || row.id; if (k) hpUrlMap[k] = row.url_id || '未設定'; });
-            const iconMap = {}; iconTable.forEach(row => { const k = row.user_id || row.id; if (k) iconMap[k] = row.src || 'no_icon'; });
-            const itemRateMap = {}; itemRateTable.forEach(row => { const k = row.user_id || row.id; if (k) itemRateMap[k] = row.item_rate !== undefined ? row.item_rate : 0; });
-            const jobMap = {}; jobTable.forEach(row => { const k = row.user_id || row.id; if (k) jobMap[k] = row.job_id || '未設定'; });
-            const lastAccessMap = {}; lastAccessTable.forEach(row => { const k = row.user_id || row.id; if (k) lastAccessMap[k] = { time: row.last_access_time || '未記録', site: row.last_access_site || '不明', page_id: row.last_access_page_id || '不明' }; });
-            const levelMap = {}; levelTable.forEach(row => { const k = row.user_id || row.id; if (k) levelMap[k] = row.user_level !== undefined ? row.user_level : 1; });
-            const mailAddressMap = {}; mailAddressTable.forEach(row => { const k = row.user_id || row.id; if (k) mailAddressMap[k] = row.mail_address || '未設定'; });
-            const mindsetMap = {}; mindsetTable.forEach(row => { const k = row.user_id || row.id; if (k) mindsetMap[k] = row.mindset || '未設定'; });
-
-            // 追加8テーブルマップ
-            const myKeywordMap = {}; myKeywordTable.forEach(row => { const k = row.user_id || row.id; if (k) myKeywordMap[k] = row.my_keyword || '未設定'; });
-            const userNoMap = {}; userNoTable.forEach(row => { const k = row.user_id || row.id; if (k) userNoMap[k] = row.user_no || 0; });
-            const occupationMap = {}; occupationTable.forEach(row => { const k = row.user_id || row.id; if (k) occupationMap[k] = row.occupation || '未設定'; });
-            const ownGameMap = {}; ownGameTable.forEach(row => { const k = row.user_id || row.id; if (k) ownGameMap[k] = row.own_game_id || 'なし'; });
-            const petsMap = {}; petsTable.forEach(row => { const k = row.user_id || row.id; if (k) petsMap[k] = row.pets_id || 'なし'; });
-            const planMap = {}; planTable.forEach(row => { const k = row.user_id || row.id; if (k) planMap[k] = row.user_plan || 'regular'; });
-            const popularityMap = {}; popularityTable.forEach(row => { const k = row.user_id || row.id; if (k) popularityMap[k] = row.user_popularity !== undefined ? row.user_popularity : 0; });
-            const rankMap = {}; rankTable.forEach(row => { const k = row.user_id || row.id; if (k) rankMap[k] = row.user_rank || 'sky'; });
-
-            // 🌟 新規追加14テーブルのマップ作成
-            const registDateMap = {}; registDateTable.forEach(row => { const k = row.user_id || row.id; if (k) registDateMap[k] = row.regist_date || '未記録'; });
-            const researchMap = {}; researchTable.forEach(row => { const k = row.user_id || row.id; if (k) researchMap[k] = row.research_id || '未設定'; });
-            const respectedPageMap = {}; respectedPageTable.forEach(row => { const k = row.user_id || row.id; if (k) respectedPageMap[k] = row.respected_page_id || 'なし'; });
-            const respectedSiteMap = {}; respectedSiteTable.forEach(row => { const k = row.user_id || row.id; if (k) respectedSiteMap[k] = row.respected_site_id || 'なし'; });
-            const respectedUserMap = {}; respectedUserTable.forEach(row => { const k = row.user_id || row.id; if (k) respectedUserMap[k] = row.respected_user_id || 'なし'; });
-            const routinePageMap = {}; routinePageTable.forEach(row => { const k = row.user_id || row.id; if (k) routinePageMap[k] = row.page_id || 'なし'; });
-            const selfIntroMap = {}; selfIntroTable.forEach(row => { const k = row.user_id || row.id; if (k) selfIntroMap[k] = row.self_introduction || '未設定'; });
-            const signMap = {}; signTable.forEach(row => { const k = row.user_id || row.id; if (k) signMap[k] = row.sign_src || 'no_sign'; });
-            const specializationMap = {}; specializationTable.forEach(row => { const k = row.user_id || row.id; if (k) specializationMap[k] = row.specialization_id || '未設定'; });
-            const stateMap = {}; stateTable.forEach(row => { const k = row.user_id || row.id; if (k) stateMap[k] = row.user_state || 'なし'; });
-            const taskMap = {}; taskTable.forEach(row => { const k = row.user_id || row.id; if (k) taskMap[k] = row.task || 'なし'; });
-            const thumbnailMap = {}; thumbnailTable.forEach(row => {
-                const k = row.user_id || row.id;
-                if (k) thumbnailMap[k] = { photo_id: row.photo_id || 'no_thumbnail', frame_color: row.frame_color || 'no_frame', last_update: row.last_update_date || '0000-00-00 00:00:00' };
-            });
-            const typeMap = {}; typeTable.forEach(row => { const k = row.user_id || row.id; if (k) typeMap[k] = row.type || '不明'; });
-            const zoneMap = {}; zoneTable.forEach(row => { const k = row.user_id || row.id; if (k) zoneMap[k] = row.now_zone || '未設定'; });
-
-            // 🌟 各ユーザーアイテムに情報を合体（マージ）させる
-            const mergedUsers = userNameTable.map((item, index) => {
-                const uId = item.user_id || item.id || ('user_' + index);
-                const name = item.user_name || '名称なし';
-                const userStatus = item.status || 'public';
-
-                const ag = ageMap[uId] || { age: 0, status: 'public' };
-                const bp = basePageMap[uId] || { base_page_id: 'なし', status: 'public' };
-                const bd = birthdayMap[uId] || { birthday: '未設定', status: 'public' };
-                const bu = blogUrlMap[uId] || { url_id: null, status: 'public' };
-                const cm = communityMap[uId] || { community_id: 'なし', status: 'public' };
-                const cp = coverPhotoMap[uId] || { photo_id: null, status: 'public' };
-                const dg = degreeMap[uId] || { degree_id: null, status: 'public' };
-                const gl = gameLinksMap[uId] || { game_link_id: 'なし', update_at: '未記録' };
-                const la = lastAccessMap[uId] || { time: '未記録', site: '不明', page_id: '不明' };
-                const tn = thumbnailMap[uId] || { photo_id: 'no_thumbnail', frame_color: 'no_frame', last_update: '0000-00-00 00:00:00' };
-
-                return {
-                    ...item,
-                    user_id: uId,
-                    user_name: name,
-                    status: userStatus,
-                    age: ag.age,
-                    base_page_id: bp.base_page_id,
-                    birthday: bd.birthday,
-                    blog_url_id: bu.url_id,
-                    community_id: cm.community_id,
-                    condition_percentage: conditionMap[uId] !== undefined ? conditionMap[uId] : 100,
-                    cover_photo_id: cp.photo_id,
-                    degree_id: dg.degree_id,
-                    favorite_animal_id: favAnimalMap[uId] || '未設定',
-                    favorite_book_id: favBookMap[uId] || '未設定',
-                    favorite_chara_id: favCharaMap[uId] || '未設定',
-                    favorite_color_id: favColorMap[uId] || '未設定',
-                    favorite_food_id: favFoodMap[uId] || '未設定',
-                    favorite_page_id: favPageMap[uId] || '未設定',
-                    favorite_photo_id: favPhotoMap[uId] || '未設定',
-                    favorite_slogan: favSloganMap[uId] || '未設定',
-                    favorite_thing: favThingMap[uId] || '未設定',
-                    favorite_word: favWordMap[uId] || '未設定',
-                    from_id: fromMap[uId] || '未設定',
-                    game_link_id: gl.game_link_id,
-                    game_link_update_at: gl.update_at,
-                    goal: goalMap[uId] || '未設定',
-                    hobby_id: hobbyMap[uId] || '未設定',
-                    hp_url_id: hpUrlMap[uId] || '未設定',
-                    user_icon_src: iconMap[uId] || 'no_icon',
-                    item_rate: itemRateMap[uId] !== undefined ? itemRateMap[uId] : 0,
-                    job_id: jobMap[uId] || '未設定',
-                    last_access_time: la.time,
-                    last_access_site: la.site,
-                    last_access_page_id: la.page_id,
-                    user_level: levelMap[uId] !== undefined ? levelMap[uId] : 1,
-                    mail_address: mailAddressMap[uId] || '未設定',
-                    mindset: mindsetMap[uId] || '未設定',
-                    my_keyword: myKeywordMap[uId] || '未設定',
-                    user_no: userNoMap[uId] || (index + 1),
-                    occupation: occupationMap[uId] || '未設定',
-                    own_game_id: ownGameMap[uId] || 'なし',
-                    pets_id: petsMap[uId] || 'なし',
-                    user_plan: planMap[uId] || 'regular',
-                    user_popularity: popularityMap[uId] !== undefined ? popularityMap[uId] : 0,
-                    user_rank: rankMap[uId] || 'sky',
-                    // 🌟 新規追加14テーブルデータ
-                    regist_date: registDateMap[uId] || '未記録',
-                    research_id: researchMap[uId] || '未設定',
-                    respected_page_id: respectedPageMap[uId] || 'なし',
-                    respected_site_id: respectedSiteMap[uId] || 'なし',
-                    respected_user_id: respectedUserMap[uId] || 'なし',
-                    routine_page_id: routinePageMap[uId] || 'なし',
-                    self_introduction: selfIntroMap[uId] || '未設定',
-                    sign_src: signMap[uId] || 'no_sign',
-                    specialization_id: specializationMap[uId] || '未設定',
-                    user_state: stateMap[uId] || 'なし',
-                    task: taskMap[uId] || 'なし',
-                    thumbnail_photo_id: tn.photo_id,
-                    thumbnail_frame_color: tn.frame_color,
-                    thumbnail_last_update: tn.last_update,
-                    user_type: typeMap[uId] || '不明',
-                    now_zone: zoneMap[uId] || '未設定'
-                };
-            });
-
-            console.log("📡 [DEBUG] ユーザーデータを " + mergedUsers.length + " 件構築しました！");
-            socket.emit('receive_users_data', { status: 'success', users: mergedUsers, tables: data.tables });
-        } else {
-            socket.emit('receive_users_data', { status: 'error', users: [] });
-        }
-    } catch (err) {
-        console.error("❌ ユーザーデータ取得エラー:", err);
-        socket.emit('receive_users_data', { status: 'error', users: [] });
-    }
-});
-
 // ==========================================
 // 👤 プレイヤーの参加・変更セクション
 // ==========================================
 
 // ============================================================
-// :::JOIN::: --- 参加処理（DBチャンネル完全取得・露店描画完全対応版 + isEditingデータベース完全連動版 + 装備中アバター＆リング復元版 + wiki_images事前ロード対応版） ---
+// :::JOIN::: --- 参加処理（DBチャンネル完全取得・露店描画完全対応版 + isEditingデータベース完全連動版 + 装備中アバター＆リング復元版） ---
 // ============================================================
 socket.on('join', data => {
     try {
@@ -1827,30 +836,6 @@ socket.on('join', data => {
 
                 try {
                     console.log(`🔍 [DEBUG JOIN START] ユーザー: ${userName} (DB_ID: ${playerDbId}), 要求チャンネル: ${channel}`);
-
-                    // 🌟 【wiki_images 事前ロード】初回撃破時の空キャッシュ・遅延対策（参加処理をブロックしないよう裏側で実行）
-                    if (typeof fetchWikiImagesForDrop === 'function') {
-                        const existingWikiCache = (typeof global !== 'undefined' && Array.isArray(global.cachedWikiImages) && global.cachedWikiImages.length > 0)
-                            ? global.cachedWikiImages
-                            : ((typeof cachedWikiImages !== 'undefined' && Array.isArray(cachedWikiImages)) ? cachedWikiImages : []);
-
-                        const hasValidWikiCache = existingWikiCache.some(r => {
-                            if (!r || typeof r !== 'object') return false;
-                            const src = r.image_url || r.image_data || r.photo_src || '';
-                            return typeof src === 'string' && src.trim().length > 0;
-                        });
-
-                        if (!hasValidWikiCache) {
-                            fetchWikiImagesForDrop()
-                                .then(list => {
-                                    const count = Array.isArray(list) ? list.length : 0;
-                                    console.log(`🖼️ [JOIN WIKI_IMAGES] wiki_images 事前ロード完了: ${count} 件`);
-                                })
-                                .catch(wikiErr => {
-                                    console.error('❌ [JOIN WIKI_IMAGES_ERROR]:', wikiErr);
-                                });
-                        }
-                    }
                     
                     // 1. データベースの全露店を正確にロードし、active_venders に展開する
                     if (typeof active_venders !== 'undefined') {
@@ -2334,30 +1319,6 @@ socket.on('register', async (data) => {
         const newUserId = result.insertId;
         console.log(`[DEBUG 3 ✅] users保存成功。発行されたID: ${newUserId} (wiki_id: ${wiki_id})`);
 
-
-        // ========================================================
-        // 🌟 新しいデータベース(accounts)にも同時に保存
-        // ========================================================
-		/*
-        console.log(`[DEBUG 3-2] accountsテーブルへのINSERTを開始します...`);
-        const dummyEmail = email || `${username}@test.com`;
-        
-        const accountsSql = `
-            INSERT INTO accounts (email, username, password_hash, created_at) 
-            VALUES (?, ?, ?, NOW())
-        `;
-
-        try {
-            const [accResult] = await pool.query(accountsSql, [dummyEmail, username, hash]);
-            console.log(`[DEBUG 3-2 ✅] accounts保存成功。発行されたID: ${accResult.insertId}`);
-        } catch (accErr) {
-            console.error(`[DEBUG 3-2 ❌] accounts保存失敗の詳細原因:`, accErr.message);
-            if (typeof LOG !== 'undefined') LOG.DB(`accounts追加エラー: ${accErr.message}`);
-        }
-		*/
-        // ========================================================
-
-
         // 🌟 4. 初期ステータスの保存
         console.log(`[DEBUG 4] player_stats初期データ作成を開始します (ID: ${newUserId})...`);
         const statsSql = `
@@ -2460,8 +1421,6 @@ socket.on('save_player_data', async (data) => {
         dbUserId
     ];
 
-    // 🌟 UPDATE文に `key_config = ?` を追加
-    // ※もしデータベース側のカラム名が `keyconfig` の場合は `keyconfig = ?` に書き換えてください
     const sql = `
         UPDATE player_stats 
         SET level = ?, exp = ?, gold = ?, hp = ?, max_hp = ?, mp = ?, max_mp = ?, 
@@ -2810,6 +1769,14 @@ socket.on('organizeInventory', async () => {
         }
     }
 });
+
+registerWikiAndExternal(socket, {
+    pool,
+    players,
+    droppedItems,
+    getZukanData,
+    createListHandler
+  });
 
         // ============================================================
 // :::DISCONNECT::: 👋 接続解除 (Disconnect) 処理（キー完全統一・座標保持・isEditing解除版）
@@ -3311,8 +2278,6 @@ socket.on('request_change_channel', (data) => {
         
         console.log(`【成功】${players[actualId].name} を CH.${players[actualId].channel} に変更`);
 
-        // ❌ 【削除完了】ここでもデータベースの露店チャンネルを勝手に書き換える処理は除外しました！
-
         io.emit('player_moved_channel', {
             userId: actualId,
             newChannel: players[actualId].channel
@@ -3363,8 +2328,6 @@ socket.on('drop_gold', (data) => {
     io.to(`channel_${chId}`).emit('item_dropped', newItem);
     socket.emit('player_update', player); // 自分の所持金表示を更新
 
-    // 🌟 修正：「-100G手に入れました」と出ないように gold_log を無効化し、チャット通知にする
-    // socket.emit('gold_log', { amount: -amount }); 
     socket.emit('chat', { 
         id: 'SYSTEM_LOG', 
         name: '情報', 
@@ -3406,7 +2369,6 @@ socket.on('dropItem', async (data) => {
             // ------------------------------------------------------------
             // 🗄️ データベース同期処理 (user_inventoryテーブルの更新)
             // ------------------------------------------------------------
-            // 🌟 修正：カラム名を 'user_id' と 'slot_index' に統一して操作
             if (actualDropCount >= maxCount) {
                 // 全数捨てる場合はレコードを削除
                 await pool.query(
@@ -3611,7 +2573,6 @@ socket.on('dropBookCard', async (data) => {
         // 3. player_monster_cards テーブルを更新
         if (typeof pool !== 'undefined' && pool) {
             if (nextCount <= 0) {
-                // 履歴を残したい場合は DELETE ではなく UPDATE player_monster_cards SET count = 0, unlocked = 0 ... に変更してください
                 await pool.query(
                     'DELETE FROM player_monster_cards WHERE user_id = ? AND monster_id = ? AND card_rank = ?',
                     [player.dbId, monsterKey, rank]
@@ -3651,7 +2612,7 @@ socket.on('dropBookCard', async (data) => {
 
         const catalogItemId = catalogRow && catalogRow.item_id ? Number(catalogRow.item_id) : null;
 
-                // 5. フィールドにドロップするカードオブジェクト(newItem)作成（他のドロップアイテムと同じ放物線・初速に統一）
+        // 5. フィールドにドロップするカードオブジェクト(newItem)作成（他のドロップアイテムと同じ放物線・初速に統一）
         const currentChannelItems = (typeof droppedItems !== 'undefined' && Array.isArray(droppedItems[chId]))
             ? droppedItems[chId]
             : [];
@@ -3735,8 +2696,6 @@ socket.on('dropBookCard', async (data) => {
 socket.on('swapItems', async (data) => {
     try {
         const player = players[socket.id];
-        // 🌟 プレイヤーが存在しない、またはDBのIDが特定できない場合は中断
-        // player.dbId または player.db_id のどちらかに有効な数値が入っていることを前提とします
         const userId = player.dbId || player.db_id;
         if (!player || !player.inventory || !userId) return;
 
@@ -3754,14 +2713,8 @@ socket.on('swapItems', async (data) => {
             // ------------------------------------------------------------
             const connection = await pool.getConnection();
             try {
-                // 片方だけ成功してデータが重複するのを防ぐためトランザクションを開始
                 await connection.beginTransaction();
 
-                // 🌟 戦略: 個別ID(db_id)ではなく [user_id + slot_index] を条件にします。
-                // これにより、メモリ上のIDが最新でなくても、DB上の「その場所」にあるデータを確実に操作できます。
-
-                // 1. 移動元(from)を一旦スロット -1 へ退避（これで from 番が一時的に空く）
-                // itemFromが存在する場合のみ実行
                 if (itemFrom) {
                     await connection.query(
                         'UPDATE user_inventory SET slot_index = -1 WHERE user_id = ? AND slot_index = ?',
@@ -3769,7 +2722,6 @@ socket.on('swapItems', async (data) => {
                     );
                 }
 
-                // 2. 移動先(to)にアイテムがあった場合、それを from 番へ移動
                 if (itemTo) {
                     await connection.query(
                         'UPDATE user_inventory SET slot_index = ? WHERE user_id = ? AND slot_index = ?',
@@ -3777,7 +2729,6 @@ socket.on('swapItems', async (data) => {
                     );
                 }
 
-                // 3. 一時退避させていたアイテム(-1番)を本来の目的地(to)へ移動
                 if (itemFrom) {
                     await connection.query(
                         'UPDATE user_inventory SET slot_index = ? WHERE user_id = ? AND slot_index = -1',
@@ -3787,7 +2738,6 @@ socket.on('swapItems', async (data) => {
 
                 await connection.commit();
             } catch (dbErr) {
-                // DB更新に失敗した場合はロールバックしてエラーを投げる
                 await connection.rollback();
                 throw dbErr;
             } finally {
@@ -3801,7 +2751,6 @@ socket.on('swapItems', async (data) => {
             player.inventory[from] = player.inventory[to];
             player.inventory[to] = temp;
 
-            // アイテムオブジェクトが保持している slot_index プロパティも最新にする
             if (player.inventory[from]) player.inventory[from].slot_index = from;
             if (player.inventory[to]) player.inventory[to].slot_index = to;
 
@@ -3819,7 +2768,6 @@ socket.on('swapItems', async (data) => {
             }
         }
     } catch (e) {
-        // エラーハンドリング (既存の踏襲)
         if (typeof debugChat === 'function') {
             debugChat(`❌ swapItemsエラー: ${e.message}`, 'error');
         } else {
@@ -3840,7 +2788,6 @@ socket.on('buy_request', async (data) => {
         return;
     }
 
-    // 🌟 クライアントから送られてきた個数を取得（数値変換し、最低1を保証）
     const buyQty = Math.max(1, parseInt(data.quantity) || 1);
 
     console.log("購入者:", p.name, " ID変数の中身:", { dbId: p.dbId, socketId: socket.id }, "購入個数:", buyQty);
@@ -3851,8 +2798,6 @@ socket.on('buy_request', async (data) => {
 
         if (!targetDbId) {
             console.error("エラー: dbId が特定できません。");
-			// 2026-8-9停止
-			//socket.emit('chat', { id: 'SYSTEM_LOG', name: '店主', text: `あんた、誰だい？（ID不明エラー）` });
             return;
         }
 
@@ -3883,10 +2828,8 @@ socket.on('buy_request', async (data) => {
         }
 
         // --- 2. 所持金チェック ---
-        // 🌟 単価 × 個数 で計算
         const totalPrice = item.price * buyQty;
         if (p.gold < totalPrice) {
-            // 🌟 所持金不足時は購入音を鳴らさないようにクライアントへ失敗を通知
             socket.emit('shop_purchase_failed', { reason: 'not_enough_gold' });
             return;
         }
@@ -3894,7 +2837,6 @@ socket.on('buy_request', async (data) => {
         // --- 3. インベントリへの追加ロジック ---
         let existingInvSlot = null;
 
-        // 装備品以外はスタック（重ねがけ）可能かチェック
         if (!isEquipment) {
             const [rows] = await pool.query(
                 'SELECT slot_index FROM user_inventory WHERE user_id = ? AND item_id = ? AND item_type = ? LIMIT 1',
@@ -3906,7 +2848,6 @@ socket.on('buy_request', async (data) => {
         }
 
         if (existingInvSlot !== null) {
-            // 🌟 既存スロットに個数を加算
             await pool.query(`
                 UPDATE user_inventory 
                 SET quantity = quantity + ? 
@@ -3924,15 +2865,12 @@ socket.on('buy_request', async (data) => {
                 newSlotIndex++;
             }
 
-            // 🌟 上限を 10 から 50 に変更（バッグ対応）
             if (newSlotIndex >= 50) {
-                // 🌟 バッグがいっぱい時も購入音を鳴らさないように失敗を通知
                 socket.emit('shop_purchase_failed', { reason: 'inventory_full' });
                 return;
             }
 
             if (isEquipment) {
-                // 装備品の場合は、原則1個ずつ（buyQtyは無視して1個として処理）
                 const statKeys = ['str', 'dex', 'int', 'luk', 'maxHp', 'maxMp', 'atk', 'matk', 'def'];
                 let sumStats = 0;
                 statKeys.forEach(key => {
@@ -3964,7 +2902,6 @@ socket.on('buy_request', async (data) => {
                     VALUES (?, ?, ?, ?, 1, 0, ?)
                 `, [targetDbId, detectedType, newSlotIndex, reqItemId, eqResult.insertId]);
             } else {
-                // 🌟 新規枠に指定個数で挿入
                 await pool.query(`
                     INSERT INTO user_inventory (user_id, item_type, slot_index, item_id, quantity, is_equipped) 
                     VALUES (?, ?, ?, ?, ?, 0)
@@ -3973,25 +2910,14 @@ socket.on('buy_request', async (data) => {
         }
 
         // --- 4. 成功後の処理 ---
-        // 🌟 合計金額をマイナス
         p.gold -= totalPrice; 
         await pool.query('UPDATE player_stats SET gold = ? WHERE user_id = ?', [p.gold, targetDbId]);
-		// 2026-8-9停止
-		/*
-        socket.emit('chat', {
-            id: 'SYSTEM_LOG',
-            name: '店主',
-            text: `${item.display_name}を ${buyQty}個 バッグに入れたよ！大切に使いな。`
-        });
-		*/
 		
         // --- 5. インベントリ画面のリアルタイム更新 ---
-        // 🌟 独自の長いクエリを書く代わりに、共通関数 loadUserInventory を使う！
         const fixedInventoryArray = await loadUserInventory(targetDbId);
         
         const fixedInventory = Array(50).fill(null);
         fixedInventoryArray.forEach((item) => {
-            // 🌟 読み込み範囲を 0〜9 から 0〜49（全50枠）に拡張
             if (item.slot_index >= 0 && item.slot_index < 50) {
                 fixedInventory[item.slot_index] = item;
             }
@@ -4002,7 +2928,6 @@ socket.on('buy_request', async (data) => {
         socket.emit('player_update', p); 
         socket.emit('inventory_update', p.inventory);
         
-        // ショップ陳列データの再取得
         const allShopItems = await getShopInventory(pool);
 
         socket.emit('update_shop', { 
@@ -4011,7 +2936,6 @@ socket.on('buy_request', async (data) => {
             gold: p.gold            
         });
 		
-		// 🌟 【追加】クライアントに「購入が成功したこと」を伝えるシグナルを送る
 		socket.emit('shop_purchase_success');
 
         console.log(`[SUCCESS] ${p.name} の購入処理完了 (${buyQty}個)。`);
@@ -4052,7 +2976,6 @@ socket.on('sell_request', async (data) => {
         const invItem = invRows[0];
         const actualItemId = invItem.item_id;
 
-        // 🌟 所持数チェック
         if (invItem.quantity < sellQty) {
             console.log("売却エラー: 所持数以上の指定。");
             return;
@@ -4071,12 +2994,10 @@ socket.on('sell_request', async (data) => {
             return;
         }
 
-        // 🌟 単価の決定
         let unitPrice = Math.floor(catalogItem.price * 0.5);
         if (actualItemId === '301') unitPrice = 500;  // gold
         if (actualItemId === '302') unitPrice = 2500; // treasure
 
-        // 🌟 合計売却額の計算
         const totalEarned = unitPrice * sellQty;
 
         // --- 3. DB更新（数量減らす or 削除） ---
@@ -4096,22 +3017,12 @@ socket.on('sell_request', async (data) => {
         // --- 4. 所持金の更新 ---
         p.gold += totalEarned;
         await pool.query('UPDATE player_stats SET gold = ? WHERE user_id = ?', [p.gold, targetDbId]);
-		// 2026-8-9停止
-		/*
-        socket.emit('chat', {
-            id: 'SYSTEM_LOG',
-            name: '店主',
-            text: `${catalogItem.display_name}を${sellQty}個売って、${totalEarned}コイン受け取ったよ。`
-        });
-		*/
 		
         // --- 5. 画面更新用データの再送信 ---
-        // 🌟 ここも同様に共通関数 loadUserInventory を使う！
         const fixedInventoryArray = await loadUserInventory(targetDbId);
         
         const fixedInventory = Array(50).fill(null);
         fixedInventoryArray.forEach((item) => {
-            // 🌟 50スロット（0〜49）すべてを正しく反映するように修正
             if (item.slot_index >= 0 && item.slot_index < 50) {
                 fixedInventory[item.slot_index] = item;
             }
@@ -4146,7 +3057,6 @@ socket.on('sell_request', async (data) => {
 socket.on('open_vending', async (data) => {
     const p = players[socket.id];
     
-    // 🌟 【デバッグ1】イベント受信時：プレイヤー情報が存在するか確認
     console.log(`\n=================== [SHOP DEBUG SERVER: START] ===================`);
     console.log(`1. open_vending 受信 | socket.id: ${socket.id}`);
     console.log(`    p (プレイヤーデータ) 存在: ${!!p}`);
@@ -4157,22 +3067,18 @@ socket.on('open_vending', async (data) => {
         return;
     }
 
-    // 🌟 【超重要・追加】クライアントから送られてきたチャンネル情報があれば、サーバー側のp.channelを確実に更新する！
     if (data.channel !== undefined) {
         p.channel = Number(data.channel);
         console.log(`    📌 プレイヤーのチャンネルをクライアント要求に合わせて更新: CH.${p.channel}`);
     }
 
-    // 🌟 店名を確定させてサーバー側の変数に保存
     const inputTitle = data.title || data.vending_title || p.vending_title || "No Name Shop";
     p.vending_title = inputTitle;
 
-    // 🌟 クライアントから送られたモード（有人/無人）を保存（デフォルトは monster）
     const vendingMode = data.mode || data.vending_mode || 'monster';
     p.vending_mode = vendingMode;
     p.mode = vendingMode;
 
-    // 👾 【追加】クライアントから送られたモンスターIDを取得・正規化（未指定なら "Monster5"）
     const rawMonsterType = data.monsterType || p.monsterType || "Monster5";
     let strType = String(rawMonsterType).trim();
     if (/^\d+$/.test(strType)) {
@@ -4181,21 +3087,15 @@ socket.on('open_vending', async (data) => {
     const finalMonsterType = strType;
     p.monsterType = finalMonsterType;
 
-    // 🌟 【チャンネル個別例外対応】オーナー名またはタイトルが "SSDD" の場合は強制的にチャンネル3にする
-    const ownerNameCheck = String(p.name || "").trim();
-    const shopTitleCheck = String(p.vending_title || "");
     let assignedChannel = Number(p.channel || 1);
-    
-    p.channel = assignedChannel; // プレイヤー自身のチャンネルも確実に同期
+    p.channel = assignedChannel;
 
-    // --- 🌟 座標の固定処理（クライアントから送られた中心座標を最優先で採用） ---
     let shopX = (typeof data.x === 'number' && !isNaN(data.x)) ? data.x : p.x;
     let shopY = (typeof data.y === 'number' && !isNaN(data.y)) ? data.y : p.y;
 
     const ownerUniqueId = p.dbId ? String(p.dbId) : null;
     let existingVenderKey = null;
 
-    // 💰 【重要】既存の unclaimed_gold をあらかじめデータベースやメモリから死守して引き継ぐ
     let currentUnclaimedGold = 0;
     if (p.dbId && typeof pool !== 'undefined') {
         try {
@@ -4207,7 +3107,6 @@ socket.on('open_vending', async (data) => {
             console.error("❌ 既存unclaimed_goldの取得に失敗:", e.message);
         }
     }
-    // メモリ上にすでにあればそちらも優先
     if (active_venders[socket.id] && active_venders[socket.id].unclaimed_gold !== undefined) {
         currentUnclaimedGold = active_venders[socket.id].unclaimed_gold;
     }
@@ -4259,7 +3158,6 @@ socket.on('open_vending', async (data) => {
         console.log(`2. 新規無人店舗の登録: (初期位置 X=${shopX}, Y=${shopY})`);
     }
 
-    // --- 準備中（アイテム0）なら状態更新も通知もしない ---
     if (!data.items || data.items.length === 0) {
         p.is_vending = false; 
         p.vending_items = []; 
@@ -4278,7 +3176,7 @@ socket.on('open_vending', async (data) => {
             y: shopY,
             items: [],
             unclaimed_gold: currentUnclaimedGold,
-            isEditing: false // 👈 準備中なので false
+            isEditing: false
         };
 
         console.log(`3. 準備中のため同期通知スキップ`);
@@ -4302,7 +3200,6 @@ socket.on('open_vending', async (data) => {
     p.is_vending = true;
     p.vending_items = formattedVendingItems;
 
-    // 🌟 既存のメモリ上に設定されていた isEditing があれば維持、なければ false
     const existingIsEditing = active_venders[socket.id] ? !!active_venders[socket.id].isEditing : false;
 
     active_venders[socket.id] = {
@@ -4319,12 +3216,11 @@ socket.on('open_vending', async (data) => {
         y: shopY,
         items: formattedVendingItems,
         unclaimed_gold: currentUnclaimedGold,
-        isEditing: existingIsEditing // 👈 【追加】メモリ上でも編集状態を確実に保持
+        isEditing: existingIsEditing
     };
 
     console.log(`3. active_venders[${socket.id}] に登録した内容:`, active_venders[socket.id]);
 
-    // 🌟 【データベース永続化】isEditing も含めて保存する！
     if (p.dbId && typeof pool !== 'undefined') {
         try {
             await pool.query(
@@ -4340,7 +3236,7 @@ socket.on('open_vending', async (data) => {
                     shopX,
                     shopY,
                     p.channel,
-                    existingIsEditing ? 1 : 0 // 👈 【追加】DBの isEditing カラムへ保存
+                    existingIsEditing ? 1 : 0
                 ]
             );
             console.log(`💾 [DB永続化成功] ユーザー (${p.name}, DB ID:${p.dbId}) の露店データを保存しました（店番: ${finalMonsterType}, チャンネル: ${p.channel}, 編集中: ${existingIsEditing}）`);
@@ -4349,7 +3245,6 @@ socket.on('open_vending', async (data) => {
         }
     }
 
-    // 3. 全員（同じチャンネルの人）に送信するペイロードオブジェクトを作成
     const emitPayload = {
         id: p.dbId || socket.id,
         dbId: p.dbId,
@@ -4367,8 +3262,6 @@ socket.on('open_vending', async (data) => {
         channel: p.channel,          
         channelId: p.channel,
         ch: p.channel,
-        
-        // 🌟 【超重要】ここでサーバーの真実の編集状態を確実にクライアントへ送り届ける！
         isEditing: existingIsEditing
     };
 
@@ -4389,7 +3282,6 @@ socket.on('request_my_vending_info', async (callback) => {
     }
 
     try {
-        // データベースから最新の unclaimed_gold や items を直接引く
         const [rows] = await pool.query(`SELECT * FROM vending_shops WHERE user_id = ?`, [p.dbId]);
         if (rows && rows.length > 0) {
             const shop = rows[0];
@@ -4400,13 +3292,7 @@ socket.on('request_my_vending_info', async (callback) => {
                 parsedItems = [];
             }
 
-            // 🌟 チャンネルの判定ロジック（SSDDなら強制3、それ以外はDBの値）
-            const ownerName = String(shop.owner_name || "").trim();
-            const shopTitle = String(shop.title || "");
             let assignedChannel = Number(shop.channel || 1);
-            //if (ownerName.toLowerCase() === "ssdd" || shopTitle.includes("SSDD")) {
-            //    assignedChannel = 3;
-            //}
 
             const shopData = {
                 id: shop.user_id,
@@ -4417,15 +3303,14 @@ socket.on('request_my_vending_info', async (callback) => {
                 vending_title: shop.title,
                 mode: shop.mode,
                 items: parsedItems,
-                unclaimed_gold: Number(shop.unclaimed_gold || 0), // 🌟 データベースの真実の値をそのまま返す
+                unclaimed_gold: Number(shop.unclaimed_gold || 0),
                 x: shop.x,
                 y: shop.y,
-                channel: assignedChannel,   // 🌟 【追加】正しいチャンネル情報を返す
-                channelId: assignedChannel, // 念のため
+                channel: assignedChannel,
+                channelId: assignedChannel,
                 ch: assignedChannel
             };
 
-            // 📣 【ステップ2追加】管理者本人が露店管理メニュー（陳列・確認）に入ったことを通知
             const kickPayload = {
                 ownerId: String(shop.user_id ?? p.dbId),
                 owner_id: String(shop.user_id ?? p.dbId),
@@ -4442,7 +3327,6 @@ socket.on('request_my_vending_info', async (callback) => {
                 socketId: socket.id
             });
 
-            // 同じチャンネル（またはルーム）に配信したい場合は io.to(...) へ調整可能
             if (typeof io !== 'undefined' && io) {
                 io.emit('vending_owner_entered', kickPayload);
             } else {
@@ -4462,14 +3346,12 @@ socket.on('request_my_vending_info', async (callback) => {
 });
 
 socket.on('request_vending_data', async (data) => {
-    const ownerId = String(data.ownerId); // 文字列に統一して比較
+    const ownerId = String(data.ownerId);
     
     console.log(`\n========== 🔍 [VENDING_DEBUG] 📦 商品データ要求を受信: ownerId = ${ownerId} ==========`);
 
-    // 1. onlineOwner のチェック
     let onlineOwner = players[ownerId];
     if (!onlineOwner) {
-        // もし ownerId がソケットIDではなくキャラID等の場合も考慮して players から探す
         for (let sId in players) {
             const p = players[sId];
             if (sId === ownerId || String(p.dbId) === ownerId || String(p.id) === ownerId) {
@@ -4479,7 +3361,6 @@ socket.on('request_vending_data', async (data) => {
         }
     }
 
-    // 2. offlineShop (active_venders) のチェック（キーや内部の dbId, owner_id を総当たりで探す）
     let offlineShop = null;
     if (typeof active_venders !== 'undefined') {
         for (let key in active_venders) {
@@ -4546,7 +3427,6 @@ socket.on('request_vending_data', async (data) => {
         }));
 
         const finalItems = itemsWithDetails.filter(i => i !== null);
-        // 🌟 オーナーの名前（店主名）を取得する（onlineOwner から、または offlineShop から）
         const ownerName = (onlineOwner && onlineOwner.name) 
                        || (offlineShop && (offlineShop.owner_name || offlineShop.name)) 
                        || "名無し";
@@ -4555,8 +3435,8 @@ socket.on('request_vending_data', async (data) => {
 
         socket.emit('vending_data_res', {
             ownerId: data.ownerId,
-            owner_name: ownerName,  // 🌟 ここを追加！
-            name: ownerName,        // 🌟 念のため両方のキーで持たせておくと安心
+            owner_name: ownerName,
+            name: ownerName,
             items: finalItems 
         });
     } else {
@@ -4565,12 +3445,10 @@ socket.on('request_vending_data', async (data) => {
     }
 });
 
-// 【サーバー側処理イメージ】
 socket.on('vendingChatMessage', (data) => {
-    const senderName = socket.characterName || "ゲスト"; // 送信者の名前
+    const senderName = socket.characterName || "ゲスト";
     const roomId = `vending_shop_${data.ownerId}`;
 
-    // 露店ルーム内の全員にメッセージを配信
     io.to(roomId).emit('syncVendingChatMessage', {
         senderName: senderName,
         text: data.text
@@ -4583,9 +3461,8 @@ socket.on('vendingChatMessage', (data) => {
 socket.on('vending_editing_status_change', async (data) => {
     const { shopId, isEditing } = data;
     const newIsEditing = !!isEditing;
-    const dbValue = newIsEditing ? 1 : 0; // データベース保存用の 1 または 0
+    const dbValue = newIsEditing ? 1 : 0;
 
-    // 🌟 1. サーバー側の真実のデータ置き場（active_venders）の該当ショップを確実に更新する！
     let found = false;
     let targetShop = null;
 
@@ -4594,7 +3471,7 @@ socket.on('vending_editing_status_change', async (data) => {
             let shop = active_venders[key];
             const currentShopId = String(shop.dbId || shop.owner_id || shop.id || '');
             if (currentShopId === String(shopId)) {
-                shop.isEditing = newIsEditing; // 👈 メモリ上の保存
+                shop.isEditing = newIsEditing;
                 targetShop = shop;
                 found = true;
                 console.log(`📝 [SERVER EDIT] ショップ (ID:${shopId}, 名前:${shop.name}) の isEditing を ${newIsEditing} に更新しました。`);
@@ -4608,7 +3485,6 @@ socket.on('vending_editing_status_change', async (data) => {
         return;
     }
 
-    // 🌟 2. 【超重要】データベース（vending_shops テーブル）の isEditing カラムを確実に更新する！
     if (shopId && typeof pool !== 'undefined') {
         try {
             await pool.query(
@@ -4621,9 +3497,6 @@ socket.on('vending_editing_status_change', async (data) => {
         }
     }
 
-    // 🌟 3. 全プレイヤーの画面に向けて「このショップの編集状態が変わったよ！」と一斉配信する
-    // ※チャンネルが分かれている場合は io.to(`channel_${targetShop.channel}`).emit のほうが安全ですが、
-    //   既存の io.emit のままでも動作します。必要に応じてチャンネル絞り込みに変更可能です。
     const targetChannel = targetShop.channel || 1;
     io.to(`channel_${targetChannel}`).emit('vending_editing_status_update', {
         shopId: shopId,
@@ -4635,7 +3508,6 @@ socket.on('vending_editing_status_change', async (data) => {
 // :::VENDING_BUY::: 🛒 露店でのアイテム購入・在庫連動・自動閉店（数量指定対応・完全版）
 // ============================================================
 socket.on('vending_buy_req', async (data) => {
-    // 1. 受信直後のログ
     console.log("\n%c========== 🔍 [VENDING_DEBUG] 🚀 購入リクエスト開始 ==========", "color: #3498db; font-weight: bold;");
     console.log("├─ [1.受信データ]:", JSON.stringify(data));
     
@@ -4649,7 +3521,6 @@ socket.on('vending_buy_req', async (data) => {
     }
 
     const buyer = players[buyerId];
-    // 🌟 修正：オンラインの players にいなければ、active_venders から店主データを安全に取得する
     let seller = players[ownerId];
     if (!seller && typeof active_venders !== 'undefined') {
         for (let key in active_venders) {
@@ -4667,19 +3538,16 @@ socket.on('vending_buy_req', async (data) => {
         return;
     }
 
-    // 🌟 【超重要】vending_items または items のどちらに入っていても確実に取得できるように正規化する！
     if (!seller.vending_items && seller.items) {
         seller.vending_items = seller.items;
     } else if (!seller.items && seller.vending_items) {
         seller.items = seller.vending_items;
     }
 
-    // 🌟 データベース接続を先に取得
     const connection = await pool.getConnection(); 
     try {
         await connection.beginTransaction();
 
-        // 🌟 IDの参照と数値化
         let buyerDbId = Number(buyer.db_id || buyer.user_id || buyer.player_id || buyer.id);
         let sellerDbId = Number(seller.db_id || seller.user_id || seller.player_id || seller.id || seller.owner_id);
 
@@ -4696,10 +3564,8 @@ socket.on('vending_buy_req', async (data) => {
 
         if (!buyerDbId || !sellerDbId) throw new Error(`数値ID特定不可`);
 
-        // 🌟 【調査用】保持されている vending_items の中身を丸ごとログに出力して確認
         console.log("├─ [DEBUG] 保持されている vending_items 一覧:", JSON.stringify(seller.vending_items));
 
-        // 🌟 修正：多様なIDの持ち方に対応して柔軟にメモリ照合する
         const itemInVending = seller.vending_items?.find(i => {
             if (!i) return false;
             const targetId = String(dbIdRaw);
@@ -4716,7 +3582,6 @@ socket.on('vending_buy_req', async (data) => {
 
         if (!itemInVending) throw new Error("VENDING_DATA_MISMATCH");
 
-        // 🌟 DB上の本物のIDを「スロット番号」から再特定
         const originalSlot = itemInVending.originalIndex ?? itemInVending.slot_index ?? 0;
         const [invRows] = await connection.query(
             "SELECT * FROM user_inventory WHERE user_id = ? AND slot_index = ? LIMIT 1",
@@ -4731,18 +3596,15 @@ socket.on('vending_buy_req', async (data) => {
         const numericItemId = Number(itemData.item_id);
         const itemType = (itemData.item_type || "item").toLowerCase();
 
-        // 🌟🌟🌟 【修正・数量と価格の算出】クライアントから送られた数量（data.quantity）を反映 🌟🌟🌟
         const requestedQty = Number(data.quantity) || 1;
         const maxAvailableQty = Number(itemInVending.count || itemInVending.quantity || itemData.quantity || 1);
         
-        // 希望数と実際の在庫数の小さい方を今回の購入数量とする（不正防止）
         const buyQty = Math.max(1, Math.min(requestedQty, maxAvailableQty));
         const pricePerOne = Number(itemInVending.price); 
         const totalPrice = pricePerOne * buyQty;        
 
         console.log(`├─ [数量計算]: ユーザー希望=${requestedQty}, 在庫上限=${maxAvailableQty} -> 決定購入数=${buyQty}, 単価=${pricePerOne}, 総額=${totalPrice}`);
 
-        // 🌟🌟🌟 【新規追加】所持金が足りているかの厳密なチェック 🌟🌟🌟
         const currentBuyerGold = buyer.gold !== undefined ? Number(buyer.gold) : (Number(buyer.money) || 0);
         console.log(`├─ [4.所持金チェック]: 所持金=${currentBuyerGold}, 必要金額=${totalPrice}`);
 
@@ -4750,13 +3612,11 @@ socket.on('vending_buy_req', async (data) => {
             throw new Error("NOT_ENOUGH_GOLD");
         }
 
-        // 判定：装備品かどうか
         const isEquipment = itemType.includes('shield') || itemType.includes('sword');
         let finalSlotIndex = -1;
         let isNewSlot = true;
         let mergedDbId = null;
 
-        // スタック合流判定
         if (!isEquipment) {
             const [existingItems] = await connection.query(
                 "SELECT id, slot_index FROM user_inventory WHERE user_id = ? AND item_id = ? AND is_equipped = 0 LIMIT 1",
@@ -4769,7 +3629,6 @@ socket.on('vending_buy_req', async (data) => {
             }
         }
 
-        // 新規スロット決定
         if (isNewSlot) {
             const [slots] = await connection.query("SELECT slot_index FROM user_inventory WHERE user_id = ? ORDER BY slot_index ASC", [buyerDbId]);
             const usedSlots = slots.map(s => Number(s.slot_index));
@@ -4786,16 +3645,13 @@ socket.on('vending_buy_req', async (data) => {
             finalSlotIndex = nextSlot;
         }
 
-        // 🌟 A & B. ゴールド更新（購入者は手持ちからマイナス）
         await connection.query("UPDATE player_stats SET gold = gold - ? WHERE user_id = ?", [totalPrice, buyerDbId]);
         
-        // 🛒 【ここに追加！】店主の未受取売上金（unclaimed_gold）に総額を加算する！
         await connection.query(
             "UPDATE vending_shops SET unclaimed_gold = unclaimed_gold + ? WHERE user_id = ? OR id = ?",
             [totalPrice, sellerDbId, sellerDbId]
         );
 
-        // 🌟 C. アイテム移動
         await connection.query("UPDATE user_inventory SET quantity = quantity - ? WHERE id = ?", [buyQty, realDbId]);
         await connection.query("DELETE FROM user_inventory WHERE id = ? AND quantity <= 0", [realDbId]);
 
@@ -4811,14 +3667,11 @@ socket.on('vending_buy_req', async (data) => {
 
         await connection.commit();
 
-        // --- ✅ 🧠 メモリ上のデータ「完全同期」 ---
         if (buyer.gold !== undefined) buyer.gold -= totalPrice;
         else if (buyer.money !== undefined) buyer.money -= totalPrice;
 
-        // 🛒 店主側のメモリでも未受取売上金を加算する
         seller.unclaimed_gold = (seller.unclaimed_gold || 0) + totalPrice;
 
-        // 1. 【販売者側メモリ】
         if (Array.isArray(seller.inventory)) {
             const sIdx = itemInVending.originalIndex;
             if (sIdx !== undefined && seller.inventory[sIdx]) {
@@ -4831,13 +3684,11 @@ socket.on('vending_buy_req', async (data) => {
             }
         }
         
-        // 🌟 販売中リストの更新（購入された商品の数量を減らし、0になったら isSoldOut: true にする）
         if (seller.vending_items) {
             seller.vending_items = seller.vending_items
                 .map(i => {
                     if (String(i.db_id || i.id || i.dbId) === String(dbIdRaw)) {
                         const newQty = Number(i.count || i.quantity || 0) - buyQty;
-                        // 🌟 残数が0以下になったら isSoldOut を true にし、個数を 0 に固定して残す
                         return newQty > 0 
                             ? { ...i, count: newQty, quantity: newQty, isSoldOut: false }
                             : { ...i, count: 0, quantity: 0, isSoldOut: true };
@@ -4845,9 +3696,8 @@ socket.on('vending_buy_req', async (data) => {
                     return i;
                 });
 
-            seller.items = seller.vending_items; // 同期
+            seller.items = seller.vending_items;
 
-            // 🛒 --- データベースの vending_shops テーブルを更新して売り切れ状態を永続化する ---
             const updatedItemsJson = JSON.stringify(seller.vending_items);
             await connection.query(
                 "UPDATE vending_shops SET items = ? WHERE id = ? OR user_id = ?",
@@ -4869,7 +3719,6 @@ socket.on('vending_buy_req', async (data) => {
             }
         }
 
-        // 2. 【購入者側メモリ更新】
         if (!Array.isArray(buyer.inventory)) buyer.inventory = new Array(50).fill(null);
         
         if (!isNewSlot && buyer.inventory[finalSlotIndex]) {
@@ -4886,7 +3735,6 @@ socket.on('vending_buy_req', async (data) => {
             console.log(`│ [DEBUG] 新規スロット追加: Slot ${finalSlotIndex}`);
         }
 
-        // 🌟🌟🌟 【ピンポイント名称再補完】 🌟🌟🌟
         const targetItem = buyer.inventory[finalSlotIndex];
         if (targetItem) {
             const tid = Number(numericItemId);
@@ -4903,10 +3751,7 @@ socket.on('vending_buy_req', async (data) => {
 
         const purchasedName = targetItem?.display_name || targetItem?.name || "アイテム";
 
-        // ========================================================
-        // 🌟 販売者がオフライン（無人露店）の場合、売上ログをDBに保存する
-        // ========================================================
-        const isSellerOffline = !players[ownerId]; // オンラインの players にいなければオフライン（無人）
+        const isSellerOffline = !players[ownerId];
         if (isSellerOffline) {
             try {
                 const jstNowStr = new Intl.DateTimeFormat('sv-SE', {
@@ -4929,9 +3774,7 @@ socket.on('vending_buy_req', async (data) => {
                 console.error(`❌ [VENDING_ERROR] 売上ログの保存に失敗しました:`, logErr.message);
             }
         }
-        // ========================================================
 
-        // --- ✅ 📡 クライアント送信 ---
         const finalGold = buyer.gold !== undefined ? buyer.gold : (buyer.money || 0);
 
         socket.emit('vending_buy_success', { dbId: dbIdRaw, newMoney: finalGold });
@@ -4941,13 +3784,11 @@ socket.on('vending_buy_req', async (data) => {
         io.to(ownerId).emit('vending_item_sold', { dbId: dbIdRaw, buyerName: buyer.name });
         io.to(ownerId).emit('inventory_update', { inventory: seller.inventory });
 
-        // 🛒 店主の管理画面へ「未受取売上金がいくら増えたか」のリアルタイム通知を送信！
         io.to(ownerId).emit('vending_revenue_updated', {
             earnedGold: totalPrice,
             unclaimedGold: seller.unclaimed_gold || 0
         });
 
-        // 🌟🌟🌟 【完売チェック：自動閉店ロジック ＆ リアルタイム同期】 🌟🌟🌟
         if (!seller.vending_items || seller.vending_items.length === 0 || seller.vending_items.every(i => i.isSoldOut)) {
             console.log(`│ [VENDING] ${seller.name || "無人露店"} の露店は完売しました。自動終了します。`);
             seller.is_vending = false;
@@ -4985,7 +3826,6 @@ socket.on('vending_buy_req', async (data) => {
 socket.on('update_vending_monster', async (data) => {
     try {
         const p = players[socket.id];
-        // プレイヤーオブジェクト、または送信されたデータから必死に dbId を割り出す
         const playerDbId = Number(data.dbId || (p ? (p.dbId || p.user_id || p.id) : 0));
         const newMonsterType = data.monsterType;
 
@@ -4996,7 +3836,6 @@ socket.on('update_vending_monster', async (data) => {
             return;
         }
 
-        // 1. データベースの vending_shops テーブルを更新
         const [updateResult] = await pool.query(
             `UPDATE vending_shops SET monster_type = ? WHERE user_id = ?`,
             [newMonsterType, playerDbId]
@@ -5004,7 +3843,6 @@ socket.on('update_vending_monster', async (data) => {
 
         console.log(`📊 [DB UPDATE結果] 影響を受けた行数: ${updateResult.affectedRows}`);
 
-        // 2. プレイヤーデータやメモリ（active_venders）も同期
         if (p) {
             p.monsterType = newMonsterType;
         }
@@ -5019,7 +3857,6 @@ socket.on('update_vending_monster', async (data) => {
 
         console.log(`✨ [DB更新成功] ユーザー (DB ID: ${playerDbId}) の店番モンスターを "${newMonsterType}" に更新しました。`);
 
-        // 3. 同じチャンネル（部屋）にいる全員に、店の店番変更を通知（再描画のため）
         const [shopRows] = await pool.query(
             `SELECT * FROM vending_shops WHERE user_id = ? LIMIT 1`,
             [playerDbId]
@@ -5032,16 +3869,8 @@ socket.on('update_vending_monster', async (data) => {
                 try { parsedItems = JSON.parse(parsedItems); } catch(e) { parsedItems = []; }
             }
 
-            // 🌟 チャンネルの判定ロジック（SSDDなら強制3、それ以外はDBの値またはプレイヤーのチャンネル）
-            const ownerName = String(shop.owner_name || "").trim();
-            const shopTitle = String(shop.title || "");
             let assignedChannel = Number(shop.channel || (p ? p.channel : 1));
-            
-            //if (ownerName.toLowerCase() === "ssdd" || shopTitle.includes("SSDD")) {
-            //    assignedChannel = 3;
-            //}
-
-            const roomName = `channel_${assignedChannel}`; // 🌟 正しいチャンネルの部屋へ通知！
+            const roomName = `channel_${assignedChannel}`;
 
             io.to(roomName).emit('vending_opened', {
                 id: shop.user_id,
@@ -5056,12 +3885,9 @@ socket.on('update_vending_monster', async (data) => {
                 x: shop.x,
                 y: shop.y,
                 unclaimed_gold: shop.unclaimed_gold || 0,
-                monsterType: shop.monster_type, // 👈 更新された新しいモンスターID！
-                
-                // 🌟 【超重要】ここでサーバー側が保持している isEditing 状態を確実にパケットに相乗りさせる！
+                monsterType: shop.monster_type,
                 isEditing: !!shop.isEditing,
-
-                channel: assignedChannel,       // 🌟 正しいチャンネル情報を付与
+                channel: assignedChannel,
                 channelId: assignedChannel,
                 ch: assignedChannel
             });
@@ -5080,7 +3906,6 @@ socket.on('claim_vending_gold', async () => {
     if (!p || !p.dbId) return;
 
     try {
-        // 1. データベースから現在の未受取金と、現在の陳列アイテム（items）を取得
         const [rows] = await pool.query(`SELECT unclaimed_gold, items FROM vending_shops WHERE user_id = ?`, [p.dbId]);
         if (!rows || rows.length === 0) return;
 
@@ -5090,9 +3915,6 @@ socket.on('claim_vending_gold', async () => {
             return;
         }
 
-        // ============================================================
-        // 🌟 【追加】売り切れ品（isSoldOut: true）を陳列から除外する処理
-        // ============================================================
         let items = [];
         try {
             items = typeof rows[0].items === 'string' ? JSON.parse(rows[0].items) : (rows[0].items || []);
@@ -5100,15 +3922,12 @@ socket.on('claim_vending_gold', async () => {
             items = [];
         }
 
-        // 売り切れではない（isSoldOut が true ではない）アイテムだけを残す
         const activeItems = items.filter(item => item.isSoldOut !== true);
         const removedCount = items.length - activeItems.length;
         if (removedCount > 0) {
             console.log(`🧹 [Vending] ${p.name} (ID: ${p.dbId}) の露店から売り切れ品 ${removedCount}件を陳列から除外します。`);
         }
-        // ============================================================
 
-        // 2. プレイヤーの所持金（gold）に加算し、データベースの unclaimed_gold を 0 にリセット & items を更新
         p.gold = (p.gold || 0) + unclaimed;
 
         await pool.query(
@@ -5116,27 +3935,23 @@ socket.on('claim_vending_gold', async () => {
             [JSON.stringify(activeItems), p.dbId]
         );
         
-        // 🌟 プレイヤーのステータス（player_stats）の gold を更新
         await pool.query(
             `UPDATE player_stats SET gold = ? WHERE user_id = ?`,
             [p.gold, p.dbId]
         );
 
-        // 3. メモリ上のショップデータも更新
         if (active_venders[socket.id]) {
             active_venders[socket.id].unclaimed_gold = 0;
-            active_venders[socket.id].items = activeItems; // メモリ上のアイテムリストも最新化
+            active_venders[socket.id].items = activeItems;
         }
 
-        // 4. クライアントへ回収成功と最新の所持金・未受取金を通知（必要に応じて更新後の items も送る）
         socket.emit('vending_gold_claimed', {
             claimed: unclaimed,
             newGold: p.gold,
             unclaimed_gold: 0,
-            items: activeItems // 🌟 クライアント側で棚の表示を即座に更新できるようにするため
+            items: activeItems
         });
 
-        // 画面の表示を更新するための通知
         socket.emit('globalNotification', { message: `💰 ${unclaimed.toLocaleString()} コインを受け取りました！(売り切れ品を片付けました)`, color: "#2ecc71" });
         console.log(`[Vending] ${p.name} が ${unclaimed} コインを回収しました。`);
 
@@ -5148,16 +3963,14 @@ socket.on('claim_vending_gold', async () => {
 // ============================================================
 // :::CLOSE_VENDING::: 🛑 露店閉鎖・管理リスト削除・DB削除・閉店通知 (堅牢版)
 // ============================================================
-socket.on('close_vending', async () => { // 🌟 async を追加
+socket.on('close_vending', async () => {
     const p = players[socket.id];
     if (!p) return;
 
-    // 1. サーバー側のプレイヤー状態を「非開店」に更新
     p.is_vending = false;
     p.vending_items = [];
     p.vending_title = "";
 
-    // 2. active_venders リストから socket.id または dbId が一致するものを全削除
     if (active_venders[socket.id]) {
         delete active_venders[socket.id];
     }
@@ -5173,7 +3986,6 @@ socket.on('close_vending', async () => { // 🌟 async を追加
         }
     }
 
-    // 🌟 【追加】データベース（vending_shops）からも露店データを完全に削除する
     if (p.dbId && typeof pool !== 'undefined') {
         try {
             await pool.query(`DELETE FROM vending_shops WHERE user_id = ?`, [p.dbId]);
@@ -5183,7 +3995,6 @@ socket.on('close_vending', async () => { // 🌟 async を追加
         }
     }
 
-    // 3. 同じチャンネルの全員に「看板を消して」と通知
     io.to(`channel_${p.channel}`).emit('vending_closed', {
         id: socket.id,
         dbId: p.dbId,
@@ -5202,13 +4013,11 @@ socket.on('update_vending_items', async (data) => {
 
     const updatedItems = data.items || [];
     
-    // メモリ側のデータを最新に更新
     p.vending_items = updatedItems;
     if (active_venders[socket.id]) {
         active_venders[socket.id].items = updatedItems;
     }
 
-    // データベース（vending_shops）を更新
     if (p.dbId && typeof pool !== 'undefined') {
         try {
             await pool.query(
@@ -5221,7 +4030,6 @@ socket.on('update_vending_items', async (data) => {
         }
     }
 
-    // 🌟 【超重要】メモリだけでなく、グローバル管理やプレイヤーデータからも厳密に既存座標を探す
     let shopX = p.x;
     let shopY = p.y;
 
@@ -5229,25 +4037,19 @@ socket.on('update_vending_items', async (data) => {
         shopX = active_venders[socket.id].x;
         shopY = active_venders[socket.id].y;
     } else if (p.vending_x !== undefined) {
-        // もしプレイヤーデータに保持させている場合
         shopX = p.vending_x;
         shopY = p.vending_y;
     } else {
-        // 🚨 ログイン直後などで見つからない場合、データベースから直接最新の座標を引くか、
-        // あるいは現在メモリ上にある他プレイヤー向け同期データから自分のdbIdのものを探す
         const found = Object.values(active_venders).find(s => s.dbId === p.dbId);
         if (found) {
             shopX = found.x;
             shopY = found.y;
-            // ついでに active_venders[socket.id] も修復しておく
             active_venders[socket.id] = found;
         }
     }
 
-    // 🌟 サーバー側のメモリ（active_venders）から現在の isEditing 状態を安全に取得
     const currentIsEditing = active_venders[socket.id] ? !!active_venders[socket.id].isEditing : false;
 
-    // 周囲に同期
     io.to(`channel_${p.channel}`).emit('vending_opened', {
         id: p.dbId || socket.id,
         dbId: p.dbId,
@@ -5258,11 +4060,9 @@ socket.on('update_vending_items', async (data) => {
         mode: p.vending_mode || 'monster',
         vending_mode: p.vending_mode || 'monster',
         items: updatedItems,
-        x: shopX, // 👈 確実に死守したX座標
-        y: shopY,  // 👈 確実に死守したY座標
-        unclaimed_gold: active_venders[socket.id]?.unclaimed_gold || p.unclaimed_gold || 0, // 💰 未受取金
-        
-        // 🌟 【超重要】アイテムを更新して再同期するときも、現在の編集状態（赤丸）を絶対に途切れさせない！
+        x: shopX,
+        y: shopY,
+        unclaimed_gold: active_venders[socket.id]?.unclaimed_gold || p.unclaimed_gold || 0,
         isEditing: currentIsEditing
     });
 });
@@ -5276,7 +4076,6 @@ const offlineVendingShops = [];
 socket.on('open_offline_vending', (data) => {
     const p = players[socket.id];
     
-    // 🛑 デバッグログ 1: イベント受信時の基本情報
     console.log("--------------------------------------------------育");
     console.log("[DEBUG 1: 受信データ]", {
         socketId: socket.id,
@@ -5297,7 +4096,6 @@ socket.on('open_offline_vending', (data) => {
     let existingShop = offlineVendingShops.find(shop => shop.owner_id === ownerUniqueId);
     const shopMode = data.mode || data.vending_mode || 'monster';
     
-    // 🛑 デバッグログ 2: 既存店舗の検索結果
     console.log("[DEBUG 2: 既存店舗検索]", {
         ownerUniqueId: ownerUniqueId,
         shopAlreadyExists: !!existingShop,
@@ -5305,12 +4103,11 @@ socket.on('open_offline_vending', (data) => {
     });
 
     if (existingShop) {
-        // 🛑 デバッグログ 3: 上書き前の確認
         console.log("[DEBUG 3: 既存店舗の更新処理]", {
             action: "タイトルや商品は更新しますが、座標(x,y)は固定を維持します",
             oldX: existingShop.x,
             oldY: existingShop.y,
-            ignoredNewX: data.x, // 上書きせずに無視するはずの座標
+            ignoredNewX: data.x,
             ignoredNewY: data.y
         });
 
@@ -5319,11 +4116,9 @@ socket.on('open_offline_vending', (data) => {
         existingShop.mode = shopMode;
         existingShop.socket_id = socket.id;
 
-        // 💡 万が一ここで座標が書き換わっていないか確認するため、あえて既存の x, y を死守するログ
         console.log("[DEBUG 3-完了] 保持中の固定座標:", { x: existingShop.x, y: existingShop.y });
 
     } else {
-        // 🛑 デバッグログ 4: 新規作成
         console.log("[DEBUG 4: 新規店舗の登録]", {
             registerX: data.x || 0,
             registerY: data.y || 0
@@ -5342,13 +4137,11 @@ socket.on('open_offline_vending', (data) => {
         });
     }
 
-    // 🛑 デバッグログ 5: 現在の全店舗リストの座標一覧を出力
     console.log("[DEBUG 5: 現在管理されている全無人店舗の座標リスト]", 
         offlineVendingShops.map(s => ({ id: s.owner_id, name: s.owner_name, x: s.x, y: s.y }))
     );
     console.log("----------------------------------------------------");
 
-    // マップにいる全員に最新の露店一覧をブロードキャスト送信
     io.emit('sync_offline_vending_shops', offlineVendingShops);
 });
 
@@ -5360,10 +4153,8 @@ socket.on('get_vending_sales_log', async () => {
         return;
     }
 
-    // 1. まずオブジェクト内からIDを探す
     let userDbId = Number(player.db_id || player.user_id || player.id);
 
-    // 2. もし数値のIDが見つからず、名前（player.name）がある場合はデータベースから直接IDを調べる
     if ((!userDbId || isNaN(userDbId)) && player.name) {
         try {
             const [userRows] = await pool.query("SELECT id FROM users WHERE username = ?", [player.name]);
@@ -5403,18 +4194,14 @@ socket.on('request_latest_shop_data', async (data) => {
         const shopId = data.shopId || data.ownerId;
         if (!shopId) return;
 
-        // データベースから該当する露店の最新データを取得
-        // ※ テーブル名やカラム名はお使いの環境（vending_shops, user_id, items 等）に合わせて調整してください
         const [rows] = await pool.query(
             "SELECT items FROM vending_shops WHERE id = ? OR user_id = ?", 
             [shopId, shopId]
         );
 
         if (rows.length > 0 && rows[0].items) {
-            // データベースのJSONデータをパース（文字列であればパースする）
             let latestItems = typeof rows[0].items === 'string' ? JSON.parse(rows[0].items) : rows[0].items;
 
-            // クライアントへ最新のアイテム配列を返信する
             socket.emit('vending_latest_data_res', {
                 shopId: shopId,
                 ownerId: shopId,
@@ -5448,20 +4235,11 @@ function emitVendingOwnerEntered(io, ownerId, extra = {}) {
 // 🚨 【ガチガチ・デバッグチェッカー】データの汚染・消滅を完全特定する
 // ============================================================
 function debugInspectVendingData(contextLabel, targetObj) {
-    //console.log(`\n========================================`);
-    //console.log(`🔍 [DEBUG TRACE] 評価ポイント: ${contextLabel}`);
-    //console.log(`========================================`);
-
     if (!targetObj) {
         console.error(`❌ [ERROR] 対象オブジェクトが null または undefined です！`);
         return;
     }
 
-    // オブジェクトが持つすべてのキーと値を詳細に出力
-    //console.log(`🔑 保持しているキー一覧:`, Object.keys(targetObj));
-    //console.log(`📦 生データ (JSON):`, JSON.stringify(targetObj, null, 2));
-
-    // 個別の重要プロパティの生存確認と型の検査
     const checks = {
         'is_vending': targetObj.is_vending,
         'mode': targetObj.mode,
@@ -5475,29 +4253,20 @@ function debugInspectVendingData(contextLabel, targetObj) {
     for (const [key, val] of Object.entries(checks)) {
         const isUndef = (val === undefined);
         if (isUndef) hasUndefined = true;
-        //console.log(`  - ${key}: ${val} (${isUndef ? '❌ UNDEFINED!' : typeof val})`);
     }
 
     if (hasUndefined) {
-        //console.warn(`⚠️ [WARNING] 上記の通り、${contextLabel} の時点で一部のプロパティが undefined になっています！`);
-        // スタックトレースを出力して「どこから呼ばれたデータか」を強制的に特定する
-        //console.trace(`📍 [STACK TRACE] このデータが作られた/渡された経路:`);
-    } else {
-        //console.log(`✅ [OK] ${contextLabel} のデータ構造は完全です。`);
+        // 必要に応じてログ出力
     }
-    //console.log(`========================================\n`);
 }
 
 // 🛒 露店を閉じる（削除する）ときのサーバー側処理
 async function closeVendingShop(userId, socketId) {
-    // 1. メモリ上の active_venders から削除
     delete active_venders[userId];
-    // socket.id をキーにしている場合の保険
     if (socketId && active_venders[socketId]) {
         delete active_venders[socketId];
     }
 
-    // 2. データベース（vending_shops）からも完全に削除！
     if (userId && typeof pool !== 'undefined') {
         try {
             await pool.query(`DELETE FROM vending_shops WHERE user_id = ?`, [userId]);
@@ -5518,10 +4287,8 @@ async function restoreVendingShops() {
             let parsedItems = [];
             try {
                 let rawItems = shop.items;
-                // 文字列の場合はパースを試みる（二重パース対策も含める）
                 if (typeof rawItems === 'string') {
                     parsedItems = JSON.parse(rawItems);
-                    // もしまだ文字列のまま返ってきた場合はもう一度パース
                     if (typeof parsedItems === 'string') {
                         parsedItems = JSON.parse(parsedItems);
                     }
@@ -5533,18 +4300,8 @@ async function restoreVendingShops() {
                 parsedItems = [];
             }
 
-            // 🌟 チャンネルの判定ロジック
-            const ownerName = String(shop.owner_name || "").trim();
-            const shopTitle = String(shop.title || "");
-            
-            let assignedChannel = Number(shop.channel || 1); // まずはDBの値をみる（なければ1）
-            
-            // オーナー名またはタイトルに "SSDD" が含まれている場合は強制的にチャンネル3にする
-            //if (ownerName.toLowerCase() === "ssdd" || shopTitle.includes("SSDD")) {
-            //    assignedChannel = 3;
-            //}
+            let assignedChannel = Number(shop.channel || 1);
 
-            // active_venders に復元登録
             active_venders[shop.user_id] = {
                 dbId: shop.user_id,
                 owner_id: shop.user_id,
@@ -5552,12 +4309,12 @@ async function restoreVendingShops() {
                 vending_title: shop.title,
                 mode: shop.mode,
                 vending_mode: shop.mode,
-                channel: assignedChannel, // 🌟 データベースのチャンネル（またはSSDDなら3）を反映！
+                channel: assignedChannel,
                 map_id: 1,  
                 x: shop.x,
                 y: shop.y,
-                items: parsedItems, // 👈 確実に配列化されたアイテムリストを格納
-                unclaimed_gold: shop.unclaimed_gold || 0 // 💰 未受取売上金をしっかり引き継ぐ！
+                items: parsedItems,
+                unclaimed_gold: shop.unclaimed_gold || 0
             };
         });
         console.log(`✅ [Vending] データベースから ${rows.length}件の無人露店を復元しました！`);
@@ -5577,101 +4334,34 @@ restoreVendingShops();
 socket.on('change_model', async (data) => {
     console.log(`🔍 [DEBUG] change_model received:`, data);
 
-    // 🌟 クライアントから送られてきた modelId を使う
     const modelId = data.modelId;
-    
-    // 🌟 【修正】クライアントが何を言おうと、styleId を強制的に 1 に固定する
     const styleId = data.styleId; 
-    
     const userId = players[socket.id]?.dbId;
 
     if (userId) {
         console.log(`🔍 [DEBUG] Before Update - Memory: model_id=${players[socket.id].model_id}, style_id=${players[socket.id].style_id}`);
 
-        // 🌟 DBを更新 (style_id は常に 1)
         await pool.query(
             'UPDATE player_stats SET model_id = ?, style_id = ? WHERE user_id = ?', 
             [modelId, styleId, userId]
         );
         
-        // 🌟 メモリの値を更新
         players[socket.id].model_id = modelId;
-        players[socket.id].style_id = styleId; // 常に 1
+        players[socket.id].style_id = styleId;
 		players[socket.id].charVar = styleId;
         
         console.log(`🔍 [DEBUG] After Update - Memory: model_id=${players[socket.id].model_id}, style_id=${players[socket.id].style_id}`);
 
-        // 🌟 全員に通知 (Style: 1 を送信)
         io.to(`channel_${players[socket.id].channel}`).emit('model_changed', {
             playerId: socket.id,
             modelId: players[socket.id].model_id,
-            styleId: players[socket.id].style_id, // 常に 1 が届く
+            styleId: players[socket.id].style_id,
 			charVar: players[socket.id].charVar
         });
         
         console.log(`✨ ID: ${userId} のアバターを Model:${modelId} Style:${styleId} に更新しました`);
     } else {
         console.warn(`⚠️ [DEBUG] change_model failed: userId not found for socket ${socket.id}`);
-    }
-});
-
-socket.on('get_account_info', async () => {
-    const username = socket.username;
-    if (!username) return;
-
-    try {
-        const [rows] = await pool.query('SELECT wiki_id, is_linked, is_online FROM users WHERE username = ?', [username]);
-        
-        if (rows.length > 0) {
-            const currentStatus = {
-                wikiId: rows[0].wiki_id,
-                isLinked: !!rows[0].is_linked,
-                isOnline: !!rows[0].is_online
-            };
-
-            // 💡 修正：キャッシュの有無に関わらず、リクエストがあれば必ず最新を送る
-            // キャッシュは「変更があったかどうかの判定」だけに使い、送信は強制実行する
-            const cacheKey = username;
-            
-            // 必要であればキャッシュは更新だけ行う
-            playerStatusCache[cacheKey] = currentStatus;
-            
-            // 💡 ここで return せず、必ず送信する
-            socket.emit('account_info_response', currentStatus);
-			// 2026-8-5停止
-            //console.log(`[通信] ${username} へ最新の連携情報を送信しました`);
-        }
-    } catch (err) {
-        console.error("アカウント情報取得エラー:", err);
-    }
-});
-
-// 2. 追加：右クリック用・ターゲットのWiki情報取得
-// クライアントの foundPlayer.id を受け取って、そのユーザーのWiki情報を返す
-// サーバー側：game_linked_wiki_id で直接検索するように変更
-socket.on('get_target_account_info', async (targetName) => {
-    console.log("【サーバー受診】リクエストが来ました！名前:", targetName);
-    
-    try {
-        const [rows] = await pool.query(
-            'SELECT game_linked_wiki_id, game_linked_wiki_name FROM users WHERE username = ?', 
-            [targetName]
-        );
-        
-        console.log("【DB検索結果】行数:", rows.length);
-        
-        if (rows.length > 0) {
-            console.log("【DBデータ発見】:", rows[0]);
-            socket.emit('target_account_info_response', { 
-                wikiId: rows[0].game_linked_wiki_id,
-                wikiName: rows[0].game_linked_wiki_name
-            });
-        } else {
-            console.log("【DBエラー】その名前のユーザーがいません:", targetName);
-            socket.emit('target_account_info_response', { wikiId: null, wikiName: null });
-        }
-    } catch (err) {
-        console.error("【サーバー致命的エラー】:", err);
     }
 });
 
@@ -5682,13 +4372,11 @@ socket.on('upgrade_stat', (data) => {
     const player = players[socket.id];
     if (!player || player.ap <= 0) return;
 
-    // 1. 安全のためにベース値のプロパティがなければ初期化する
     if (player.baseStr === undefined) player.baseStr = player.str || 4;
     if (player.baseDex === undefined) player.baseDex = player.dex || 4;
     if (player.baseInt === undefined) player.baseInt = player.int || 4;
     if (player.baseLuk === undefined) player.baseLuk = player.luk || 4;
 
-    // 2. 該当するステータスの「ベース値」を +1 し、APを消費する
     if (data.type === 'str') {
         player.ap -= 1;
         player.baseStr += 1;
@@ -5706,10 +4394,9 @@ socket.on('upgrade_stat', (data) => {
         player.baseLuk += 1;
         console.log(`[成長] ${player.name}: baseLuk -> ${player.baseLuk}`);
     } else {
-        return; // 無効なタイプなら何もしない
+        return;
     }
 
-    // 3. インベントリ内の装備ボーナスを再集計して、トータルの値を正しく更新する
     let totalWeaponAtk = 0;
     let totalStr = 0;
     let totalDex = 0;
@@ -5733,7 +4420,6 @@ socket.on('upgrade_stat', (data) => {
     player.int = player.baseInt + totalInt;
     player.luk = player.baseLuk + totalLuk;
 
-    // 4. クライアントへ最新のステータスと内訳を一斉送信
     socket.emit('player_status_update', {
         atk: player.atk, 
         baseAtk: player.baseAtk || 13, 
@@ -5751,83 +4437,14 @@ socket.on('upgrade_stat', (data) => {
         baseLuk: player.baseLuk, 
         bonusLuk: totalLuk,
         maxHp: player.maxHp,
-        ap: player.ap // 残りAPも更新して送る
-    });
-});
-		
-		/*
-		socket.on('update_model_id', async (data) => {
-    const { model_id } = data;
-    
-    // 【デバッグ1】イベントの受信確認と誰からのリクエストかを表示
-    console.log("🔥 [DEBUG:UPDATE_MODEL] 受信イベント:", { 
-        socketId: socket.id, 
-        receivedModelId: model_id 
-    });
-    
-    // 【デバッグ2】プレイヤーリストの検索状況を表示
-    const playerExists = !!players[socket.id];
-    console.log("🔍 [DEBUG:UPDATE_MODEL] プレイヤーリスト検索:", { 
-        playerExists: playerExists,
-        playersCount: Object.keys(players).length 
-    });
-
-    // プレイヤーIDの取得
-    const userId = playerExists ? players[socket.id].dbId : null;
-
-    if (!userId) {
-        console.error("❌ [DEBUG:UPDATE_MODEL] エラー: playersリスト内にこのSocketIDが見つかりません。保存を中止します。");
-        return;
-    }
-
-    try {
-        // DBの model_id を更新
-        console.log(`📝 [DEBUG:UPDATE_MODEL] SQL実行中... UserID: ${userId} -> ModelID: ${model_id}`);
-        await pool.query('UPDATE player_stats SET model_id = ? WHERE user_id = ?', [model_id, userId]);
-        
-        // サーバー内のメモリ（players）も更新しておく
-        players[socket.id].model_id = model_id;
-        console.log("✅ [DEBUG:UPDATE_MODEL] メモリの更新完了");
-
-        // 成功通知をクライアントへ返す
-        console.log("📡 [DEBUG:UPDATE_MODEL] クライアントへ success 通知を送信します");
-        socket.emit('update_model_success', { model_id: model_id });
-        
-    } catch (err) {
-        console.error("🚨 [DEBUG:UPDATE_MODEL] DB更新エラー:", err);
-    }
-});
-		*/
-		
-// サーバー側：クライアントからの「状態を再読み込みして」というお願いを受け取る
-socket.on('request_online_refresh', (data) => {
-    console.log("オンライン状態の更新リクエストを受信しました:", data.userId);
-
-    // データベースから該当ユーザーの最新情報を取得するクエリ
-    const query = "SELECT wiki_id, is_linked, is_online FROM users WHERE id = ?";
-    db.query(query, [data.userId], (err, rows) => {
-        if (err) {
-            console.error("DBエラー:", err);
-            return;
-        }
-
-        if (rows.length > 0) {
-            // クライアントへ最新のステータス情報を送り返す
-            socket.emit('account_info_response', { 
-                wikiId: rows[0].wiki_id,
-                isLinked: !!rows[0].is_linked,
-                isOnline: !!rows[0].is_online  // DBの最新の is_online (0か1) を送信！
-            });
-            console.log("最新のオンライン状態をクライアントに返信しました:", rows[0].is_online);
-        }
+        ap: player.ap
     });
 });
 
 socket.on('request_respawn', () => {
     const p = players[socket.id];
     if (p && p.hp <= 0) {
-        p.hp = p.maxHp || 100; // ここでHPを回復
-        // 必要に応じて復活地点へ移動させる処理をここへ書く
+        p.hp = p.maxHp || 100;
         if (typeof sendState === 'function') sendState();
     }
 });
@@ -5858,7 +4475,6 @@ socket.on('enhance_equip', async (payload) => {
         const parsedUserId = Number(rawUserId);
         const hasValidUserId = rawUserId !== null && rawUserId !== undefined && rawUserId !== '' && Number.isFinite(parsedUserId);
 
-        // 1. 強化書（2000001 / 2100001 / 2000002 / 2100002）の user_inventory.quantity を更新または削除
         const nextQty = Number(remainingScrollCount ?? 0);
         let scrollSqlHandled = false;
 
@@ -5895,7 +4511,6 @@ socket.on('enhance_equip', async (payload) => {
             }
         }
 
-        // slot_index や db_id がずれていた場合のフォールバック（該当ユーザーの強化書行を更新または削除）
         if (!scrollSqlHandled && hasValidUserId) {
             const placeholders = targetScrollIds.map(() => '?').join(', ');
             if (nextQty > 0) {
@@ -5911,8 +4526,6 @@ socket.on('enhance_equip', async (payload) => {
             }
         }
 
-        // 2. 対象装備の equipment_instances.id を特定
-        // ※ updatedItem は消滅時 null になるため、payload.equipmentId / payload.instanceId / player.inventory も参照する
         let equipInstanceId =
             (updatedItem && (updatedItem.equipment_id || updatedItem.equipmentId)) ||
             payload.equipmentId ||
@@ -5941,7 +4554,6 @@ socket.on('enhance_equip', async (payload) => {
             return t.includes('sword') || t.includes('weapon');
         };
 
-        // サーバー側メモリ（player.inventory）から対象スロット・対象部位の equipment_id を探す
         if (!equipInstanceId && player && Array.isArray(player.inventory)) {
             const memEquip = player.inventory.find((it, idx) => {
                 if (!it || typeof it !== 'object') return false;
@@ -5954,7 +4566,6 @@ socket.on('enhance_equip', async (payload) => {
             }
         }
 
-        // 未取得なら user_inventory.id（db_id）または instanceId から equipment_id を逆引き
         if (!equipInstanceId) {
             const candidateInvId = (updatedItem && updatedItem.db_id) || payload.instanceId || null;
             if (candidateInvId && Number.isFinite(Number(candidateInvId))) {
@@ -5968,7 +4579,6 @@ socket.on('enhance_equip', async (payload) => {
             }
         }
 
-        // hasValidUserId かつ targetSlotIdx が有効な場合のみ user_id で逆引き（NaN 防止）
         if (!equipInstanceId && hasValidUserId && targetSlotIdx !== null && Number.isFinite(targetSlotIdx)) {
             const [rows] = await pool.query(
                 'SELECT equipment_id FROM user_inventory WHERE user_id = ? AND slot_index = ? AND equipment_id IS NOT NULL LIMIT 1',
@@ -6053,7 +4663,6 @@ socket.on('enhance_equip', async (payload) => {
             console.warn('[enhance_equip] equipInstanceId を特定できませんでした:', { payload, equipInstanceId });
         }
 
-        // 3. サーバー側メモリ上のプレイヤーインベントリも最新化
         if (player && Array.isArray(player.inventory)) {
             player.inventory.forEach((item, idx) => {
                 if (!item) return;
@@ -6114,7 +4723,6 @@ socket.on('equipItem', async (data) => {
         const item = player.inventory[slotIndex];
         if (!item) return;
 
-        // 🛡️ 安全装置：過去のアイテムに isEquipped が無ければ補正する
         if (item.isEquipped === undefined) {
             item.isEquipped = false;
         }
@@ -6209,22 +4817,18 @@ socket.on('equipItem', async (data) => {
             return;
         }
 
-        // 🌟 これから「装備しようとする」場合（現在 false / 0 で、これから true にしようとする時）
         const willEquip = !Boolean(item.isEquipped);
 
         if (willEquip) {
-            // 同じタイプ（例: 'sword' 同士、'ring' 同士、'avatar' 同士）のアイテムがすでに装備されていたら強制的に外す
             for (const [idx, invItem] of player.inventory.entries()) {
                 if (invItem && invItem.isEquipped && idx !== slotIndex) {
                     const invInfo = getEquipCategory(invItem);
                     const invCategory = invInfo.category;
 
-                    // 同じ種類（タイプ）の装備品を見つけたら外す
                     if (invCategory === normalizedCategory) {
                         invItem.isEquipped = false;
                         console.log(`[Equip Swap] 既に装備中の同種アイテム（スロット ${idx}: ${invItem.name}）を外しました。`);
 
-                        // 🌟 外された古い装備のデータベース側も 0 に更新する
                         if (invItem.db_id) {
                             await pool.query(
                                 'UPDATE user_inventory SET is_equipped = 0 WHERE id = ?',
@@ -6237,10 +4841,8 @@ socket.on('equipItem', async (data) => {
             }
         }
 
-        // 🌟 フラグを反転させる（装備する ⇄ 外す）
         item.isEquipped = willEquip;
 
-        // 指輪状態の反映・解除（クライアント側の名札装飾判定と同期）
         if (isRingItem) {
             const ringKey = willEquip ? (resolveRingKey(item) || 'ring') : null;
             player.equippedRing = ringKey;
@@ -6254,7 +4856,6 @@ socket.on('equipItem', async (data) => {
             }
         }
 
-        // アバター状態の反映・解除
         if (isAvatarItem) {
             if (willEquip) {
                 const avatarKey = item.avatar_key || item.avatarKey || item.type || item.name || null;
@@ -6275,9 +4876,6 @@ socket.on('equipItem', async (data) => {
 
         console.log(`[Equip] ${player.name} がスロット ${slotIndex} の ${item.name} の装備状態を ${item.isEquipped} に変更しました。`);
 
-        // ==========================================
-        // 📊 ステータス（基礎値）のベース取得
-        // ==========================================
         let baseAtk = 13;
         try {
             const [atkRows] = await pool.query('SELECT atk FROM player_atk_table WHERE level = ?', [player.level]);
@@ -6288,10 +4886,8 @@ socket.on('equipItem', async (data) => {
             console.error('❌ 装備変更時の基礎ATK取得エラー:', dbErr);
         }
 
-        // 🌟 プレイヤーオブジェクトのベース攻撃力を更新して保持
         player.baseAtk = baseAtk;
 
-        // 🌟 インベントリ内で現在「装備中」のアイテムから、すべてのステータスボーナスを合計する
         let totalWeaponAtk = 0;
         let totalStr = 0;
         let totalDex = 0;
@@ -6317,8 +4913,6 @@ socket.on('equipItem', async (data) => {
             }
         });
 
-        // 💡 基礎HP・MPのベース値
-        // 🌟 修正：もし player.baseMaxHp が未定義なら、DBから直接ユーザーの max_hp を取得して復旧する
         if (player.baseMaxHp === undefined) {
             try {
                 const [statRows] = await pool.query('SELECT max_hp FROM player_stats WHERE user_id = ?', [player.dbId]);
@@ -6326,7 +4920,7 @@ socket.on('equipItem', async (data) => {
                     player.baseMaxHp = Number(statRows[0].max_hp) || 111;
                     console.log(`⚠️ [DB Recovery] player.baseMaxHp が消失していたため、DBから再取得しました: ${player.baseMaxHp}`);
                 } else {
-                    player.baseMaxHp = 111; // 万が一見つからない場合の最終フォールバック
+                    player.baseMaxHp = 111;
                 }
             } catch (dbErr) {
                 console.error('❌ 装備変更時のベースHP再取得エラー:', dbErr);
@@ -6336,15 +4930,11 @@ socket.on('equipItem', async (data) => {
         const baseMaxHp = player.baseMaxHp;
         const baseMaxMp = player.baseMaxMp || 50;
 
-        // ==========================================
-        // 🐛 デバッグログ：装備着脱時の値チェック（値が確定したあとに表示）
-        // ==========================================
         console.log(`--- [DEBUG EQUIP] アイテム名: ${item.name}, 装着状態: ${item.isEquipped} ---`);
         console.log(`算出された装備ボーナス HP (totalMaxHp): ${totalMaxHp}`);
         console.log(`ログイン時のベース HP (player.baseMaxHp): ${player.baseMaxHp}`);
         console.log(`計算される最終最大 HP (baseMaxHp + totalMaxHp): ${baseMaxHp + totalMaxHp}`);
 
-        // 3. プレイヤーの最終ステータスを計算
         const baseStr = player.baseStr || 4;
         const baseDex = player.baseDex || 4;
         const baseLuk = player.baseLuk || 4;
@@ -6355,18 +4945,15 @@ socket.on('equipItem', async (data) => {
         player.dex = baseDex + totalDex;
         player.luk = baseLuk + totalLuk;
 
-        // 🌟 HPとMPの最終値を算出してプレイヤーオブジェクトに格納
         player.maxHp = baseMaxHp + totalMaxHp;
         player.maxMp = baseMaxMp + totalMaxMp;
 
-        // 現在HPが新しい最大HPを超えていたら補正する
         if (player.hp > player.maxHp) {
             player.hp = player.maxHp;
         }
 
         console.log(`[Stats Updated] 最終ATK: ${player.atk}, 最大HP: ${player.maxHp} (STR: ${player.str}, DEX: ${player.dex}, LUK: ${player.luk})`);
 
-        // 🌟 対象アイテム自体のデータベースの装備状態を更新する
         if (item.db_id) {
             await pool.query(
                 'UPDATE user_inventory SET is_equipped = ? WHERE id = ?',
@@ -6375,10 +4962,8 @@ socket.on('equipItem', async (data) => {
             console.log(`[DB Sync] スロット ${slotIndex} (DB行ID: ${item.db_id}) の装備状態を ${item.isEquipped ? 1 : 0} に更新しました。`);
         }
 
-        // 🔄 クライアントへ最新のインベントリとステータスを送信
         socket.emit('inventory_update', player.inventory);
 
-        // クライアント側へ合計値と内訳を一斉送信
         socket.emit('player_status_update', {
             atk: player.atk, baseAtk: baseAtk, weaponAtk: totalWeaponAtk,
             str: player.str, baseStr: baseStr, bonusStr: totalStr,
@@ -6391,7 +4976,6 @@ socket.on('equipItem', async (data) => {
             equipped: player.equipped || null
         });
 
-        // 🌟 チャンネルを問わず他ユーザー視点にも装備変更を反映させる
         const equippedOnly = player.inventory.filter(inv => inv && (inv.isEquipped === true || inv.is_equipped === 1));
         const otherUpdatePayload = {
             playerId: player.id || socket.id,
@@ -6420,10 +5004,8 @@ socket.on('remove_active_item', (data) => {
 
     let removedItemName = "";
 
-    // 💡 名前（name）が送られてきた場合は同名のものをすべて削除、indexの場合はsplice
     if (data.name) {
         removedItemName = (data.name || "").toLowerCase();
-        // 重複している同名アイテムも含めてすべてスッキリ削除
         player.activeItems = player.activeItems.filter(item => (item.name || "").toLowerCase() !== removedItemName);
     } else if (typeof data.index === 'number') {
         const removed = player.activeItems.splice(data.index, 1)[0];
@@ -6433,7 +5015,6 @@ socket.on('remove_active_item', (data) => {
     }
 
     if (removedItemName) {
-        // 🛡️ 1. clear（ゴッドモード）が解除された場合
         if (removedItemName === 'clear') {
             player.isInvincible = !player.isInvincible;
             const status = player.isInvincible ? "ON" : "OFF";
@@ -6443,17 +5024,15 @@ socket.on('remove_active_item', (data) => {
             socket.emit('player_update_godmode', { isInvincible: player.isInvincible });
         }
 
-        // 🚀⚡ 2. speed（スピード＆ジャンプアップ系）が解除された場合、両方を元に戻す
         if (removedItemName === 'speed') {
-            const defaultSpeed = 5.0;   // お使いのデフォルト速度
-            const defaultJump = 15.0;   // お使いのデフォルトジャンプ力
+            const defaultSpeed = 5.0;
+            const defaultJump = 15.0;
 
             player.speed = defaultSpeed;
             player.jumpPower = defaultJump;
 
             console.log(`🚀 スピードとジャンプルの効果が解除されました！`);
 
-            // それぞれクライアントへ通知
             socket.emit('update_player_speed', { speed: defaultSpeed });
             socket.emit('update_player_jump', { jumpPower: defaultJump });
 
@@ -6462,7 +5041,6 @@ socket.on('remove_active_item', (data) => {
             }
         }
 
-        // 最後にプレイヤーの最新アクティブアイテム一覧をクライアントへ同期
         socket.emit('active_items_update', player.activeItems);
     }
 });
@@ -6476,7 +5054,6 @@ socket.on('sendGroupInvite', (data) => {
     const targetId = (data && data.targetId) ? String(data.targetId) : '';
     if (!targetId) return;
 
-    // 相手がすでにグループを作成している場合は弾く
     if (createdGroupPlayers.has(targetId)) {
         socket.emit('groupInviteError', {
             targetId: targetId,
@@ -6494,9 +5071,8 @@ socket.on('sendGroupInvite', (data) => {
                 ? data.model_id
                 : ((senderPlayer && senderPlayer.model_id) ?? ''));
 
-    // 相手に「グループ招待が来たよ」というイベント（receiveGroupInvite）を転送する
     io.to(targetId).emit('receiveGroupInvite', {
-        senderId: socket.id, // 招待を送った人のIDを添えてあげる
+        senderId: socket.id,
         senderName: data && data.senderName ? data.senderName : ((senderPlayer && senderPlayer.name) || '誰か'),
         senderLevel: senderLevel,
         senderModelId: senderModelId
@@ -6507,7 +5083,6 @@ socket.on('groupCreated', (data) => {
     const leaderId = (data && data.leaderId) ? String(data.leaderId) : '';
     const socketId = socket.id ? String(socket.id) : '';
 
-    // プレイヤーIDとソケットIDの両方を記録しておくと、どちらで照合しても取りこぼしにくくなります
     if (leaderId) {
         createdGroupPlayers.add(leaderId);
     }
@@ -6543,23 +5118,6 @@ socket.on('groupLeft', (data) => {
     });
 });
 
-// 🔄 交換申し込みをクライアントから受け取ったとき
-/*
-socket.on('sendTradeRequest', (data) => {
-    if (data.targetId) {
-        // 🌟 サーバー側が保持している送信者（自分）のデータを安全に引く
-        const senderPlayer = players[socket.id];
-
-        io.to(data.targetId).emit('receiveTradeRequest', {
-            senderId: socket.id,
-            senderName: senderPlayer ? senderPlayer.name : (data.senderName || "プレイヤー"),
-            model_id: senderPlayer ? senderPlayer.model_id : (data.model_id || 0), // サーバー側を優先、なければデータから
-            charVar: senderPlayer ? senderPlayer.charVar : (data.charVar || 1)     // サーバー側を優先、なければデータから
-        });
-    }
-});
-*/
-
 // ⭕ グループ招待受諾の返信を処理する場合
 socket.on('acceptGroupInvite', (data) => {
     if (data && data.targetId) {
@@ -6576,27 +5134,9 @@ socket.on('acceptGroupInvite', (data) => {
 // ❌ グループ招待拒否の返信を処理する場合
 socket.on('rejectGroupInvite', (data) => {
     if (data.targetId) {
-        io.to(data.targetId).emit('groupInviteRejected', {
-            // 必要に応じて拒否されたことを通知
-        });
+        io.to(data.targetId).emit('groupInviteRejected', {});
     }
 });
-
-// 交換受諾の返信を転送
-/*
-socket.on('acceptTradeRequest', (data) => {
-    if (data.targetId) {
-        const acceptingPlayer = players[socket.id]; // 承諾した人（自分）のデータ
-        
-        // 招待した側（targetId）へ、承諾した人のデータを送る
-        io.to(data.targetId).emit('tradeRequestAccepted', {
-            name: acceptingPlayer ? acceptingPlayer.name : "相手",
-            model_id: acceptingPlayer ? acceptingPlayer.model_id : 0,
-            charVar: acceptingPlayer ? acceptingPlayer.charVar : 1
-        });
-    }
-});
-*/
 
 // 交換拒否の返信を転送
 socket.on('rejectTradeRequest', (data) => {
@@ -6605,39 +5145,15 @@ socket.on('rejectTradeRequest', (data) => {
     }
 });
 
-// プレイヤーがトレード枠を更新したとき
-/*
-socket.on('updateTradeOffer', (data) => {
-    // 相手のソケットIDや、同じトレードルームにいる相手を探して送信する
-    // ※ 現在のルーム管理の仕組みに合わせて書き換えてください
-    const partnerSocketId = getTradePartnerSocketId(socket.id); // 例: 相手のIDを取得する関数
-    
-    if (partnerSocketId) {
-        // 相手にだけ「syncOpponentTrade」というイベントでデータを飛ばす
-        io.to(partnerSocketId).emit('syncOpponentTrade', {
-            tradeSlots: data.tradeSlots
-        });
-        console.log(`[Server] トレード枠の更新を相手 (${partnerSocketId}) に送信しました`);
-    }
-});
-*/
-
-// サーバー側のイメージ
 socket.on('request_idle_heal', () => {
-    // 🌟 例1: playersオブジェクトから socket.id で取得する場合
     const player = players[socket.id]; 
-    
-    // 🌟 例2: もし socket に直接プレイヤーが紐づいているならこちらの場合もあります
-    // const player = socket.player;
-
-    if (!player) return; // プレイヤーが見つからなければ何もしない
+    if (!player) return;
 
     player.hp += 1;
     if (player.hp > player.maxHp) {
         player.hp = player.maxHp;
     }
     
-    // クライアントへ送信
     socket.emit('player_healed', {
         hp: player.hp,
         healAmount: 1
@@ -6648,9 +5164,6 @@ socket.on('request_idle_heal', () => {
 // 🤝 フレンドシステム関連の Socket.io イベント
 // ============================================================
 
-// ============================================================
-// 1. フレンド申請を送る処理
-// ============================================================
 socket.on('send_friend_request', async (data) => {
     console.log("==========================================");
     console.log("🔍 [DEBUG] 1. 'send_friend_request' 受信 (socket.id:", socket.id, ")");
@@ -6686,7 +5199,6 @@ socket.on('send_friend_request', async (data) => {
             return;
         }
 
-        // 宛先ユーザー検索
         const [targetRows] = await pool.query('SELECT id, username FROM users WHERE username = ?', [targetUsername]);
         console.log(`🔍 [DEBUG] ユーザー検索結果:`, targetRows);
 
@@ -6698,7 +5210,6 @@ socket.on('send_friend_request', async (data) => {
         const receiverId = targetRows[0].id;
         console.log(`🔍 [DEBUG] 宛先 receiverId: ${receiverId}`);
 
-        // 既存関係チェック
         const [existing] = await pool.query(
             `SELECT * FROM friendships 
              WHERE (sender_id = ? AND receiver_id = ?) 
@@ -6726,7 +5237,6 @@ socket.on('send_friend_request', async (data) => {
 
         socket.emit('friend_response', { success: true, message: `${targetUsername} さんにフレンド申請を送りました！` });
 
-        // 宛先のオンライン判定と通知送信
         const receiverSocketId = activeLogins[receiverId];
         console.log(`🔍 [DEBUG] activeLogins 確認 -> receiverId(${receiverId}) の socketId:`, receiverSocketId);
 
@@ -6747,10 +5257,6 @@ socket.on('send_friend_request', async (data) => {
     }
 });
 
-
-// ============================================================
-// 1. フレンド申請を「承認」する処理
-// ============================================================
 socket.on('accept_friend_request', async (data) => {
     try {
         const receiverPlayer = players[socket.id];
@@ -6760,16 +5266,15 @@ socket.on('accept_friend_request', async (data) => {
             return;
         }
 
-        const userId = receiverPlayer.dbId; // 承認する側（自分）のDB ID
-        const currentUsername = receiverPlayer.name; // 自分の名前
-        const senderId = data.senderId; // 申請を送ってきた人のDB ID
+        const userId = receiverPlayer.dbId;
+        const currentUsername = receiverPlayer.name;
+        const senderId = data.senderId;
 
         if (!userId) {
             socket.emit('friend_response', { success: false, message: 'ユーザー情報が不完全です。' });
             return;
         }
 
-        // 自分宛ての 'pending' な申請が存在するか確認
         const [rows] = await pool.query(
             'SELECT * FROM friendships WHERE sender_id = ? AND receiver_id = ? AND status = ?',
             [senderId, userId, 'pending']
@@ -6780,7 +5285,6 @@ socket.on('accept_friend_request', async (data) => {
             return;
         }
 
-        // ステータスを 'accepted' に更新
         await pool.query(
             'UPDATE friendships SET status = ? WHERE sender_id = ? AND receiver_id = ?',
             ['accepted', senderId, userId]
@@ -6789,17 +5293,15 @@ socket.on('accept_friend_request', async (data) => {
         socket.emit('friend_response', { success: true, message: 'フレンド申請を承認しました！' });
         console.log(`✨ フレンド承認成功: user(${userId}) と sender(${senderId}) がフレンドになりました`);
 
-        // 🌟 自分のフレンドリストを強制リフレッシュ
         socket.emit('refresh_friend_list');
 
-        // 申請者側もオンラインなら、リアルタイムでフレンド成立を通知・更新させる
         const senderSocketId = activeLogins[senderId];
         if (senderSocketId) {
             io.to(senderSocketId).emit('friend_request_accepted', {
                 friendId: userId,
                 friendUsername: currentUsername
             });
-            io.to(senderSocketId).emit('refresh_friend_list'); // 相手のリストも更新させる
+            io.to(senderSocketId).emit('refresh_friend_list');
             console.log(`🚀 申請者 (${senderSocketId}) へフレンド成立通知とリスト更新を送信しました！`);
         }
 
@@ -6809,9 +5311,6 @@ socket.on('accept_friend_request', async (data) => {
     }
 });
 
-// ============================================================
-// 2. フレンド申請を「拒否」する処理
-// ============================================================
 socket.on('reject_friend_request', async (data) => {
     try {
         const receiverPlayer = players[socket.id];
@@ -6820,7 +5319,6 @@ socket.on('reject_friend_request', async (data) => {
         const receiverId = receiverPlayer.dbId;
         const senderId = data.senderId;
 
-        // データベース上の 'pending' レコードを削除する
         await pool.query(
             `DELETE FROM friendships 
              WHERE sender_id = ? AND receiver_id = ? AND status = 'pending'`,
@@ -6830,10 +5328,8 @@ socket.on('reject_friend_request', async (data) => {
         socket.emit('friend_response', { success: true, message: 'フレンド申請を拒否しました。' });
         console.log(`🗑️ フレンド申請が拒否されたため、DBから削除しました (sender: ${senderId} -> receiver: ${receiverId})`);
 
-        // 🌟 自分のフレンドリストをリフレッシュ
         socket.emit('refresh_friend_list');
 
-        // 相手（送信者）もログインしていればリストを更新させる
         const senderSocketId = activeLogins[senderId];
         if (senderSocketId) {
             io.to(senderSocketId).emit('refresh_friend_list');
@@ -6845,9 +5341,6 @@ socket.on('reject_friend_request', async (data) => {
     }
 });
 
-// ============================================================
-// 3. 自分で送った申請を「取消（キャンセル）」する処理 【新設】
-// ============================================================
 socket.on('cancel_friend_request', async (data) => {
     try {
         const senderPlayer = players[socket.id];
@@ -6857,15 +5350,14 @@ socket.on('cancel_friend_request', async (data) => {
             return;
         }
 
-        const senderId = senderPlayer.dbId; // 取消す側（自分 = 送信者）のDB ID
-        const receiverId = data.receiverId; // 申請の宛先だった相手のDB ID
+        const senderId = senderPlayer.dbId;
+        const receiverId = data.receiverId;
 
         if (!senderId || !receiverId) {
             socket.emit('friend_response', { success: false, message: 'ユーザー情報が不完全です。' });
             return;
         }
 
-        // 自分（sender_id）から相手（receiver_id）への 'pending' な申請が存在するか確認＆削除
         const [result] = await pool.query(
             `DELETE FROM friendships 
              WHERE sender_id = ? AND receiver_id = ? AND status = 'pending'`,
@@ -6880,10 +5372,8 @@ socket.on('cancel_friend_request', async (data) => {
         socket.emit('friend_response', { success: true, message: 'フレンド申請を取り消しました。' });
         console.log(`🗑️ 申請取消成功: sender(${senderId}) から receiver(${receiverId}) への申請を削除しました`);
 
-        // 🌟 自分のフレンドリストをリフレッシュ
         socket.emit('refresh_friend_list');
 
-        // 相手（受信予定だった側）もオンラインならリストを更新させる
         const receiverSocketId = activeLogins[receiverId];
         if (receiverSocketId) {
             io.to(receiverSocketId).emit('refresh_friend_list');
@@ -6896,9 +5386,6 @@ socket.on('cancel_friend_request', async (data) => {
     }
 });
 
-// ============================================================
-// 3. フレンド一覧・申請一覧を取得する処理（装備・ステータス完全対応版）
-// ============================================================
 socket.on('get_friend_list', async () => {
     try {
         const player = players[socket.id];
@@ -6907,7 +5394,6 @@ socket.on('get_friend_list', async () => {
 
         if (!userId) return;
 
-        // 1. friendships テーブルからフレンド関係の行を取得
         const [friendRows] = await pool.query(
             `SELECT f.*, 
                     u1.username AS sender_username, 
@@ -6930,7 +5416,6 @@ socket.on('get_friend_list', async () => {
                 const onlineSocketId = activeLogins[otherId];
                 const onlinePlayer = onlineSocketId ? players[onlineSocketId] : null;
 
-                // 2. 相手の users テーブルのデータ（username, fame）を取得
                 let dbUser = {};
                 try {
                     const [userRows] = await pool.query(
@@ -6944,7 +5429,6 @@ socket.on('get_friend_list', async () => {
                     console.warn(`⚠️ ユーザーID ${otherId} の users 情報取得失敗:`, e.message);
                 }
 
-                // 3. 相手の player_stats テーブルのデータ（level, model_idなど）を取得
                 let dbStats = {};
                 try {
                     const [statsRows] = await pool.query(
@@ -6958,7 +5442,6 @@ socket.on('get_friend_list', async () => {
                     console.warn(`⚠️ ユーザーID ${otherId} の player_stats 取得失敗:`, e.message);
                 }
 
-                // 4. 🌟 user_inventory と equipment_instances を結合して、装備中の詳細データを完全取得
                 let equippedItems = [];
                 try {
                     const [equipRows] = await pool.query(
@@ -6999,7 +5482,6 @@ socket.on('get_friend_list', async () => {
                     console.warn(`⚠️ ユーザーID ${otherId} の装備情報取得失敗:`, e.message);
                 }
 
-                // 5. 🌟 player_monster_cards からフレンドのカードコレクション情報を取得
                 let friendCardCollection = {};
                 try {
                     const [cardRows] = await pool.query(
@@ -7011,8 +5493,8 @@ socket.on('get_friend_list', async () => {
 
                     if (cardRows && cardRows.length > 0) {
                         cardRows.forEach(cRecord => {
-                            const mId = cRecord.monster_id; // 例: "monster1", "monster5"
-                            const r = cRecord.card_rank;    // 例: 1〜6
+                            const mId = cRecord.monster_id;
+                            const r = cRecord.card_rank;
 
                             if (!friendCardCollection[mId]) {
                                 friendCardCollection[mId] = {};
@@ -7027,16 +5509,14 @@ socket.on('get_friend_list', async () => {
                     console.warn(`⚠️ ユーザーID ${otherId} のカードコレクション取得失敗:`, e.message);
                 }
 
-                // 名前の決定（username と name の両方に同じ値をセットして「Player」化を防ぐ）
                 const otherName = dbUser.username || (isSender ? row.receiver_name : row.sender_name) || `User#${otherId}`;
 
                 friends.push({
                     id: otherId,
                     username: otherName,
-                    name: otherName, // 🌟 クライアント側の「Player」表示バグ防止用
+                    name: otherName,
                     isOnline: !!onlinePlayer,
                     channel: onlinePlayer ? (onlinePlayer.channel || 1) : 1,
-                    // オンラインならその情報、オフラインならDBから取得した値を優先
                     level: onlinePlayer ? (onlinePlayer.level || 1) : (dbStats.level || 1),
                     model_id: onlinePlayer ? onlinePlayer.model_id : (dbStats.model_id !== undefined ? dbStats.model_id : -1),
                     popularity: onlinePlayer ? (onlinePlayer.popularity || onlinePlayer.fame || 0) : (dbUser.fame || 0),
@@ -7046,9 +5526,7 @@ socket.on('get_friend_list', async () => {
                     homepage: dbStats.homepage || "",
                     history: dbStats.history || "",
                     contributions: dbStats.contributions || "",
-                    // 🌟 装備中アイテムのインスタンス詳細リストをプロフィールに引き渡す
                     equipment: equippedItems,
-                    // 🌟 プレイヤーのカードコレクションデータを引き渡す（オンラインならリアルタイム、オフラインならDBから）
                     playerCardCollection: onlinePlayer ? onlinePlayer.cardCollection : friendCardCollection
                 });
             } else if (row.status === 'pending') {
@@ -7093,26 +5571,22 @@ socket.on('increase_fame', async (data) => {
         const player = players[socket.id];
         if (!player) return;
 
-        const myDbId = player.dbId; // 自分のDB ID
-        const targetSocketId = data.targetId; // クライアントから送られてきた相手のsocket.id
+        const myDbId = player.dbId;
+        const targetSocketId = data.targetId;
 
-        // 1. オンラインのプレイヤーリストから相手の情報を取得
         const targetPlayer = players[targetSocketId];
         if (!targetPlayer) {
             socket.emit('fame_response', { success: false, message: '対象のプレイヤーが見つかりません（オフラインの可能性）' });
             return;
         }
 
-        const targetDbId = targetPlayer.dbId; // 相手のデータベース上のID
+        const targetDbId = targetPlayer.dbId;
 
-        // 2. 自分自身には上げられない
         if (myDbId === targetDbId) {
             socket.emit('fame_response', { success: false, message: '自分自身に人気度は上げられません。' });
             return;
         }
 
-        // 🌟 3. 【追加】今日（直近24時間以内、または同日）すでにこの相手に人気度を上げていないかチェック
-        // ※ ここでは「過去24時間以内」に同じ相手に送っていないかをチェックするクエリの例です
         const [existingLogs] = await pool.query(
             `SELECT * FROM fame_logs 
               WHERE giver_id = ? AND receiver_id = ? 
@@ -7125,17 +5599,14 @@ socket.on('increase_fame', async (data) => {
             return;
         }
 
-        // 4. データベースから最新の情報を取得
         const [targetRows] = await pool.query('SELECT id, username, fame FROM users WHERE id = ?', [targetDbId]);
         if (targetRows.length === 0) {
             socket.emit('fame_response', { success: false, message: '対象のプレイヤーデータがデータベースに見つかりません。' });
             return;
         }
 
-        // 5. データベースの fame を +1 更新
         await pool.query('UPDATE users SET fame = fame + 1 WHERE id = ?', [targetDbId]);
         
-        // 🌟 6. 【追加】履歴テーブル（fame_logs）に今回の記録を保存する
         await pool.query(
             'INSERT INTO fame_logs (giver_id, receiver_id) VALUES (?, ?)',
             [myDbId, targetDbId]
@@ -7143,13 +5614,11 @@ socket.on('increase_fame', async (data) => {
 
         const newFame = targetRows[0].fame + 1;
 
-        // 本人へ成功を通知
         socket.emit('fame_response', { 
             success: true, 
             message: `${targetRows[0].username} の人気度を上げました！ (現在: ${newFame})` 
         });
 
-        // 7. 相手がオンラインならリアルタイムで通知を送る
         io.to(targetSocketId).emit('fame_increased', {
             fromUsername: player.name,
             newFame: newFame
@@ -7162,808 +5631,6 @@ socket.on('increase_fame', async (data) => {
         socket.emit('fame_response', { success: false, message: '人気度の変更に失敗しました。' });
     }
 });
-
-socket.on('sync_photo_drop_src', (payload) => {
-    if (!payload || !payload.itemId || !payload.photo_src) return;
-    const player = players[socket.id];
-    const chId = (player && player.channel) ? player.channel : 1;
-    const list = droppedItems[chId];
-    if (!Array.isArray(list)) return;
-
-    const target = list.find(it => it && String(it.id) === String(payload.itemId) && !it.isPickedUp);
-    if (target) {
-        target.photo_src = payload.photo_src;
-        if (payload.photo_name) target.name = payload.photo_name;
-        if (payload.photo_id) target.photo_id = payload.photo_id;
-    }
-});
-
-socket.on("create_page", async (payload, callback) => {
-  console.log("[SERVER] create_page 受信:", payload);
-
-  try {
-    const { page_name, page_reading, is_public } = payload ?? {};
-
-    if (typeof page_name !== "string" || page_name.trim() === "") {
-      const errMsg = "page_name は必須です";
-      if (typeof callback === "function") callback({ ok: false, message: errMsg });
-      return;
-    }
-
-    const cleanTitle = page_name.trim();
-    const cleanReading =
-      typeof page_reading === "string" && page_reading.trim() !== ""
-        ? page_reading.trim()
-        : null;
-    const publicFlag =
-      is_public === 0 || is_public === false || is_public === "0" ? 0 : 1;
-
-    // varchar(32) に収まる一意の page_id を生成（重複時は念のため再生成）
-    let insertedId = null;
-    let generatedPageId = null;
-
-    for (let attempt = 0; attempt < 3; attempt++) {
-      generatedPageId = crypto.randomBytes(12).toString("hex"); // 24文字
-      try {
-        const sql = `
-          INSERT INTO wiki_pages (page_id, title, reading, is_public)
-          VALUES (?, ?, ?, ?)
-        `;
-        const [result] = await pool.execute(sql, [
-          generatedPageId,
-          cleanTitle,
-          cleanReading,
-          publicFlag,
-        ]);
-        insertedId = result.insertId;
-        break;
-      } catch (dbErr) {
-        if (dbErr?.code === "ER_DUP_ENTRY" && attempt < 2) {
-          continue;
-        }
-        throw dbErr;
-      }
-    }
-
-    console.log("[SERVER] INSERT 成功:", { id: insertedId, page_id: generatedPageId });
-
-    const response = {
-      ok: true,
-      id: insertedId,
-      page_id: generatedPageId,
-      data: {
-        page_id: generatedPageId,
-        title: cleanTitle,
-        reading: cleanReading,
-        is_public: publicFlag,
-      },
-    };
-
-    if (typeof callback === "function") {
-      callback(response);
-    } else {
-      socket.emit("create_page_result", response);
-    }
-  } catch (err) {
-    console.error("[SERVER] create_page INSERT エラー:", err);
-    const errResponse = { ok: false, message: "DB登録中にエラーが発生しました" };
-    if (typeof callback === "function") {
-      callback(errResponse);
-    } else {
-      socket.emit("create_page_result", errResponse);
-    }
-  }
-});
-
-socket.on("list_pages", async (_payload, callback) => {
-  try {
-    const sql = `
-      SELECT
-        id,
-        page_id,
-        title,
-        reading,
-        is_public,
-        status,
-        rank_code,
-        total_pt,
-        comment_pt,
-        frame_no,
-        power_val,
-        favorite_count,
-        donation_yen,
-        subtitle,
-        sub_author_id,
-        author_id,
-        logo_text,
-        label_text,
-        photo_id,
-        frame_color,
-        insert_col1,
-        insert_col2,
-        last_extended_at,
-        created_at,
-        updated_at
-      FROM wiki_pages
-      ORDER BY id DESC
-      LIMIT 200
-    `;
-    const [rows] = await pool.query(sql);
-
-    if (typeof callback === "function") {
-      callback({ ok: true, pages: rows });
-    } else {
-      socket.emit("list_pages_result", { ok: true, pages: rows });
-    }
-  } catch (err) {
-    console.error("[SERVER] list_pages エラー:", err);
-    if (typeof callback === "function") {
-      callback({ ok: false, message: "ページ一覧の取得に失敗しました" });
-    } else {
-      socket.emit("list_pages_result", { ok: false, message: "ページ一覧の取得に失敗しました" });
-    }
-  }
-});
-
-socket.on("create_column", async (payload, callback) => {
-  console.log("[SERVER] create_column 受信:", payload);
-
-  try {
-    const { title, reading, category, is_public, body } = payload ?? {};
-
-    if (typeof title !== "string" || title.trim() === "") {
-      const errMsg = "title は必須です";
-      if (typeof callback === "function") callback({ ok: false, message: errMsg });
-      return;
-    }
-
-    const cleanTitle = title.trim();
-    const cleanReading =
-      typeof reading === "string" && reading.trim() !== ""
-        ? reading.trim()
-        : null;
-    const cleanCategory =
-      typeof category === "string" && category.trim() !== ""
-        ? category.trim()
-        : null;
-    const publicFlag =
-      is_public === 0 || is_public === false || is_public === "0" ? 0 : 1;
-    const cleanBody = typeof body === "string" ? body : "";
-
-    // varchar(32) に収まる一意の column_id を生成（重複時は念のため再生成）
-    let insertedId = null;
-    let generatedColumnId = null;
-
-    for (let attempt = 0; attempt < 3; attempt++) {
-      generatedColumnId = `col_${crypto.randomBytes(10).toString("hex")}`; // 24文字
-      try {
-        const sql = `
-          INSERT INTO wiki_columns (column_id, title, reading, category, is_public, body)
-          VALUES (?, ?, ?, ?, ?, ?)
-        `;
-        const [result] = await pool.execute(sql, [
-          generatedColumnId,
-          cleanTitle,
-          cleanReading,
-          cleanCategory,
-          publicFlag,
-          cleanBody,
-        ]);
-        insertedId = result.insertId;
-        break;
-      } catch (dbErr) {
-        if (dbErr?.code === "ER_DUP_ENTRY" && attempt < 2) {
-          continue;
-        }
-        throw dbErr;
-      }
-    }
-
-    console.log("[SERVER] コラム INSERT 成功:", {
-      id: insertedId,
-      column_id: generatedColumnId,
-    });
-
-    const response = {
-      ok: true,
-      id: insertedId,
-      column_id: generatedColumnId,
-      data: {
-        id: insertedId,
-        column_id: generatedColumnId,
-        title: cleanTitle,
-        reading: cleanReading,
-        category: cleanCategory,
-        is_public: publicFlag,
-        body: cleanBody,
-      },
-    };
-
-    if (typeof callback === "function") {
-      callback(response);
-    } else {
-      socket.emit("create_column_result", response);
-    }
-  } catch (err) {
-    console.error("[SERVER] create_column INSERT エラー:", err);
-    const errResponse = { ok: false, message: "DB登録中にエラーが発生しました" };
-    if (typeof callback === "function") {
-      callback(errResponse);
-    } else {
-      socket.emit("create_column_result", errResponse);
-    }
-  }
-});
-
-socket.on("list_columns", async (_payload, callback) => {
-  try {
-    const [rows] = await pool.execute(
-      `SELECT
-         id,
-         column_id,
-         title,
-         reading,
-         category,
-         is_public,
-         status,
-         author_id,
-         total_pt,
-         created_at,
-         updated_at
-       FROM wiki_columns
-       ORDER BY id DESC
-       LIMIT 200`
-    );
-
-    const response = { ok: true, columns: rows };
-    if (typeof callback === "function") {
-      callback(response);
-    } else {
-      socket.emit("list_columns_result", response);
-    }
-  } catch (err) {
-    console.error("[SERVER] list_columns エラー:", err);
-    const errResponse = { ok: false, message: "コラム一覧の取得に失敗しました" };
-    if (typeof callback === "function") {
-      callback(errResponse);
-    } else {
-      socket.emit("list_columns_result", errResponse);
-    }
-  }
-});
-
-socket.on("create_series", async (payload, callback) => {
-  try {
-    const { title, reading, category, is_public, description } = payload ?? {};
-
-    if (typeof title !== "string" || title.trim() === "") {
-      callback?.({ ok: false, message: "title は必須です" });
-      return;
-    }
-
-    const cleanTitle = title.trim();
-    const cleanReading =
-      typeof reading === "string" && reading.trim() !== ""
-        ? reading.trim()
-        : null;
-    const cleanCategory =
-      typeof category === "string" && category.trim() !== ""
-        ? category.trim()
-        : null;
-    const publicFlag =
-      is_public === 0 || is_public === false || is_public === "0" ? 0 : 1;
-    const cleanDesc = typeof description === "string" ? description : "";
-
-    let insertedId = null;
-    let generatedSeriesId = null;
-
-    for (let attempt = 0; attempt < 3; attempt++) {
-      generatedSeriesId = `ser_${crypto.randomBytes(10).toString("hex")}`; // 24文字
-      try {
-        const sql = `
-          INSERT INTO wiki_series (series_id, title, reading, category, is_public, description)
-          VALUES (?, ?, ?, ?, ?, ?)
-        `;
-        const [result] = await pool.execute(sql, [
-          generatedSeriesId,
-          cleanTitle,
-          cleanReading,
-          cleanCategory,
-          publicFlag,
-          cleanDesc,
-        ]);
-        insertedId = result.insertId;
-        break;
-      } catch (dbErr) {
-        if (dbErr?.code === "ER_DUP_ENTRY" && attempt < 2) {
-          continue;
-        }
-        throw dbErr;
-      }
-    }
-
-    const response = {
-      ok: true,
-      id: insertedId,
-      series_id: generatedSeriesId,
-      data: {
-        id: insertedId,
-        series_id: generatedSeriesId,
-        title: cleanTitle,
-        reading: cleanReading,
-        category: cleanCategory,
-        is_public: publicFlag,
-        description: cleanDesc,
-      },
-    };
-
-    if (typeof callback === "function") {
-      callback(response);
-    } else {
-      socket.emit("create_series_result", response);
-    }
-  } catch (err) {
-    console.error("[SERVER] create_series INSERT エラー:", err);
-    const errResponse = { ok: false, message: "DB登録中にエラーが発生しました" };
-    if (typeof callback === "function") {
-      callback(errResponse);
-    } else {
-      socket.emit("create_series_result", errResponse);
-    }
-  }
-});
-
-socket.on("list_series", async (_payload, callback) => {
-  try {
-    const [rows] = await pool.execute(
-      `SELECT
-         id,
-         series_id,
-         title,
-         reading,
-         category,
-         is_public,
-         status,
-         author_id,
-         total_pt,
-         created_at,
-         updated_at
-       FROM wiki_series
-       ORDER BY id DESC
-       LIMIT 200`
-    );
-
-    const response = { ok: true, series: rows };
-    if (typeof callback === "function") {
-      callback(response);
-    } else {
-      socket.emit("list_series_result", response);
-    }
-  } catch (err) {
-    console.error("[SERVER] list_series エラー:", err);
-    const errResponse = { ok: false, message: "シリーズ一覧の取得に失敗しました" };
-    if (typeof callback === "function") {
-      callback(errResponse);
-    } else {
-      socket.emit("list_series_result", errResponse);
-    }
-  }
-});
-
-socket.on("create_image", async (payload, callback) => {
-  try {
-    const {
-      title,
-      file_name,
-      mime_type,
-      width,
-      height,
-      image_data,
-      image_url,
-      storage_type,
-      is_public,
-    } = payload ?? {};
-
-    const allowedMimes = ["image/png", "image/jpeg", "image/webp"];
-    const cleanMime = allowedMimes.includes(mime_type) ? mime_type : "image/png";
-
-    const cleanTitle =
-      typeof title === "string" && title.trim() !== ""
-        ? title.trim()
-        : (typeof file_name === "string" && file_name.trim() !== ""
-            ? file_name.trim()
-            : "無題の画像");
-
-    const cleanFileName =
-      typeof file_name === "string" && file_name.trim() !== ""
-        ? file_name.trim()
-        : null;
-
-    const cleanWidth = Number.isFinite(Number(width)) && Number(width) > 0
-      ? Math.round(Number(width))
-      : 512;
-    const cleanHeight = Number.isFinite(Number(height)) && Number(height) > 0
-      ? Math.round(Number(height))
-      : 512;
-
-    const publicFlag =
-      is_public === 0 || is_public === false || is_public === "0" ? 0 : 1;
-
-    const mode = storage_type === "file" ? "file" : "data_url";
-    const cleanUrl =
-      typeof image_url === "string" && image_url.trim() !== ""
-        ? image_url.trim()
-        : null;
-    const cleanData =
-      typeof image_data === "string" && image_data.trim() !== ""
-        ? image_data.trim()
-        : null;
-
-    if (mode === "data_url") {
-      if (!cleanData || !cleanData.startsWith("data:image/")) {
-        callback?.({ ok: false, message: "有効な画像データ（Data URL）がありません" });
-        return;
-      }
-      // 概算バイト数チェック（Base64長 * 3/4、上限 5MB 目安）
-      const base64Part = cleanData.split(",")[1] || "";
-      const approxBytes = Math.floor((base64Part.length * 3) / 4);
-      if (approxBytes > 5 * 1024 * 1024) {
-        callback?.({ ok: false, message: "画像サイズが大きすぎます（5MB以下にしてください）" });
-        return;
-      }
-    } else if (!cleanUrl) {
-      callback?.({ ok: false, message: "画像URLまたは保存パスが必要です" });
-      return;
-    }
-
-    let fileSizeBytes = null;
-    if (cleanData && cleanData.includes(",")) {
-      const b64 = cleanData.split(",")[1];
-      fileSizeBytes = Math.floor((b64.length * 3) / 4);
-    }
-
-    // socket認証情報などから作成者IDを取得できる場合は適宜反映
-    const authorId =
-      socket.user?.id || socket.user?.user_id || socket.data?.userId || null;
-
-    let insertedId = null;
-    let generatedImageId = null;
-
-    for (let attempt = 0; attempt < 3; attempt++) {
-      generatedImageId = `img_${crypto.randomBytes(10).toString("hex")}`; // 24文字
-      try {
-        const sql = `
-          INSERT INTO wiki_images (
-            image_id,
-            title,
-            file_name,
-            mime_type,
-            width,
-            height,
-            file_size_bytes,
-            storage_type,
-            image_url,
-            image_data,
-            is_public,
-            status,
-            author_id
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'published', ?)
-        `;
-
-        const [result] = await pool.execute(sql, [
-          generatedImageId,
-          cleanTitle,
-          cleanFileName,
-          cleanMime,
-          cleanWidth,
-          cleanHeight,
-          fileSizeBytes,
-          mode,
-          cleanUrl,
-          mode === "data_url" ? cleanData : null,
-          publicFlag,
-          authorId,
-        ]);
-
-        insertedId = result.insertId;
-        break;
-      } catch (dbErr) {
-        if (dbErr?.code === "ER_DUP_ENTRY" && attempt < 2) {
-          continue;
-        }
-        throw dbErr;
-      }
-    }
-
-    const response = {
-      ok: true,
-      id: insertedId,
-      image_id: generatedImageId,
-      data: {
-        id: insertedId,
-        image_id: generatedImageId,
-        title: cleanTitle,
-        file_name: cleanFileName,
-        mime_type: cleanMime,
-        width: cleanWidth,
-        height: cleanHeight,
-        file_size_bytes: fileSizeBytes,
-        storage_type: mode,
-        image_url: cleanUrl,
-        is_public: publicFlag,
-        status: "published",
-        author_id: authorId,
-      },
-    };
-
-    if (typeof callback === "function") {
-      callback(response);
-    } else {
-      socket.emit("create_image_result", response);
-    }
-  } catch (err) {
-    console.error("[SERVER] create_image INSERT エラー:", err);
-    const errResponse = { ok: false, message: "画像DB登録中にエラーが発生しました" };
-    if (typeof callback === "function") {
-      callback(errResponse);
-    } else {
-      socket.emit("create_image_result", errResponse);
-    }
-  }
-});
-
-socket.on("list_images", async (payload, callback) => {
-  try {
-    const isPublicFilter =
-      payload?.is_public === 0 || payload?.is_public === 1
-        ? Number(payload.is_public)
-        : null;
-    const keyword =
-      typeof payload?.keyword === "string" ? payload.keyword.trim() : "";
-    const likePattern = keyword ? `%${keyword}%` : null;
-
-    const sql = `
-      SELECT
-        id,
-        image_id,
-        title,
-        file_name,
-        mime_type,
-        width,
-        height,
-        file_size_bytes,
-        storage_type,
-        image_url,
-        image_data,
-        is_public,
-        status,
-        author_id,
-        created_at,
-        updated_at
-      FROM wiki_images
-      WHERE (? IS NULL OR is_public = ?)
-        AND (
-          ? IS NULL
-          OR title LIKE ?
-          OR file_name LIKE ?
-          OR image_id LIKE ?
-          OR author_id LIKE ?
-        )
-      ORDER BY id DESC
-      LIMIT 200
-    `;
-
-    const [rows] = await pool.execute(sql, [
-      isPublicFilter,
-      isPublicFilter,
-      likePattern,
-      likePattern,
-      likePattern,
-      likePattern,
-      likePattern,
-    ]);
-
-    const response = { ok: true, images: rows };
-    if (typeof callback === "function") {
-      callback(response);
-    } else {
-      socket.emit("list_images_result", response);
-    }
-  } catch (err) {
-    console.error("[SERVER] list_images エラー:", err);
-    const errResponse = { ok: false, message: "画像一覧の取得に失敗しました" };
-    if (typeof callback === "function") {
-      callback(errResponse);
-    } else {
-      socket.emit("list_images_result", errResponse);
-    }
-  }
-});
-
-socket.on("list_users", async (payload, callback) => {
-  try {
-    const keyword =
-      typeof payload?.keyword === "string" ? payload.keyword.trim() : "";
-    const likePattern = keyword ? `%${keyword}%` : null;
-
-    const sql = `
-      SELECT
-        id,
-        username,
-        created_at,
-        last_login,
-        is_banned,
-        wiki_id,
-        is_linked,
-        is_online,
-        game_linked_wiki_id,
-        game_linked_wiki_name,
-        fame
-      FROM users
-      WHERE (
-        ? IS NULL
-        OR username LIKE ?
-        OR CAST(id AS CHAR) LIKE ?
-        OR wiki_id LIKE ?
-        OR game_linked_wiki_id LIKE ?
-        OR game_linked_wiki_name LIKE ?
-      )
-      ORDER BY id DESC
-      LIMIT 200
-    `;
-
-    const [rows] = await pool.execute(sql, [
-      likePattern,
-      likePattern,
-      likePattern,
-      likePattern,
-      likePattern,
-      likePattern,
-    ]);
-
-    const response = { ok: true, users: rows };
-    if (typeof callback === "function") {
-      callback(response);
-    } else {
-      socket.emit("list_users_result", response);
-    }
-  } catch (err) {
-    console.error("[SERVER] list_users エラー:", err);
-    const errResponse = { ok: false, message: "ユーザ一覧の取得に失敗しました" };
-    if (typeof callback === "function") {
-      callback(errResponse);
-    } else {
-      socket.emit("list_users_result", errResponse);
-    }
-  }
-});
-
-// 1. アプリ一覧（wiki_apps）
-socket.on(
-  "list_apps",
-  createListHandler({
-    eventName: "list_apps",
-    responseKey: "apps",
-    tableName: "wiki_apps",
-    selectColumns: [
-      "id",
-      "app_id",
-      "title",
-      "category",
-      "summary",
-      "app_url",
-      "is_public",
-      "status",
-      "author_id",
-      "created_at",
-      "updated_at",
-    ],
-    searchColumns: ["title", "CAST(id AS CHAR)", "app_id", "category"],
-    errorMessage: "アプリ一覧の取得に失敗しました",
-  })
-);
-
-// 2. 本一覧（wiki_books）
-socket.on(
-  "list_books",
-  createListHandler({
-    eventName: "list_books",
-    responseKey: "books",
-    tableName: "wiki_books",
-    selectColumns: [
-      "id",
-      "book_id",
-      "title",
-      "author",
-      "category",
-      "summary",
-      "is_public",
-      "status",
-      "author_id",
-      "created_at",
-      "updated_at",
-    ],
-    searchColumns: ["title", "CAST(id AS CHAR)", "book_id", "author", "category"],
-    errorMessage: "本一覧の取得に失敗しました",
-  })
-);
-
-// 3. ゲーム一覧（wiki_games）
-socket.on(
-  "list_games",
-  createListHandler({
-    eventName: "list_games",
-    responseKey: "games",
-    tableName: "wiki_games",
-    selectColumns: [
-      "id",
-      "game_id",
-      "title",
-      "genre",
-      "summary",
-      "game_url",
-      "is_public",
-      "status",
-      "author_id",
-      "created_at",
-      "updated_at",
-    ],
-    searchColumns: ["title", "CAST(id AS CHAR)", "game_id", "genre"],
-    errorMessage: "ゲーム一覧の取得に失敗しました",
-  })
-);
-
-// 4. 動画一覧（wiki_videos）
-socket.on(
-  "list_videos",
-  createListHandler({
-    eventName: "list_videos",
-    responseKey: "videos",
-    tableName: "wiki_videos",
-    selectColumns: [
-      "id",
-      "video_id",
-      "title",
-      "category",
-      "tag",
-      "video_url",
-      "duration_sec",
-      "is_public",
-      "status",
-      "author_id",
-      "created_at",
-      "updated_at",
-    ],
-    searchColumns: ["title", "CAST(id AS CHAR)", "video_id", "category", "tag"],
-    errorMessage: "動画一覧の取得に失敗しました",
-  })
-);
-
-// 5. 音楽一覧（wiki_music）
-socket.on(
-  "list_music",
-  createListHandler({
-    eventName: "list_music",
-    responseKey: "music",
-    tableName: "wiki_music",
-    selectColumns: [
-      "id",
-      "music_id",
-      "title",
-      "artist",
-      "genre",
-      "audio_url",
-      "duration_sec",
-      "is_public",
-      "status",
-      "author_id",
-      "created_at",
-      "updated_at",
-    ],
-    searchColumns: ["title", "CAST(id AS CHAR)", "music_id", "artist", "genre"],
-    errorMessage: "音楽一覧の取得に失敗しました",
-  })
-);
 
 // ============================================================
 // :::CONSUME::: 🧪 消費アイテムの使用処理（DBカタログ連動型）
@@ -8077,25 +5744,7 @@ socket.on('useConsumableItem', async (data) => {
             const isAvatarItem = (catalogSource === 'avatar') || requestedItemName.startsWith('avatar_');
 
             let effectResult = null;
-            if (requestedItemName === 'paper') {
-                socket.emit('open_new_page_form', {
-                    itemName: 'paper',
-                    slotIndex
-                });
-                effectResult = { ok: true, openedNewPageForm: true };
-            } else if (requestedItemName === 'paper2') {
-                socket.emit('open_new_column_form', {
-                    itemName: 'paper2',
-                    slotIndex
-                });
-                effectResult = { ok: true, openedNewColumnForm: true };
-            } else if (requestedItemName === 'paper3') {
-                socket.emit('open_new_series_form', {
-                    itemName: 'paper3',
-                    slotIndex
-                });
-                effectResult = { ok: true, openedNewSeriesForm: true };
-            } else if (typeof executeConsumableItemEffect === 'function') {
+            if (typeof executeConsumableItemEffect === 'function') {
                 effectResult = await executeConsumableItemEffect({
                     requestedItemName,
                     player,
@@ -8112,7 +5761,6 @@ socket.on('useConsumableItem', async (data) => {
                 return;
             }
 
-            // アバター着脱以外の消費アイテムは個数を1減らす（treasure は自前でスロット処理している場合は除外可）
             if (!isAvatarItem && requestedItemName !== 'treasure') {
                 const currentQty = Number(item.quantity ?? item.count ?? 1);
                 const nextQty = Math.max(0, currentQty - 1);
@@ -10627,7 +8275,12 @@ function spawnDropItems(enemy, chId) {
                 enemyType: enemy?.type,
                 rawWikiListLen: rawWikiList.length,
             });
-            fetchWikiImagesForDrop().catch(err => {
+            const resolvedPool =
+                (typeof pool !== 'undefined' && pool)
+                    ? pool
+                    : ((typeof global !== 'undefined' && global.pool) ? global.pool : null);
+
+            fetchWikiImagesForDrop(resolvedPool).catch(err => {
                 console.error('❌ [PHOTO_DROP_WIKI_PREFETCH_ERROR]:', err);
             });
         }
@@ -10826,6 +8479,7 @@ function spawnDropItems(enemy, chId) {
                 newItem.sourceTable = 'wiki_images';
                 newItem.wiki_image_id = resolvedId;
                 newItem.photo_id = resolvedId;
+                newItem.image_id = resolvedId;
                 newItem.name = pickedPhoto.title || pickedPhoto.file_name || pickedPhoto.name || '拾った写真';
                 newItem.photo_src = src;
             }
