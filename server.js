@@ -9434,7 +9434,7 @@ const DROP_CHANCE_TABLES = {
   "Drop_Monster2": { "drop_rate": 100, "normal_gold": 70, "shield": 100,　"sword": 100, "avatar_x11_y15": 80, "avatar_x07_y12": 80 },
   "Drop_Monster3": { "drop_rate": 100, "normal_gold": 50 },
   "Drop_Monster4": { "drop_rate": 100, "normal_gold": 80, "treasure": 80, "sweets": 80, "shield": 20 },
-  "Drop_Monster8": { "drop_rate": 100, "ring_silver": 50, "ring_amber": 50, "ring_amethyst": 50, "ring_crimson": 50, "ring_emerald": 50, "ring_gold": 50, "ring_ice": 50, "ring_neon": 50, "ring_obsidian": 50, "ring_sakura": 50, "pouch_slime":50 },
+  "Drop_Monster8": { "drop_rate": 100, "normal_gold": 50, "pouch_slime":50 },
   
   // --- 🌟 Drop1用のオーラテーブル ---
   "Drop_Monster1_Gold": { "drop_rate": 100, "treasure": 60 },
@@ -10647,24 +10647,7 @@ const SHOP_CONFIG = {
     targetIds: {
         consume: [201, 202, 203, 211, 213, 214, 215, 216, 217, 218],
         etc: [301, 302],
-        equip: [
-            101, 102,
-            // 剣 (10001〜10035)
-            10001, 10002, 10003, 10004, 10005, 10006, 10007,
-            10008, 10009, 10010, 10011, 10012, 10013, 10014,
-            10015, 10016, 10017, 10018, 10019, 10020, 10021,
-            10022, 10023, 10024, 10025, 10026, 10027, 10028,
-            10029, 10030, 10031, 10032, 10033, 10034, 10035,
-            // 盾 (20001〜20029)
-            20001, 20002, 20003, 20004, 20005, 20006,
-            20007, 20008, 20009, 20010, 20011,
-            20012, 20013, 20014, 20015, 20016, 20017,
-            20018, 20019, 20020, 20021, 20022, 20023,
-            20024, 20025, 20026, 20027, 20028, 20029,
-            // 指輪 (30001〜30010)
-            30001, 30002, 30003, 30004, 30005,
-            30006, 30007, 30008, 30009, 30010
-        ]
+        equip: [101, 102]
     }
 };
 

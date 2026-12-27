@@ -10957,73 +10957,34 @@ function setPlayerNameStyle(presetName) {
     return PLAYER_NAME_STYLE_PRESET;
 }
 
-const RING_ITEMS = new Set([
-    'ring_silver',
-    'ring_amber',
-    'ring_amethyst',
-    'ring_crimson',
-    'ring_emerald',
-    'ring_gold',
-    'ring_ice',
-    'ring_neon',
-    'ring_obsidian',
-    'ring_sakura'
-]);
-
-function isAnyRingEquipped(p, isMe, targetRings = RING_ITEMS) {
+function isRingEmeraldEquipped(p, isMe) {
     const target = isMe ? ((typeof hero !== 'undefined' && hero) ? hero : p) : p;
     if (!target) return false;
-
-    const ringSet = (targetRings instanceof Set)
-        ? targetRings
-        : new Set(Array.isArray(targetRings) ? targetRings : [targetRings]);
-
-    const matchesRing = (entry) => {
-        if (!entry) return false;
-
-        if (typeof entry === 'string') {
-            return ringSet.has(entry) || entry.startsWith('ring_');
-        }
-
-        if (typeof entry === 'object') {
-            const candidates = [
-                entry.id,
-                entry.item_id,
-                entry.itemId,
-                entry.code,
-                entry.name
-            ];
-            if (candidates.some((v) => v !== undefined && v !== null && ringSet.has(String(v)))) {
-                return true;
-            }
-            if (entry.category === 'ring') {
-                return true;
-            }
-            if (typeof entry.name === 'string' && entry.name.startsWith('ring_')) {
-                return true;
-            }
-        }
-
-        return false;
-    };
 
     const eq = target.equipped ?? target.equipment ?? target.equip ?? null;
     if (!eq) return false;
 
     if (Array.isArray(eq)) {
-        return eq.some(matchesRing);
+        return eq.some((entry) => {
+            if (typeof entry === 'string') return entry === 'ring_emerald';
+            if (entry && typeof entry === 'object') {
+                return entry.id === 'ring_emerald' || entry.item_id === 'ring_emerald' || entry.code === 'ring_emerald';
+            }
+            return false;
+        });
     }
 
     if (typeof eq === 'object') {
-        return Object.values(eq).some(matchesRing);
+        return Object.values(eq).some((val) => {
+            if (typeof val === 'string') return val === 'ring_emerald';
+            if (val && typeof val === 'object') {
+                return val.id === 'ring_emerald' || val.item_id === 'ring_emerald' || val.code === 'ring_emerald';
+            }
+            return false;
+        });
     }
 
     return false;
-}
-
-// 既存の関数名で呼び出している箇所がある場合の後方互換ラッパー
-function isRingEmeraldEquipped(p, isMe) {
-    return isAnyRingEquipped(p, isMe, RING_ITEMS);
 }
 
 // ============================================================
@@ -11063,68 +11024,6 @@ function handlePlayerNameStyleCommand(text) {
 // ============================================================
 // :::DRAW_PLAYER_UI::: 🏷️ キャラクター頭上UI（HPバー・名前）の表示
 // ============================================================
-const RING_STYLE_MAP = {
-    '30001': 'silver',
-    '30002': 'amber',
-    '30003': 'amethyst',
-    '30004': 'crimson',
-    '30005': 'emerald',
-    '30006': 'gold',
-    '30007': 'ice',
-    '30008': 'neon',
-    '30009': 'obsidian',
-    '30010': 'sakura',
-    ring_silver: 'silver',
-    ring_amber: 'amber',
-    ring_amethyst: 'amethyst',
-    ring_crimson: 'crimson',
-    ring_emerald: 'emerald',
-    ring_gold: 'gold',
-    ring_ice: 'ice',
-    ring_neon: 'neon',
-    ring_obsidian: 'obsidian',
-    ring_sakura: 'sakura'
-};
-
-function resolveEquippedRingStyleKey(p, isMe) {
-    const target = isMe ? ((typeof hero !== 'undefined' && hero) ? hero : p) : p;
-    if (!target) return null;
-
-    const eq = target.equipped ?? target.equipment ?? target.equip ?? null;
-    if (!eq) return null;
-
-    const entries = Array.isArray(eq) ? eq : Object.values(eq);
-
-    for (const entry of entries) {
-        if (!entry) continue;
-
-        if (typeof entry === 'string') {
-            if (RING_STYLE_MAP[entry]) return RING_STYLE_MAP[entry];
-            if (entry.startsWith('ring_')) {
-                const suffix = entry.slice('ring_'.length);
-                if (typeof PLAYER_NAME_STYLES !== 'undefined' && PLAYER_NAME_STYLES[suffix]) {
-                    return suffix;
-                }
-            }
-        } else if (typeof entry === 'object') {
-            const keys = [entry.id, entry.item_id, entry.itemId, entry.code, entry.name];
-            for (const k of keys) {
-                if (k !== undefined && k !== null && RING_STYLE_MAP[String(k)]) {
-                    return RING_STYLE_MAP[String(k)];
-                }
-            }
-            if (typeof entry.name === 'string' && entry.name.startsWith('ring_')) {
-                const suffix = entry.name.slice('ring_'.length);
-                if (typeof PLAYER_NAME_STYLES !== 'undefined' && PLAYER_NAME_STYLES[suffix]) {
-                    return suffix;
-                }
-            }
-        }
-    }
-
-    return null;
-}
-
 function drawPlayerUI(ctx, p, isMe, pW, frame) {
 
     // 💡 自分(isMe)なら hero を、他人なら p を参照するステータス判定
@@ -11156,10 +11055,7 @@ function drawPlayerUI(ctx, p, isMe, pW, frame) {
     }
 
     // --- 2. 装飾プリセットと表示名の決定 ---
-    const ringStyleKey = resolveEquippedRingStyleKey(p, isMe);
-    const activeStyleKey = (ringStyleKey && PLAYER_NAME_STYLES[ringStyleKey])
-        ? ringStyleKey
-        : PLAYER_NAME_STYLE_PRESET;
+    const activeStyleKey = isRingEmeraldEquipped(p, isMe) ? 'emerald' : PLAYER_NAME_STYLE_PRESET;
     const styleCfg = PLAYER_NAME_STYLES[activeStyleKey] || PLAYER_NAME_STYLES.default;
     const rawName = p.name || "Player";
     

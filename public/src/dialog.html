@@ -699,252 +699,6 @@
   </form>
 </div>
 
-<style>
-  #wikiUserListWrap.wiki-modal-wrap.is-draggable-window {
-    position: fixed;
-    left: 50%;
-    top: 50%;
-    transform: translate(-50%, -50%);
-    z-index: 9500;
-    margin: 0;
-  }
-
-  #wikiUserListWrap .np-head {
-    cursor: grab;
-    user-select: none;
-    touch-action: none;
-  }
-
-  #wikiUserListWrap.is-dragging .np-head {
-    cursor: grabbing;
-  }
-</style>
-
-<div id="wikiUserListWrap" class="wiki-modal-wrap is-draggable-window" style="display: none;">
-  <div class="np-head">
-    <h2 class="np-title">ユーザ一覧</h2>
-    <button type="button" class="np-close" onclick="toggleUserListWindow(false)" aria-label="閉じる">&times;</button>
-  </div>
-
-  <div class="wl-toolbar">
-    <input id="wikiUserSearchInput" type="text" class="np-input" placeholder="ユーザ名・ID・称号で検索">
-    <button type="button" id="wikiUserRefreshBtn" class="wl-btn" onclick="requestWikiUserList()">更新</button>
-  </div>
-
-  <div class="wl-table-wrap">
-    <table class="wl-table">
-      <thead>
-        <tr>
-          <th>No</th>
-          <th>ユーザ名 / ID</th>
-          <th>状態 / ランク</th>
-          <th>Pt</th>
-          <th>操作</th>
-        </tr>
-      </thead>
-      <tbody id="wikiUserListBody">
-        <tr>
-          <td colspan="5" class="wl-empty">読み込み中...</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-</div>
-
-<script>
-(function () {
-  var wrap = document.getElementById('wikiUserListWrap');
-  if (!wrap) return;
-
-  var header = wrap.querySelector('.np-head');
-  var isDragging = false;
-  var startClientX = 0;
-  var startClientY = 0;
-  var startLeft = 0;
-  var startTop = 0;
-  var hasCustomPosition = false;
-
-  function centerWindow() {
-    wrap.style.left = '50%';
-    wrap.style.top = '50%';
-    wrap.style.transform = 'translate(-50%, -50%)';
-    hasCustomPosition = false;
-  }
-
-  function convertToFixedCoords() {
-    var rect = wrap.getBoundingClientRect();
-    wrap.style.transform = 'none';
-    wrap.style.left = rect.left + 'px';
-    wrap.style.top = rect.top + 'px';
-    hasCustomPosition = true;
-    return rect;
-  }
-
-  function clampPosition(nextLeft, nextTop) {
-    var rect = wrap.getBoundingClientRect();
-    var minMargin = 8;
-    var maxLeft = Math.max(minMargin, window.innerWidth - rect.width - minMargin);
-    var maxTop = Math.max(minMargin, window.innerHeight - rect.height - minMargin);
-    var clampedLeft = Math.min(Math.max(minMargin, nextLeft), maxLeft);
-    var clampedTop = Math.min(Math.max(minMargin, nextTop), maxTop);
-    wrap.style.left = clampedLeft + 'px';
-    wrap.style.top = clampedTop + 'px';
-  }
-
-  function onPointerDown(e) {
-    if (e.button !== undefined && e.button !== 0) return;
-    if (e.target && e.target.closest('button, input, textarea, select, a')) return;
-
-    var rect = convertToFixedCoords();
-    isDragging = true;
-    startClientX = e.clientX;
-    startClientY = e.clientY;
-    startLeft = rect.left;
-    startTop = rect.top;
-    wrap.classList.add('is-dragging');
-
-    if (header && typeof header.setPointerCapture === 'function' && e.pointerId !== undefined) {
-      try { header.setPointerCapture(e.pointerId); } catch (_) {}
-    }
-    e.preventDefault();
-  }
-
-  function onPointerMove(e) {
-    if (!isDragging) return;
-    var dx = e.clientX - startClientX;
-    var dy = e.clientY - startClientY;
-    clampPosition(startLeft + dx, startTop + dy);
-  }
-
-  function onPointerUp(e) {
-    if (!isDragging) return;
-    isDragging = false;
-    wrap.classList.remove('is-dragging');
-    if (header && typeof header.releasePointerCapture === 'function' && e && e.pointerId !== undefined) {
-      try { header.releasePointerCapture(e.pointerId); } catch (_) {}
-    }
-  }
-
-  if (header) {
-    header.addEventListener('pointerdown', onPointerDown);
-  }
-  document.addEventListener('pointermove', onPointerMove);
-  document.addEventListener('pointerup', onPointerUp);
-  document.addEventListener('pointercancel', onPointerUp);
-
-  window.addEventListener('resize', function () {
-    if (!hasCustomPosition) return;
-    var rect = wrap.getBoundingClientRect();
-    clampPosition(rect.left, rect.top);
-  });
-
-  window.toggleUserListWindow = function (show) {
-    var computed = window.getComputedStyle(wrap).display;
-    var isVisible = computed !== 'none';
-    var nextShow = (typeof show === 'boolean') ? show : !isVisible;
-
-    if (nextShow) {
-      if (!hasCustomPosition) {
-        centerWindow();
-      }
-      wrap.style.setProperty('display', 'block', 'important');
-      if (typeof window.requestWikiUserList === 'function') {
-        window.requestWikiUserList();
-      }
-    } else {
-      wrap.style.setProperty('display', 'none', 'important');
-    }
-  };
-
-  window.toggleNewUserListWindow = window.toggleUserListWindow;
-})();
-</script>
-
-<script>
-(function () {
-  var allUsers = [];
-
-  window.toggleUserListWindow = function (show) {
-    var wrap = document.getElementById('wikiUserListWrap');
-    if (!wrap) return;
-    var nextShow = (typeof show === 'boolean') ? show : (wrap.style.display === 'none');
-    wrap.style.display = nextShow ? '' : 'none';
-    if (nextShow && allUsers.length === 0 && typeof window.requestWikiUserList === 'function') {
-      window.requestWikiUserList();
-    }
-  };
-
-  window.renderWikiUserList = function (users) {
-    if (Array.isArray(users)) {
-      allUsers = users;
-    }
-    var tbody = document.getElementById('wikiUserListBody');
-    var input = document.getElementById('wikiUserSearchInput');
-    if (!tbody) return;
-
-    var q = input ? input.value.trim().toLowerCase() : '';
-    var filtered = allUsers.filter(function (u) {
-      if (!q) return true;
-      var name = String(u.name || '').toLowerCase();
-      var id = String(u.id || '').toLowerCase();
-      var rank = String(u.rank || '').toLowerCase();
-      return name.indexOf(q) !== -1 || id.indexOf(q) !== -1 || rank.indexOf(q) !== -1;
-    });
-
-    if (filtered.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="5" class="wl-empty">該当するユーザがいません</td></tr>';
-      return;
-    }
-
-    tbody.innerHTML = filtered.map(function (u, idx) {
-      var safeName = String(u.name || '名称未設定').replace(/</g, '&lt;');
-      var safeId = String(u.id || '').replace(/</g, '&lt;');
-      var statusText = u.online ? 'オンライン' : 'オフライン';
-      var rankText = String(u.rank || '-').replace(/</g, '&lt;');
-      var ptText = Number(u.pt || 0).toLocaleString();
-
-      return (
-        '<tr>' +
-          '<td>' + (idx + 1) + '</td>' +
-          '<td><strong>' + safeName + '</strong><br><small>' + safeId + '</small></td>' +
-          '<td>' + statusText + ' / ' + rankText + '</td>' +
-          '<td>' + ptText + '</td>' +
-          '<td><button type="button" class="wl-btn" onclick="openUserProfile(\'' + safeId.replace(/'/g, "\\'") + '\')">表示</button></td>' +
-        '</tr>'
-      );
-    }).join('');
-  };
-
-  window.requestWikiUserList = function () {
-    var tbody = document.getElementById('wikiUserListBody');
-    if (tbody) {
-      tbody.innerHTML = '<tr><td colspan="5" class="wl-empty">読み込み中...</td></tr>';
-    }
-
-    // WebSocketやAPIがある場合はここで送信（例: socket.emit('wiki:getUsers') / fetch('/api/users')）
-    if (window.socket && typeof window.socket.emit === 'function') {
-      window.socket.emit('wiki:getUsers');
-      return;
-    }
-
-    // フォールバック用サンプルデータ
-    setTimeout(function () {
-      window.renderWikiUserList([
-        { id: 'u_001', name: 'PlayerA', online: true, rank: '村長', pt: 1240 },
-        { id: 'u_002', name: 'PlayerB', online: false, rank: '住民', pt: 580 }
-      ]);
-    }, 150);
-  };
-
-  var searchInput = document.getElementById('wikiUserSearchInput');
-  if (searchInput) {
-    searchInput.addEventListener('input', function () {
-      window.renderWikiUserList();
-    });
-  }
-})();
-</script>
-
 <!-- 拾った画像格納ウィンドウ本体（最初は隠しておく） -->
 <div id="photo-window" style="display: none;">
   <div class="photo-window-header">
@@ -1425,45 +1179,292 @@
     backdrop-filter: blur(4px);
 "></div>
 
-<div id="login-overlay" style="display:none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(34, 24, 14, 0.72); backdrop-filter: blur(6px); align-items: center; justify-content: center; z-index: 9999;">
-  <div class="login-shell ac-shell">
+<!-- ログイン画面（スクロール不要・2カラムネオンUI版） -->
+<style>
+  #login-overlay * {
+    box-sizing: border-box;
+  }
+  .login-shell {
+    background: radial-gradient(circle at top left, rgba(30, 35, 58, 0.96), rgba(11, 13, 22, 0.98));
+    border: 1px solid rgba(99, 102, 241, 0.28);
+    border-radius: 18px;
+    width: 680px;
+    max-width: 94vw;
+    padding: 28px;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.75), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    color: #f8fafc;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    position: relative;
+    overflow: hidden;
+  }
+  .login-shell::before {
+    content: "";
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    height: 3px;
+    background: linear-gradient(90deg, #38bdf8, #818cf8, #e879f9);
+  }
+  .login-grid {
+    display: grid;
+    grid-template-columns: 1.25fr 0.95fr;
+    gap: 24px;
+    align-items: stretch;
+  }
+  @media (max-width: 640px) {
+    .login-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+  .login-field {
+    width: 100%;
+    background: rgba(15, 23, 42, 0.75);
+    border: 1px solid rgba(148, 163, 184, 0.2);
+    border-radius: 8px;
+    padding: 11px 14px;
+    color: #fff;
+    font-size: 15px;
+    outline: none;
+    transition: border-color 0.2s, box-shadow 0.2s;
+  }
+  .login-field:focus {
+    border-color: #60a5fa;
+    box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.2);
+  }
+  .ch-btn-grid-new {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+  }
+  .ch-btn-grid-new .ch-btn {
+    background: rgba(15, 23, 42, 0.7);
+    border: 1px solid rgba(148, 163, 184, 0.2);
+    border-radius: 7px;
+    padding: 8px 6px;
+    color: #cbd5e1;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .ch-btn-grid-new .ch-btn:hover {
+    border-color: rgba(96, 165, 250, 0.6);
+    color: #fff;
+  }
+  .ch-btn-grid-new .ch-btn.active {
+    background: linear-gradient(135deg, rgba(59, 130, 246, 0.28), rgba(99, 102, 241, 0.28));
+    border-color: #60a5fa;
+    color: #ffffff;
+    box-shadow: 0 0 12px rgba(59, 130, 246, 0.25);
+  }
+  /* 8件表示（見切れ防止） */
+  #login-activity-log.feed-ticker {
+    background: rgba(7, 10, 18, 0.75);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 10px;
+    padding: 8px 10px;
+    font-size: 11px;
+    color: #cbd5e1;
+    height: 266px;
+    overflow-y: auto;
+    overflow-x: hidden;
+    scrollbar-width: thin;
+    display: flex;
+    flex-direction: column-reverse;
+    justify-content: flex-end;
+    gap: 6px;
+  }
+  #login-activity-log.feed-ticker > div {
+    background: rgba(255, 255, 255, 0.03);
+    border-left: 2px solid currentColor;
+    padding: 0 8px;
+    border-radius: 4px;
+    height: 26px;
+    line-height: 26px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    flex-shrink: 0;
+  }
+</style>
+
+<style>
+  .login-shell {
+    width: min(1140px, 95vw);
+    max-height: 92vh;
+    overflow-y: auto;
+    background: #0b101b;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 16px;
+    padding: 20px 24px;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.7);
+    color: #e2e8f0;
+    box-sizing: border-box;
+  }
+
+  .login-grid {
+    display: grid;
+    grid-template-columns: 330px 1fr;
+    gap: 18px;
+    align-items: stretch;
+  }
+
+  @media (max-width: 860px) {
+    .login-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  .purpose-box {
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+  }
+
+  .purpose-mode-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+
+  .purpose-mode-btns {
+    display: inline-flex;
+    gap: 6px;
+  }
+
+  .purpose-mode-btn {
+    background: rgba(30, 41, 59, 0.85);
+    color: #cbd5e1;
+    border: 1px solid rgba(148, 163, 184, 0.25);
+    border-radius: 7px;
+    padding: 4px 10px;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .purpose-mode-btn.is-play-active {
+    background: rgba(37, 99, 235, 0.35);
+    border-color: #60a5fa;
+    color: #fff;
+  }
+
+  .purpose-mode-btn.is-wiki-active {
+    background: rgba(16, 185, 129, 0.25);
+    border-color: #34d399;
+    color: #ecfdf5;
+  }
+
+  .purpose-enter-status {
+    font-size: 10px;
+    color: #94a3b8;
+  }
+
+  .purpose-blocks-wrap {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+    gap: 6px;
+    max-height: 175px;
+    overflow-y: auto;
+    padding-right: 2px;
+  }
+
+  .purpose-link-block {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    background: rgba(30, 41, 59, 0.72);
+    border: 1px solid rgba(148, 163, 184, 0.2);
+    border-radius: 7px;
+    padding: 5px 7px;
+    text-decoration: none;
+    color: #f8fafc;
+    font-size: 10px;
+    font-weight: 700;
+    min-width: 0;
+  }
+
+  .purpose-link-block:hover {
+    border-color: #38bdf8;
+    background: rgba(37, 99, 235, 0.22);
+  }
+
+  .purpose-link-block.is-selected {
+    border-color: #34d399;
+    background: rgba(16, 185, 129, 0.18);
+  }
+
+  .purpose-link-block.is-off {
+    opacity: 0.52;
+  }
+
+  .purpose-link-block img {
+    width: 18px;
+    height: 18px;
+    object-fit: contain;
+    flex-shrink: 0;
+  }
+
+  .purpose-link-label {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    flex: 1;
+  }
+
+  .purpose-mark {
+    font-size: 9px;
+    padding: 0 4px;
+    border-radius: 4px;
+    flex-shrink: 0;
+  }
+
+  .mark-o { background: #065f46; color: #6ee7b7; }
+  .mark-d { background: #92400e; color: #fde68a; }
+  .mark-x { background: #334155; color: #94a3b8; }
+</style>
+
+<div id="login-overlay" style="display:none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(6, 8, 15, 0.86); backdrop-filter: blur(10px); align-items: center; justify-content: center; z-index: 9999;">
+  <div class="login-shell">
 
     <!-- トップバー -->
-    <div class="ac-topbar">
+    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; padding-bottom: 12px; border-bottom: 1px solid rgba(255,255,255,0.07);">
       <div>
         <div style="display: flex; align-items: center; gap: 8px;">
-          <span class="ac-leaf-badge">🍃</span>
-          <h2 class="ac-title">IMG PROJECT</h2>
+          <span style="display: inline-block; width: 8px; height: 8px; border-radius: 2px; background: linear-gradient(135deg, #38bdf8, #818cf8); transform: rotate(45deg);"></span>
+          <h2 style="margin: 0; font-size: 20px; letter-spacing: 2px; color: #fff; font-weight: 800;">IMG PROJECT</h2>
         </div>
-        <p id="form-mode-desc" class="ac-subtitle">WELCOME TO THE VILLAGE GATE</p>
+        <p id="form-mode-desc" style="color: #64748b; font-size: 10px; margin: 4px 0 0 16px; letter-spacing: 1px;">ENTER THE VIRTUAL WORLD</p>
       </div>
 
-      <div class="ac-status-pill">
-        <span class="ac-status-dot"></span>
+      <div style="display: flex; align-items: center; gap: 7px; font-size: 10px; font-weight: 700; letter-spacing: 0.8px; color: #4ade80; background: rgba(34, 197, 94, 0.12); padding: 5px 12px; border-radius: 999px; border: 1px solid rgba(74, 222, 128, 0.25);">
+        <span style="width: 6px; height: 6px; background-color: #4ade80; border-radius: 50%; box-shadow: 0 0 8px #4ade80;"></span>
         SERVER ONLINE
       </div>
     </div>
 
     <!-- メイン2カラム -->
-    <div class="login-grid ac-grid">
+    <div class="login-grid">
 
       <!-- 左カラム：認証＆チャンネル -->
-      <div class="ac-panel" style="display: flex; flex-direction: column; justify-content: space-between;">
+      <div style="display: flex; flex-direction: column; justify-content: space-between;">
         <div>
-          <div style="display: flex; flex-direction: column; gap: 11px; margin-bottom: 14px;">
+          <div style="display: flex; flex-direction: column; gap: 12px; margin-bottom: 16px;">
             <div>
-              <label class="ac-label">IDENTIFIER / NAME</label>
-              <input type="text" id="user-name-input" class="login-input login-field ac-field" placeholder="プレイヤー名" maxlength="10">
+              <label style="display: block; font-size: 10px; font-weight: 700; color: #94a3b8; margin-bottom: 5px; letter-spacing: 0.8px;">IDENTIFIER / NAME</label>
+              <input type="text" id="user-name-input" class="login-input login-field" placeholder="プレイヤー名" maxlength="10">
             </div>
             <div>
-              <label class="ac-label">PASSWORD</label>
-              <input type="password" id="user-pass-input" class="login-input login-field ac-field" placeholder="••••••••" autocomplete="new-password">
+              <label style="display: block; font-size: 10px; font-weight: 700; color: #94a3b8; margin-bottom: 5px; letter-spacing: 0.8px;">PASSWORD</label>
+              <input type="password" id="user-pass-input" class="login-input login-field" placeholder="••••••••" autocomplete="new-password">
             </div>
           </div>
 
-          <div style="margin-bottom: 12px;">
-            <label class="ac-label">SELECT CHANNEL</label>
-            <div class="ch-btn-grid ch-btn-grid-new ac-ch-grid">
+          <div style="margin-bottom: 14px;">
+            <label style="display: block; font-size: 10px; font-weight: 700; color: #94a3b8; margin-bottom: 6px; letter-spacing: 0.8px;">SELECT CHANNEL</label>
+            <div class="ch-btn-grid ch-btn-grid-new">
               <button type="button" id="ch-btn-1" class="ch-btn active" onclick="selectChannel(1)">01 (0人)</button>
               <button type="button" id="ch-btn-2" class="ch-btn" onclick="selectChannel(2)">02 (0人)</button>
               <button type="button" id="ch-btn-3" class="ch-btn" onclick="selectChannel(3)">03 (0人)</button>
@@ -1474,220 +1475,244 @@
         </div>
 
         <div>
-          <div id="login-error" style="font-size: 11px; font-weight: 800; color: #c92a2a; margin-bottom: 8px; min-height: 15px; text-align: center;"></div>
+          <div id="login-error" style="font-size: 11px; color: #f87171; margin-bottom: 10px; min-height: 15px; text-align: center;"></div>
 
           <div style="display: flex; flex-direction: column; gap: 8px;">
-            <button id="start-game-btn" type="button" class="primary-btn ac-login-btn">ログインして遊ぶ</button>
-            <button id="register-btn" type="button" class="primary-btn ac-register-btn">アカウント新規登録</button>
+            <button id="start-game-btn" type="button" class="primary-btn" style="width: 100%; background: linear-gradient(135deg, #4f46e5, #2563eb); border: none; border-radius: 8px; padding: 12px; color: #fff; font-weight: 700; font-size: 14px; letter-spacing: 0.5px; cursor: pointer; box-shadow: 0 6px 18px rgba(37, 99, 235, 0.35);">ログインして遊ぶ</button>
+            <button id="register-btn" type="button" class="primary-btn" style="width: 100%; background: rgba(232, 121, 249, 0.06); border: 1px solid rgba(232, 121, 249, 0.28); border-radius: 8px; padding: 9px; color: #f0abfc; font-size: 12px; font-weight: 600; cursor: pointer;">アカウント新規登録</button>
           </div>
         </div>
       </div>
 
-      <!-- 右カラム：最新アクティビティ ＋ 5大情報ゲート ＋ 何しに来た？統合メニュー -->
-      <div class="ac-panel" style="display: flex; flex-direction: column; justify-content: space-between;">
+      <!-- 右カラム：最新アクティビティ ＋ 何しに来た？メニュー -->
+      <div style="background: rgba(15, 23, 42, 0.45); border: 1px solid rgba(255, 255, 255, 0.06); border-radius: 12px; padding: 14px; display: flex; flex-direction: column; justify-content: space-between;">
         <div>
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
-            <span class="ac-label" style="margin-bottom: 0;">NETWORK FEED</span>
-            <span style="font-size: 9px; font-weight: 800; color: #2d6a30; background: #dcfce7; border: 1.5px solid #86efac; padding: 2px 8px; border-radius: 999px; font-family: monospace;">LATEST 4</span>
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+            <span style="font-size: 10px; font-weight: 700; color: #94a3b8; letter-spacing: 0.8px;">NETWORK FEED</span>
+            <span style="font-size: 9px; color: #38bdf8; background: rgba(56, 189, 248, 0.12); border: 1px solid rgba(56, 189, 248, 0.25); padding: 2px 7px; border-radius: 4px; font-family: monospace;">LATEST 4</span>
           </div>
 
-          <div id="login-activity-log" class="feed-ticker ac-feed">
-            <div style="color: #c92a2a; display: flex; align-items: center; gap: 6px;">
-              <span style="font-size: 9px; opacity: 0.75; font-family: monospace;">[18:40]</span> PlayerB がログアウトしました
+          <div id="login-activity-log" class="feed-ticker">
+            <div style="color: #ff6b6b; display: flex; align-items: center; gap: 6px;">
+              <span style="font-size: 9px; opacity: 0.7; font-family: monospace;">[18:40]</span> PlayerB がログアウトしました
             </div>
-            <div style="color: #2b8a3e; display: flex; align-items: center; gap: 6px;">
-              <span style="font-size: 9px; opacity: 0.75; font-family: monospace;">[18:42]</span> PlayerA がログインしました
-            </div>
-          </div>
-
-          <!-- 5大情報ゲート（アプリ・ゲーム・本・動画・音楽） -->
-          <div class="ac-gate-section">
-            <div class="ac-gate-header">
-              <span>🌿 情報ゲート（きょうの行き先）</span>
-              <span id="ac-gate-status-label" style="font-size: 10px; color: #4a7c4c;">ゲートを選んでください</span>
-            </div>
-            <div class="ac-gate-grid" id="ac-info-gate-grid">
-              <button type="button" class="ac-gate-btn" data-gate="app" onclick="selectInfoGate('app', this)">
-                <img class="ac-gate-icon" src="./img/imgapp.png" alt="アプリ" onerror="this.style.display='none'">
-                <span>📱 アプリ</span>
-                <span class="ac-gate-sub">APP / 登録</span>
-              </button>
-              <button type="button" class="ac-gate-btn" data-gate="game" onclick="selectInfoGate('game', this)">
-                <img class="ac-gate-icon" src="./img/imggame.png" alt="ゲーム" onerror="this.style.display='none'">
-                <span>🎮 ゲーム</span>
-                <span class="ac-gate-sub">GAME / 登録</span>
-              </button>
-              <button type="button" class="ac-gate-btn" data-gate="book" onclick="selectInfoGate('book', this)">
-                <img class="ac-gate-icon" src="./img/imgbook.png" alt="本" onerror="this.style.display='none'">
-                <span>📚 本</span>
-                <span class="ac-gate-sub">BOOK / 登録</span>
-              </button>
-              <button type="button" class="ac-gate-btn" data-gate="video" onclick="selectInfoGate('video', this)">
-                <img class="ac-gate-icon" src="./img/imgvideo.png" alt="動画" onerror="this.style.display='none'">
-                <span>🎬 動画</span>
-                <span class="ac-gate-sub">VIDEO / 登録</span>
-              </button>
-              <button type="button" class="ac-gate-btn" data-gate="music" onclick="selectInfoGate('music', this)">
-                <img class="ac-gate-icon" src="./img/imgmusic.png" alt="音楽" onerror="this.style.display='none'">
-                <span>🎵 音楽</span>
-                <span class="ac-gate-sub">MUSIC / 登録</span>
-              </button>
+            <div style="color: #4CAF50; display: flex; align-items: center; gap: 6px;">
+              <span style="font-size: 9px; opacity: 0.7; font-family: monospace;">[18:42]</span> PlayerA がログインしました
             </div>
           </div>
 
           <!-- 今日は何しに来た？（遊び＋探索 / wiki Enter分離 ＋ 全ブロック） -->
-          <div class="purpose-box ac-purpose-box">
+          <div class="purpose-box">
             <div class="purpose-mode-row">
               <div class="purpose-mode-btns">
-                <button type="button" id="enter-mode-play" class="purpose-mode-btn ac-mode-btn is-play-active">遊び＋探索 (Enter: ログイン)</button>
-                <button type="button" id="enter-mode-wiki" class="purpose-mode-btn ac-mode-btn">wiki (Enter: wiki移動)</button>
+                <button type="button" id="enter-mode-play" class="purpose-mode-btn is-play-active">遊び＋探索 (Enter: ログイン)</button>
+                <button type="button" id="enter-mode-wiki" class="purpose-mode-btn">wiki (Enter: wiki移動)</button>
               </div>
-              <span id="purpose-enter-status" class="purpose-enter-status ac-status-text">Enter → ログインして遊ぶ</span>
+              <span id="purpose-enter-status" class="purpose-enter-status">Enter → ログインして遊ぶ</span>
             </div>
 
-            <!-- カテゴリ統合メニューボタン群 -->
-            <div id="purpose-category-menu-bar" class="ac-cat-menu-bar">
-              <button type="button" class="purpose-cat-menu-btn is-active" data-cat-target="portal" onclick="selectPurposeCategoryMenu('portal', this)">📌 案内・ポータル</button>
-              <button type="button" class="purpose-cat-menu-btn" data-cat-target="article" onclick="selectPurposeCategoryMenu('article', this)">📄 記事・コラム・シリーズ</button>
-              <button type="button" class="purpose-cat-menu-btn" data-cat-target="media" onclick="selectPurposeCategoryMenu('media', this)">🖼️ 画像・フォト・ギャラリー</button>
-              <button type="button" class="purpose-cat-menu-btn" data-cat-target="community" onclick="selectPurposeCategoryMenu('community', this)">👥 交流・プロフ・活動</button>
-              <button type="button" class="purpose-cat-menu-btn" data-cat-target="tools" onclick="selectPurposeCategoryMenu('tools', this)">🛠️ 創作・メディア・ツール</button>
-              <button type="button" class="purpose-cat-menu-btn" data-cat-target="all" onclick="selectPurposeCategoryMenu('all', this)">📋 すべて表示</button>
-            </div>
-
-            <div id="purpose-active-cat-heading" style="font-size: 10px; color: #7c5836; margin-bottom: 5px; font-weight: 800;">
-              📌 案内・ポータル（全項目）
-            </div>
-
-            <div class="purpose-blocks-wrap ac-blocks-wrap" id="purpose-blocks-wrap">
-              <!-- 📌 案内・ポータル -->
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="portal" href="//imgwiki.net/" target="_blank" rel="noopener" title="屋号1"><img src="./img/imgwiki.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">imgwiki</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="portal" href="//imgdata.net/" target="_blank" rel="noopener" title="屋号2"><img src="./img/imgdata.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">imgdata</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="portal" href="//imgtop.net/" target="_blank" rel="noopener" title="マイページTOP"><img src="./img/imgtop.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">マイページTOP</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="portal" href="//imgcenter.net/" target="_blank" rel="noopener" title="公式ページ"><img src="./img/imgcenter.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">公式ページ</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="portal" href="//imgcenter.net/" target="_blank" rel="noopener" title="要望"><img src="./img/imgcenter.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">要望</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="portal" href="//imgnext.net/" target="_blank" rel="noopener" title="未来展望"><img src="./img/imgnext.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">未来展望</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="portal" href="//imginfo.net/" target="_blank" rel="noopener" title="お知らせ"><img src="./img/imginfo.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">お知らせ</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="portal" href="//imgmenu.net/" target="_blank" rel="noopener" title="メニュー"><img src="./img/imgmenu.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">メニュー</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="portal" href="//imgtoday.net/" target="_blank" rel="noopener" title="今日の出来事"><img src="./img/imgtoday.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">今日の出来事</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="portal" href="//imghelp.net" target="_blank" rel="noopener" title="ヘルプ"><img src="./img/imghelp.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">ヘルプ</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="portal" href="//imgwork.net" target="_blank" rel="noopener" title="進捗表"><img src="./img/imgwork.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">進捗表</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="portal" href="//imgwork.net/" target="_blank" rel="noopener" title="記事やることリスト"><img src="./img/imgwork.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">やることリスト</span><span class="purpose-mark mark-x">×</span></a>
-
-              <!-- 📄 記事・コラム・シリーズ -->
-              <a class="purpose-link-block ac-link-block" data-purpose-cat="article" href="//imgnew.net/page/" target="_blank" rel="noopener" title="新規記事作成"><img src="./img/imgnew.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">新規記事作成</span><span class="purpose-mark mark-o">〇</span></a>
-              <a class="purpose-link-block ac-link-block" data-purpose-cat="article" href="//imgnew.net/column/" target="_blank" rel="noopener" title="新規コラム作成"><img src="./img/imgnew.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">新規コラム作成</span><span class="purpose-mark mark-o">〇</span></a>
-              <a class="purpose-link-block ac-link-block" data-purpose-cat="article" href="//imgnew.net/series/" target="_blank" rel="noopener" title="新規カテゴリシリーズ作成"><img src="./img/imggallery.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">新規シリーズ</span><span class="purpose-mark mark-o">〇</span></a>
-              <a class="purpose-link-block ac-link-block" data-purpose-cat="article" href="//imgtable.net/table/" target="_blank" rel="noopener" title="新規表登録"><img src="./img/imgtable.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">新規表登録</span><span class="purpose-mark mark-o">〇</span></a>
-              <a class="purpose-link-block ac-link-block" data-purpose-cat="article" href="//imgmain.net" target="_blank" rel="noopener" title="記事個別閲覧"><img src="./img/imgmain.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">記事個別閲覧</span><span class="purpose-mark mark-d">△</span></a>
-              <a class="purpose-link-block ac-link-block" data-purpose-cat="article" href="//imghistory.net" target="_blank" rel="noopener" title="記事履歴"><img src="./img/imghistory.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">記事履歴</span><span class="purpose-mark mark-d">△</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="article" href="//imgchange.net" target="_blank" rel="noopener" title="最終更新"><img src="./img/imgchange.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">最終更新</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="article" href="//imgstyle.net" target="_blank" rel="noopener" title="記事設定"><img src="./img/imgstyle.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">記事設定</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block" data-purpose-cat="article" href="//imgindex.net/edit/" target="_blank" rel="noopener" title="記事目次の編集"><img src="./img/imgindex.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">記事目次編集</span><span class="purpose-mark mark-d">△</span></a>
-              <a class="purpose-link-block ac-link-block" data-purpose-cat="article" href="//imglist.net/" target="_blank" rel="noopener" title="コンテンツ一覧"><img src="./img/imglist.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">コンテンツ一覧</span><span class="purpose-mark mark-d">△</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="article" href="//imgsearch.net/" target="_blank" rel="noopener" title="記事検索"><img src="./img/imgsearch.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">記事検索</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block" data-purpose-cat="article" href="//imgmap.net/" target="_blank" rel="noopener" title="カテゴリシリーズマップ"><img src="./img/imgmap.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">シリーズマップ</span><span class="purpose-mark mark-d">△</span></a>
-              <a class="purpose-link-block ac-link-block" data-purpose-cat="article" href="//imgmap.net/" target="_blank" rel="noopener" title="カテゴリシリーズ記事登録"><img src="./img/imgmap.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">シリーズ記事登録</span><span class="purpose-mark mark-d">△</span></a>
-              <a class="purpose-link-block ac-link-block" data-purpose-cat="article" href="//imgindex.net/summary/" target="_blank" rel="noopener" title="要約を書く"><img src="./img/imgindex.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">要約を書く</span><span class="purpose-mark mark-d">△</span></a>
-              <a class="purpose-link-block ac-link-block" data-purpose-cat="article" href="//imgindex.net/subtitle/" target="_blank" rel="noopener" title="サブタイトルを書く"><img src="./img/imgindex.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">サブタイを書く</span><span class="purpose-mark mark-d">△</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="article" href="//PageRelease/" target="_blank" rel="noopener" title="記事解放"><img src="./img/imgskill.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">記事解放</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block" data-purpose-cat="article" href="//imgcover.net/" target="_blank" rel="noopener" title="記事サムネイルの変更"><img src="./img/imgcover.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">記事サムネ変更</span><span class="purpose-mark mark-d">△</span></a>
-              <a class="purpose-link-block ac-link-block" data-purpose-cat="article" href="//imgfreeze.net/" target="_blank" rel="noopener" title="記事の凍結・解凍"><img src="./img/imgfreeze.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">記事凍結・解凍</span><span class="purpose-mark mark-d">△</span></a>
-              <a class="purpose-link-block ac-link-block" data-purpose-cat="article" href="//imgvote.net/" target="_blank" rel="noopener" title="記事のサムネイルマッチ投票"><img src="./img/imgvote.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">サムネ投票</span><span class="purpose-mark mark-d">△</span></a>
-              <a class="purpose-link-block ac-link-block" data-purpose-cat="article" href="//imgindex.net/upgrade/" target="_blank" rel="noopener" title="記事枠拡張"><img src="./img/imgindex.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">記事枠拡張</span><span class="purpose-mark mark-d">△</span></a>
-              <a class="purpose-link-block ac-link-block" data-purpose-cat="article" href="//imgmemo.net/" target="_blank" rel="noopener" title="記事コメント"><img src="./img/imgmemo.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">記事コメント</span><span class="purpose-mark mark-d">△</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="article" href="//imgmemo.net" target="_blank" rel="noopener" title="記事いいね"><img src="./img/imgmemo.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">記事いいね</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="article" href="//imgmedal.net/" target="_blank" rel="noopener" title="記事ランク情報"><img src="./img/imgmedal.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">記事ランク情報</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="article" href="//PageRankUP/" target="_blank" rel="noopener" title="記事ランクアップ"><img src="./img/imgmedal.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">記事ランクUP</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block" data-purpose-cat="article" href="//imgnote.net/edit" target="_blank" rel="noopener" title="コラム編集"><img src="./img/imgnote.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">コラム編集</span><span class="purpose-mark mark-d">△</span></a>
-              <a class="purpose-link-block ac-link-block" data-purpose-cat="article" href="//imgnote.net/cover/" target="_blank" rel="noopener" title="コラムサムネイルの変更"><img src="./img/imgnote.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">コラムサムネ変更</span><span class="purpose-mark mark-d">△</span></a>
-              <a class="purpose-link-block ac-link-block" data-purpose-cat="article" href="//imgnote.net/freeze/" target="_blank" rel="noopener" title="コラムの凍結・解凍"><img src="./img/imgnote.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">コラム凍結・解凍</span><span class="purpose-mark mark-d">△</span></a>
-              <a class="purpose-link-block ac-link-block" data-purpose-cat="article" href="//imgnote.net/rank" target="_blank" rel="noopener" title="コラムランクアップ"><img src="./img/imgnote.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">コラムランクUP</span><span class="purpose-mark mark-d">△</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="article" href="//imgnote.net" target="_blank" rel="noopener" title="コラムタグ"><img src="./img/imgnote.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">コラムタグ</span><span class="purpose-mark mark-x">×</span></a>
-
-              <!-- 🖼️ 画像・フォト・ギャラリー -->
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="media" href="//imglibrary.net/" target="_blank" rel="noopener" title="ライブラリ"><img src="./img/imglibrary.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">ライブラリ</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="media" href="//imgcollection.net" target="_blank" rel="noopener" title="コレクション(デジタル)"><img src="./img/imgcollection.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">コレクション1</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="media" href="//imgcollection.net" target="_blank" rel="noopener" title="コレクション(公開画像)"><img src="./img/imgcollection.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">コレクション2</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="media" href="//imgclip.net" target="_blank" rel="noopener" title="クリップ"><img src="./img/imgclip.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">クリップ</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="media" href="//imggallery.net" target="_blank" rel="noopener" title="ギャラリー"><img src="./img/imggallery.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">ギャラリー</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="media" href="//imgstudio.net" target="_blank" rel="noopener" title="工房"><img src="./img/imgstudio.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">工房</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="media" href="//imgstudio.net" target="_blank" rel="noopener" title="記事アクセス数"><img src="./img/imgstudio.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">記事アクセス数</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="media" href="//imgstudio.net" target="_blank" rel="noopener" title="ユーザの成果"><img src="./img/imgstudio.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">ユーザの成果</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="media" href="//imgstudio.net" target="_blank" rel="noopener" title="記事削除"><img src="./img/imgstudio.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">記事削除</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="media" href="//imglibrary.net/" target="_blank" rel="noopener" title="新規アルバム作成"><img src="./img/imglibrary.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">新規アルバム</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="media" href="//imgphoto.net/" target="_blank" rel="noopener" title="写真の投稿"><img src="./img/imgphoto.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">写真の投稿</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="media" href="//imgdraw.net/" target="_blank" rel="noopener" title="イラストの投稿"><img src="./img/imgdraw.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">イラスト投稿</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="media" href="//imgdraw.net/" target="_blank" rel="noopener" title="新規イラスト登録"><img src="./img/imgdraw.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">新規イラスト登録</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="media" href="//imgdraw.net/" target="_blank" rel="noopener" title="記事ギャラリー"><img src="./img/imgdraw.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">記事ギャラリー</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block" data-purpose-cat="media" href="//imgcrop.net/" target="_blank" rel="noopener" title="フォトアップロード"><img src="./img/imgcrop.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">フォトUP</span><span class="purpose-mark mark-d">△</span></a>
-              <a class="purpose-link-block ac-link-block" data-purpose-cat="media" href="//imgmeta.net/rename" target="_blank" rel="noopener" title="フォトリネーム"><img src="./img/imgmeta.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">フォトリネーム</span><span class="purpose-mark mark-d">△</span></a>
-              <a class="purpose-link-block ac-link-block" data-purpose-cat="media" href="//imgmeta.net/memo" target="_blank" rel="noopener" title="フォトメモ"><img src="./img/imgmeta.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">フォトメモ</span><span class="purpose-mark mark-d">△</span></a>
-              <a class="purpose-link-block ac-link-block" data-purpose-cat="media" href="//imgmeta.net/rank" target="_blank" rel="noopener" title="フォトランクアップ"><img src="./img/imgmeta.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">フォトランクUP</span><span class="purpose-mark mark-d">△</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="media" href="//imgmeta.net" target="_blank" rel="noopener" title="フォトタグ"><img src="./img/imgmeta.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">フォトタグ</span><span class="purpose-mark mark-x">×</span></a>
-
-              <!-- 👥 交流・プロフ・活動 -->
-              <a class="purpose-link-block ac-link-block" data-purpose-cat="community" href="//imgdoor.net" target="_blank" rel="noopener" title="ログイン"><img src="./img/imgdoor.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">ログイン</span><span class="purpose-mark mark-d">△</span></a>
-              <a class="purpose-link-block ac-link-block" data-purpose-cat="community" href="//imgdoor.net/send" target="_blank" rel="noopener" title="新規ユーザ登録"><img src="./img/imgdoor.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">新規ユーザ登録</span><span class="purpose-mark mark-d">△</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="community" href="//imgdiary.net" target="_blank" rel="noopener" title="日記"><img src="./img/imgdiary.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">日記</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="community" href="//imgdiary.net" target="_blank" rel="noopener" title="体調管理"><img src="./img/imgdiary.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">体調管理</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="community" href="//imgteam.net" target="_blank" rel="noopener" title="チーム"><img src="./img/imgteam.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">チーム</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="community" href="//imgteam.net" target="_blank" rel="noopener" title="新規チーム結成"><img src="./img/imgteam.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">新規チーム結成</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="community" href="//imgmember.net" target="_blank" rel="noopener" title="メンバー"><img src="./img/imgmember.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">メンバー</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="community" href="//CreateCircle/" target="_blank" rel="noopener" title="新規縁作成"><img src="./img/imgcreate.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">新規縁作成</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="community" href="//AccessPromptSite/" target="_blank" rel="noopener" title="縁のDD"><img src="./img/imgdd.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">縁のDD</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="community" href="//UserProfile/" target="_blank" rel="noopener" title="ユーザプロフィール"><img src="./img/imgroom.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">プロフィール</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="community" href="//UserProfileSettings/" target="_blank" rel="noopener" title="ユーザプロフィール設定"><img src="./img/imgdesk.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">プロフィール設定</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="community" href="//imgdesk.net/" target="_blank" rel="noopener" title="ユーザアクション"><img src="./img/imgdesk.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">ユーザアクション</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="community" href="///" target="_blank" rel="noopener" title="ライブ"><img src="./img/imglive.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">ライブ</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="community" href="///" target="_blank" rel="noopener" title="チャット"><img src="./img/imglive.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">チャット</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="community" href="///" target="_blank" rel="noopener" title="ホームページ"><img src="./img/imghp.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">ホームページ</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="community" href="//imgcommunity.net/" target="_blank" rel="noopener" title="コミュニティ"><img src="./img/imgcommunity.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">コミュニティ</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="community" href="///" target="_blank" rel="noopener" title="プレゼント"><span class="purpose-link-label">プレゼント</span><span class="purpose-mark mark-x">×</span></a>
-
-              <!-- 🛠️ 創作・メディア・ツール -->
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="tools" href="//imgchara.net/" target="_blank" rel="noopener" title="記事キャラクター"><img src="./img/imgchara.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">記事キャラ</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="tools" href="///" target="_blank" rel="noopener" title="タグ・ラベル付け"><img src="./img/imgword.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">タグ・ラベル</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="tools" href="///" target="_blank" rel="noopener" title="(オリジナル)単語を登録する"><img src="./img/imgword.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">単語登録</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="tools" href="///" target="_blank" rel="noopener" title="引用文を登録する"><img src="./img/imgtext.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">引用文登録</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="tools" href="//imgad.net/" target="_blank" rel="noopener" title="記事配置広告設定"><img src="./img/imgad.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">広告設定</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="tools" href="//imgcolor.net/" target="_blank" rel="noopener" title="カラーパレット"><img src="./img/imgcolor.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">カラーパレット</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="tools" href="//imgshop.net/" target="_blank" rel="noopener" title="ショップ"><img src="./img/imgshop.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">ショップ</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="tools" href="//imgreview.net/" target="_blank" rel="noopener" title="レビュー"><img src="./img/imgreview.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">レビュー</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="tools" href="///" target="_blank" rel="noopener" title="新規本登録"><img src="./img/imgbook.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">新規本登録</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="tools" href="///" target="_blank" rel="noopener" title="ブック"><img src="./img/imgbook.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">ブック</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="tools" href="///" target="_blank" rel="noopener" title="ゲーム"><img src="./img/imggame.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">ゲーム</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="tools" href="///" target="_blank" rel="noopener" title="新規ゲーム登録"><img src="./img/imggame.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">新規ゲーム登録</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="tools" href="///" target="_blank" rel="noopener" title="動画"><img src="./img/imgvideo.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">動画</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="tools" href="///" target="_blank" rel="noopener" title="新規動画登録"><img src="./img/imgvideo.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">新規動画登録</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="tools" href="///" target="_blank" rel="noopener" title="アプリ"><img src="./img/imgapp.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">アプリ</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="tools" href="///" target="_blank" rel="noopener" title="新規アプリ登録"><img src="./img/imgapp.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">新規アプリ登録</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="tools" href="///" target="_blank" rel="noopener" title="ミュージック"><img src="./img/imgmusic.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">ミュージック</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="tools" href="///" target="_blank" rel="noopener" title="新規ミュージック登録"><img src="./img/imgmusic.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">新規音楽登録</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="tools" href="///" target="_blank" rel="noopener" title="記事テーマソング登録"><img src="./img/imgmusic.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">テーマソング</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="tools" href="//imgorder.net/" target="_blank" rel="noopener" title="オーダー"><img src="./img/imgorder.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">オーダー</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="tools" href="//imgtech.net/" target="_blank" rel="noopener" title="テクニック"><img src="./img/imgtech.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">テクニック</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="tools" href="///" target="_blank" rel="noopener" title="研究"><img src="./img/imgtech.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">研究</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="tools" href="//imganalysis.net/" target="_blank" rel="noopener" title="分析"><img src="./img/imganalysis.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">分析(analysis)</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="tools" href="//imganalytics.net/" target="_blank" rel="noopener" title="分析"><img src="./img/imganalytics.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">分析(analytics)</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="tools" href="//imgtips.net/" target="_blank" rel="noopener" title="豆知識"><img src="./img/imgtips.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">豆知識</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="tools" href="//imgtips.net/" target="_blank" rel="noopener" title="ツール"><img src="./img/imgtips.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">ツール</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="tools" href="///" target="_blank" rel="noopener" title="ブログ"><img src="./img/imgblog.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">ブログ</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="tools" href="///" target="_blank" rel="noopener" title="システム"><img src="./img/imgcms.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">システム</span><span class="purpose-mark mark-x">×</span></a>
-              <a class="purpose-link-block ac-link-block is-off" data-purpose-cat="tools" href="///" target="_blank" rel="noopener" title="その他の操作"><img src="./img/imgcms.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">その他の操作</span><span class="purpose-mark mark-x">×</span></a>
+            <div class="purpose-blocks-wrap" id="purpose-blocks-wrap">
+              <a class="purpose-link-block is-off" href="//imgwiki.net/" target="_blank" rel="noopener" title="屋号1"><img src="./img/imgwiki.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">imgwiki</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="//imgdata.net/" target="_blank" rel="noopener" title="屋号2"><img src="./img/imgdata.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">imgdata</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="//imgtop.net/" target="_blank" rel="noopener" title="マイページTOP"><img src="./img/imgtop.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">マイページTOP</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="//imgcenter.net/" target="_blank" rel="noopener" title="公式ページ"><img src="./img/imgcenter.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">公式ページ</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="//imgcenter.net/" target="_blank" rel="noopener" title="要望"><img src="./img/imgcenter.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">要望</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="//imgnext.net/" target="_blank" rel="noopener" title="未来展望"><img src="./img/imgnext.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">未来展望</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="//imginfo.net/" target="_blank" rel="noopener" title="お知らせ"><img src="./img/imginfo.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">お知らせ</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="//imgmenu.net/" target="_blank" rel="noopener" title="メニュー"><img src="./img/imgmenu.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">メニュー</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="//imgtoday.net/" target="_blank" rel="noopener" title="今日の出来事"><img src="./img/imgtoday.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">今日の出来事</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="//imglibrary.net/" target="_blank" rel="noopener" title="ライブラリ"><img src="./img/imglibrary.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">ライブラリ</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="//imgcollection.net" target="_blank" rel="noopener" title="コレクション(デジタル)"><img src="./img/imgcollection.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">コレクション1</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="//imgcollection.net" target="_blank" rel="noopener" title="コレクション(公開画像)"><img src="./img/imgcollection.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">コレクション2</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="//imgclip.net" target="_blank" rel="noopener" title="クリップ"><img src="./img/imgclip.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">クリップ</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="//imgwork.net" target="_blank" rel="noopener" title="進捗表"><img src="./img/imgwork.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">進捗表</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="//imgwork.net/" target="_blank" rel="noopener" title="記事やることリスト"><img src="./img/imgwork.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">やることリスト</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block" href="//imgdoor.net" target="_blank" rel="noopener" title="ログイン"><img src="./img/imgdoor.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">ログイン</span><span class="purpose-mark mark-d">△</span></a>
+              <a class="purpose-link-block" href="//imgdoor.net/send" target="_blank" rel="noopener" title="新規ユーザ登録"><img src="./img/imgdoor.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">新規ユーザ登録</span><span class="purpose-mark mark-d">△</span></a>
+              <a class="purpose-link-block is-off" href="//imggallery.net" target="_blank" rel="noopener" title="ギャラリー"><img src="./img/imggallery.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">ギャラリー</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="//imgstudio.net" target="_blank" rel="noopener" title="工房"><img src="./img/imgstudio.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">工房</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="//imgstudio.net" target="_blank" rel="noopener" title="記事アクセス数"><img src="./img/imgstudio.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">記事アクセス数</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="//imgstudio.net" target="_blank" rel="noopener" title="ユーザの成果"><img src="./img/imgstudio.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">ユーザの成果</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="//imgstudio.net" target="_blank" rel="noopener" title="記事削除"><img src="./img/imgstudio.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">記事削除</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block" href="//imgmain.net" target="_blank" rel="noopener" title="記事個別閲覧"><img src="./img/imgmain.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">記事個別閲覧</span><span class="purpose-mark mark-d">△</span></a>
+              <a class="purpose-link-block" href="//imghistory.net" target="_blank" rel="noopener" title="記事履歴"><img src="./img/imghistory.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">記事履歴</span><span class="purpose-mark mark-d">△</span></a>
+              <a class="purpose-link-block is-off" href="//imgchange.net" target="_blank" rel="noopener" title="最終更新"><img src="./img/imgchange.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">最終更新</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="//imgstyle.net" target="_blank" rel="noopener" title="記事設定"><img src="./img/imgstyle.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">記事設定</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="//imghelp.net" target="_blank" rel="noopener" title="ヘルプ"><img src="./img/imghelp.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">ヘルプ</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="//imgdiary.net" target="_blank" rel="noopener" title="日記"><img src="./img/imgdiary.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">日記</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="//imgdiary.net" target="_blank" rel="noopener" title="体調管理"><img src="./img/imgdiary.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">体調管理</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="//imgteam.net" target="_blank" rel="noopener" title="チーム"><img src="./img/imgteam.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">チーム</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="//imgteam.net" target="_blank" rel="noopener" title="新規チーム結成"><img src="./img/imgteam.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">新規チーム結成</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="//imgmember.net" target="_blank" rel="noopener" title="メンバー"><img src="./img/imgmember.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">メンバー</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block" href="//imgnew.net/page/" target="_blank" rel="noopener" title="新規記事作成"><img src="./img/imgnew.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">新規記事作成</span><span class="purpose-mark mark-o">〇</span></a>
+              <a class="purpose-link-block" href="//imgnew.net/column/" target="_blank" rel="noopener" title="新規コラム作成"><img src="./img/imgnew.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">新規コラム作成</span><span class="purpose-mark mark-o">〇</span></a>
+              <a class="purpose-link-block" href="//imgnew.net/series/" target="_blank" rel="noopener" title="新規カテゴリシリーズ作成"><img src="./img/imggallery.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">新規シリーズ</span><span class="purpose-mark mark-o">〇</span></a>
+              <a class="purpose-link-block is-off" href="//imglibrary.net/" target="_blank" rel="noopener" title="新規アルバム作成"><img src="./img/imglibrary.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">新規アルバム</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block" href="//imgtable.net/table/" target="_blank" rel="noopener" title="新規表登録"><img src="./img/imgtable.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">新規表登録</span><span class="purpose-mark mark-o">〇</span></a>
+              <a class="purpose-link-block" href="//imgindex.net/edit/" target="_blank" rel="noopener" title="記事目次の編集"><img src="./img/imgindex.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">記事目次編集</span><span class="purpose-mark mark-d">△</span></a>
+              <a class="purpose-link-block" href="//imglist.net/" target="_blank" rel="noopener" title="コンテンツ一覧"><img src="./img/imglist.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">コンテンツ一覧</span><span class="purpose-mark mark-d">△</span></a>
+              <a class="purpose-link-block is-off" href="//imgsearch.net/" target="_blank" rel="noopener" title="記事検索"><img src="./img/imgsearch.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">記事検索</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block" href="//imgmap.net/" target="_blank" rel="noopener" title="カテゴリシリーズマップ"><img src="./img/imgmap.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">シリーズマップ</span><span class="purpose-mark mark-d">△</span></a>
+              <a class="purpose-link-block" href="//imgmap.net/" target="_blank" rel="noopener" title="カテゴリシリーズ記事登録"><img src="./img/imgmap.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">シリーズ記事登録</span><span class="purpose-mark mark-d">△</span></a>
+              <a class="purpose-link-block" href="//imgindex.net/summary/" target="_blank" rel="noopener" title="要約を書く"><img src="./img/imgindex.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">要約を書く</span><span class="purpose-mark mark-d">△</span></a>
+              <a class="purpose-link-block" href="//imgindex.net/subtitle/" target="_blank" rel="noopener" title="サブタイトルを書く"><img src="./img/imgindex.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">サブタイを書く</span><span class="purpose-mark mark-d">△</span></a>
+              <a class="purpose-link-block is-off" href="//PageRelease/" target="_blank" rel="noopener" title="記事解放"><img src="./img/imgskill.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">記事解放</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block" href="//imgcover.net/" target="_blank" rel="noopener" title="記事サムネイルの変更"><img src="./img/imgcover.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">記事サムネ変更</span><span class="purpose-mark mark-d">△</span></a>
+              <a class="purpose-link-block is-off" href="//imgphoto.net/" target="_blank" rel="noopener" title="写真の投稿"><img src="./img/imgphoto.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">写真の投稿</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="//imgdraw.net/" target="_blank" rel="noopener" title="イラストの投稿"><img src="./img/imgdraw.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">イラスト投稿</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="//imgdraw.net/" target="_blank" rel="noopener" title="新規イラスト登録"><img src="./img/imgdraw.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">新規イラスト登録</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="//imgdraw.net/" target="_blank" rel="noopener" title="記事ギャラリー"><img src="./img/imgdraw.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">記事ギャラリー</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block" href="//imgfreeze.net/" target="_blank" rel="noopener" title="記事の凍結・解凍"><img src="./img/imgfreeze.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">記事凍結・解凍</span><span class="purpose-mark mark-d">△</span></a>
+              <a class="purpose-link-block" href="//imgvote.net/" target="_blank" rel="noopener" title="記事のサムネイルマッチ投票"><img src="./img/imgvote.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">サムネ投票</span><span class="purpose-mark mark-d">△</span></a>
+              <a class="purpose-link-block" href="//imgindex.net/upgrade/" target="_blank" rel="noopener" title="記事枠拡張"><img src="./img/imgindex.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">記事枠拡張</span><span class="purpose-mark mark-d">△</span></a>
+              <a class="purpose-link-block" href="//imgmemo.net/" target="_blank" rel="noopener" title="記事コメント"><img src="./img/imgmemo.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">記事コメント</span><span class="purpose-mark mark-d">△</span></a>
+              <a class="purpose-link-block is-off" href="//imgmemo.net" target="_blank" rel="noopener" title="記事いいね"><img src="./img/imgmemo.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">記事いいね</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="//imgmedal.net/" target="_blank" rel="noopener" title="記事ランク情報"><img src="./img/imgmedal.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">記事ランク情報</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="//PageRankUP/" target="_blank" rel="noopener" title="記事ランクアップ"><img src="./img/imgmedal.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">記事ランクUP</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block" href="//imgnote.net/edit" target="_blank" rel="noopener" title="コラム編集"><img src="./img/imgnote.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">コラム編集</span><span class="purpose-mark mark-d">△</span></a>
+              <a class="purpose-link-block" href="//imgnote.net/cover/" target="_blank" rel="noopener" title="コラムサムネイルの変更"><img src="./img/imgnote.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">コラムサムネ変更</span><span class="purpose-mark mark-d">△</span></a>
+              <a class="purpose-link-block" href="//imgnote.net/freeze/" target="_blank" rel="noopener" title="コラムの凍結・解凍"><img src="./img/imgnote.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">コラム凍結・解凍</span><span class="purpose-mark mark-d">△</span></a>
+              <a class="purpose-link-block" href="//imgnote.net/rank" target="_blank" rel="noopener" title="コラムランクアップ"><img src="./img/imgnote.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">コラムランクUP</span><span class="purpose-mark mark-d">△</span></a>
+              <a class="purpose-link-block is-off" href="//imgnote.net" target="_blank" rel="noopener" title="コラムタグ"><img src="./img/imgnote.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">コラムタグ</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block" href="//imgcrop.net/" target="_blank" rel="noopener" title="フォトアップロード"><img src="./img/imgcrop.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">フォトUP</span><span class="purpose-mark mark-d">△</span></a>
+              <a class="purpose-link-block" href="//imgmeta.net/rename" target="_blank" rel="noopener" title="フォトリネーム"><img src="./img/imgmeta.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">フォトリネーム</span><span class="purpose-mark mark-d">△</span></a>
+              <a class="purpose-link-block" href="//imgmeta.net/memo" target="_blank" rel="noopener" title="フォトメモ"><img src="./img/imgmeta.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">フォトメモ</span><span class="purpose-mark mark-d">△</span></a>
+              <a class="purpose-link-block" href="//imgmeta.net/rank" target="_blank" rel="noopener" title="フォトランクアップ"><img src="./img/imgmeta.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">フォトランクUP</span><span class="purpose-mark mark-d">△</span></a>
+              <a class="purpose-link-block is-off" href="//imgmeta.net" target="_blank" rel="noopener" title="フォトタグ"><img src="./img/imgmeta.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">フォトタグ</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="//CreateCircle/" target="_blank" rel="noopener" title="新規縁作成"><img src="./img/imgcreate.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">新規縁作成</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="//AccessPromptSite/" target="_blank" rel="noopener" title="縁のDD"><img src="./img/imgdd.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">縁のDD</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="//UserProfile/" target="_blank" rel="noopener" title="ユーザプロフィール"><img src="./img/imgroom.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">プロフィール</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="//UserProfileSettings/" target="_blank" rel="noopener" title="ユーザプロフィール設定"><img src="./img/imgdesk.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">プロフィール設定</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="//imgdesk.net/" target="_blank" rel="noopener" title="ユーザアクション"><img src="./img/imgdesk.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">ユーザアクション</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="//imgchara.net/" target="_blank" rel="noopener" title="記事キャラクター"><img src="./img/imgchara.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">記事キャラ</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="///" target="_blank" rel="noopener" title="タグ・ラベル付け"><img src="./img/imgword.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">タグ・ラベル</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="///" target="_blank" rel="noopener" title="(オリジナル)単語を登録する"><img src="./img/imgword.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">単語登録</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="///" target="_blank" rel="noopener" title="引用文を登録する"><img src="./img/imgtext.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">引用文登録</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="//imgad.net/" target="_blank" rel="noopener" title="記事配置広告設定"><img src="./img/imgad.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">広告設定</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="//imgcolor.net/" target="_blank" rel="noopener" title="カラーパレット"><img src="./img/imgcolor.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">カラーパレット</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="//imgshop.net/" target="_blank" rel="noopener" title="ショップ"><img src="./img/imgshop.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">ショップ</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="//imgreview.net/" target="_blank" rel="noopener" title="レビュー"><img src="./img/imgreview.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">レビュー</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="///" target="_blank" rel="noopener" title="新規本登録"><img src="./img/imgbook.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">新規本登録</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="///" target="_blank" rel="noopener" title="ブック"><img src="./img/imgbook.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">ブック</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="///" target="_blank" rel="noopener" title="ゲーム"><img src="./img/imggame.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">ゲーム</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="///" target="_blank" rel="noopener" title="新規ゲーム登録"><img src="./img/imggame.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">新規ゲーム登録</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="///" target="_blank" rel="noopener" title="動画"><img src="./img/imgvideo.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">動画</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="///" target="_blank" rel="noopener" title="新規動画登録"><img src="./img/imgvideo.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">新規動画登録</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="///" target="_blank" rel="noopener" title="アプリ"><img src="./img/imgapp.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">アプリ</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="///" target="_blank" rel="noopener" title="新規アプリ登録"><img src="./img/imgapp.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">新規アプリ登録</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="///" target="_blank" rel="noopener" title="ミュージック"><img src="./img/imgmusic.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">ミュージック</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="///" target="_blank" rel="noopener" title="新規ミュージック登録"><img src="./img/imgmusic.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">新規音楽登録</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="///" target="_blank" rel="noopener" title="記事テーマソング登録"><img src="./img/imgmusic.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">テーマソング</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="///" target="_blank" rel="noopener" title="ライブ"><img src="./img/imglive.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">ライブ</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="///" target="_blank" rel="noopener" title="チャット"><img src="./img/imglive.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">チャット</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="///" target="_blank" rel="noopener" title="ホームページ"><img src="./img/imghp.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">ホームページ</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="//imgcommunity.net/" target="_blank" rel="noopener" title="コミュニティ"><img src="./img/imgcommunity.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">コミュニティ</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="///" target="_blank" rel="noopener" title="プレゼント"><span class="purpose-link-label">プレゼント</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="//imgorder.net/" target="_blank" rel="noopener" title="オーダー"><img src="./img/imgorder.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">オーダー</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="//imgtech.net/" target="_blank" rel="noopener" title="テクニック"><img src="./img/imgtech.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">テクニック</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="///" target="_blank" rel="noopener" title="研究"><img src="./img/imgtech.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">研究</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="//imganalysis.net/" target="_blank" rel="noopener" title="分析"><img src="./img/imganalysis.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">分析(analysis)</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="//imganalytics.net/" target="_blank" rel="noopener" title="分析"><img src="./img/imganalytics.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">分析(analytics)</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="//imgtips.net/" target="_blank" rel="noopener" title="豆知識"><img src="./img/imgtips.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">豆知識</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="//imgtips.net/" target="_blank" rel="noopener" title="ツール"><img src="./img/imgtips.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">ツール</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="///" target="_blank" rel="noopener" title="ブログ"><img src="./img/imgblog.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">ブログ</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="///" target="_blank" rel="noopener" title="システム"><img src="./img/imgcms.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">システム</span><span class="purpose-mark mark-x">×</span></a>
+              <a class="purpose-link-block is-off" href="///" target="_blank" rel="noopener" title="その他の操作"><img src="./img/imgcms.png" alt="" onerror="this.style.display='none'"><span class="purpose-link-label">その他の操作</span><span class="purpose-mark mark-x">×</span></a>
             </div>
           </div>
         </div>
 
-        <div style="margin-top: 10px; padding-top: 8px; border-top: 2px dashed rgba(124, 88, 54, 0.25); display: flex; justify-content: space-between; align-items: center;">
-          <span style="font-size: 10px; font-weight: 700; color: #7c5836;">※ 最新の入退室ログがリアルタイムに上部へ表示されます。</span>
-          <span style="font-size: 11px; font-weight: 800; letter-spacing: 1.5px; font-family: monospace; color: #7c5836;">© imgdata</span>
+        <div style="margin-top: 10px; padding-top: 8px; border-top: 1px solid rgba(255, 255, 255, 0.06); display: flex; justify-content: space-between; align-items: center;">
+          <span style="font-size: 10px; color: #64748b;">※ 最新の入退室ログがリアルタイムに上部へ表示されます。</span>
+          <span style="font-size: 11px; font-weight: 700; letter-spacing: 1.5px; font-family: monospace; color: #64748b;">© imgdata</span>
         </div>
       </div>
 
     </div>
   </div>
 </div>
+
+<script>
+(function () {
+  var mode = 'play';
+  var selectedBlock = null;
+  var playBtn = document.getElementById('enter-mode-play');
+  var wikiBtn = document.getElementById('enter-mode-wiki');
+  var statusEl = document.getElementById('purpose-enter-status');
+  var startBtn = document.getElementById('start-game-btn');
+  var blocks = Array.prototype.slice.call(document.querySelectorAll('.purpose-link-block[href]'));
+
+  function selectBlock(el) {
+    if (!el) return;
+    selectedBlock = el;
+    for (var i = 0; i < blocks.length; i++) {
+      blocks[i].classList.remove('is-selected');
+    }
+    el.classList.add('is-selected');
+    if (mode === 'wiki' && statusEl) {
+      statusEl.textContent = 'Enter → ' + (el.title || el.textContent.trim());
+    }
+  }
+
+  function setMode(nextMode) {
+    mode = nextMode === 'wiki' ? 'wiki' : 'play';
+    if (playBtn) playBtn.classList.toggle('is-play-active', mode === 'play');
+    if (wikiBtn) wikiBtn.classList.toggle('is-wiki-active', mode === 'wiki');
+    if (statusEl) {
+      if (mode === 'wiki') {
+        var name = selectedBlock ? (selectedBlock.title || selectedBlock.textContent.trim()) : 'wiki';
+        statusEl.textContent = 'Enter → ' + name;
+      } else {
+        statusEl.textContent = 'Enter → ログインして遊ぶ';
+      }
+    }
+  }
+
+  if (blocks.length > 0) {
+    selectBlock(blocks[0]);
+  }
+
+  if (playBtn) {
+    playBtn.addEventListener('click', function () {
+      setMode('play');
+    });
+  }
+
+  if (wikiBtn) {
+    wikiBtn.addEventListener('click', function () {
+      setMode('wiki');
+    });
+  }
+
+  for (var i = 0; i < blocks.length; i++) {
+    blocks[i].addEventListener('click', function () {
+      selectBlock(this);
+    });
+  }
+
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Enter') return;
+    var overlay = document.getElementById('login-overlay');
+    if (!overlay || window.getComputedStyle(overlay).display === 'none') return;
+
+    if (mode === 'wiki') {
+      e.preventDefault();
+      e.stopPropagation();
+      var target = selectedBlock || blocks[0];
+      if (target && target.href && target.getAttribute('href') !== '///') {
+        window.open(target.href, '_blank', 'noopener');
+      }
+      return;
+    }
+
+    var activeTag = document.activeElement ? document.activeElement.tagName.toLowerCase() : '';
+    if (activeTag !== 'button' && startBtn) {
+      e.preventDefault();
+      startBtn.click();
+    }
+  }, true);
+})();
+</script>
 
 <!-- 🛒 露店管理ウィンドウ (店番タブ化・未受取売上金ボックス追加・リッチ仕様) -->
 <div id="vending-window" class="maple-window" style="display: none; width: 580px; background: #eceff1; border: 2px solid #334155; border-radius: 6px; box-shadow: 0 20px 50px rgba(0,0,0,0.6), inset 0 1px 0 rgba(255,255,255,0.6); overflow: hidden; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; position: fixed; z-index: 10000;">

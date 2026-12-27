@@ -1,4 +1,4 @@
-// src/wiki-create.js（ページ作成・編集・ページ一覧(新)・コラム作成・コラム一覧(新)・シリーズ作成・シリーズ一覧(新)・新規画像作成・切り抜き画像一覧・ユーザ一覧(新) 統合版）
+// src/wiki-create.js（ページ作成・編集・ページ一覧(新)・コラム作成・コラム一覧(新)・シリーズ作成・シリーズ一覧(新)・新規画像作成・切り抜き画像一覧 統合版）
 (() => {
   const MODAL_IDS = [
     "wikiCreatePageWrap",
@@ -11,7 +11,6 @@
     "wikiCreateImageWrap",
     "wikiImageListNewWrap",
     "wikiEditProfileWrap",
-    "wikiUserListWrap",
   ];
 
   const getSocket = () => window.socket || window.ws || null;
@@ -1136,7 +1135,7 @@
     });
   }
 
-  function renderNewImageRows(images) {
+    function renderNewImageRows(images) {
     const tbody = getImageListBody();
     if (!tbody) return;
 
@@ -1277,147 +1276,6 @@
   };
 
   // =========================================================
-  // 10. ユーザ一覧(新) ウィンドウ（usersテーブル対応・ID省略＋ホバー表示＋クリックコピー）
-  // =========================================================
-  const getUserListWrap = () => document.getElementById("wikiUserListWrap");
-  const getUserListBody = () => document.getElementById("wikiUserListBody");
-  const getUserListSearch = () => document.getElementById("wikiUserSearchInput");
-
-  let newUsersCache = [];
-
-  function renderNewUserRows(users) {
-    const tbody = getUserListBody();
-    if (!tbody) return;
-
-    if (!Array.isArray(users) || users.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="5" class="wl-empty">該当するユーザがいません</td></tr>`;
-      return;
-    }
-
-    tbody.innerHTML = users
-      .map((u, idx) => {
-        const no = escapeHtml(u.id ?? idx + 1);
-        const username = escapeHtml(u.username || u.name || "（名称未設定）");
-        const rawUserId = String(u.id ?? u.user_id ?? "");
-        const userId = escapeHtml(rawUserId);
-        const shortId = escapeHtml(formatShortId(rawUserId));
-
-        const isOnline = Number(u.is_online) === 1 || u.online === true;
-        const onlineLabel = isOnline ? "オンライン" : "オフライン";
-        const linkLabel =
-          u.game_linked_wiki_name ||
-          (Number(u.is_linked) === 1 ? "連携済" : "未連携");
-        const rankText = escapeHtml(u.rank || linkLabel);
-        const lastLoginText = escapeHtml(formatDateJa(u.last_login));
-        const famePt = Number(u.fame ?? u.pt ?? 0).toLocaleString();
-
-        return `
-          <tr data-user-id="${userId}">
-            <td>${no}</td>
-            <td>
-              <strong>${username}</strong>
-              <span class="wl-sub">
-                ID: <code class="wl-id-badge" title="${userId}" data-copy-id="${userId}">${shortId}</code>
-              </span>
-            </td>
-            <td>
-              <div>${escapeHtml(onlineLabel)} / ${rankText}</div>
-              <span class="wl-sub">最終ログイン: ${lastLoginText}</span>
-            </td>
-            <td>${escapeHtml(famePt)}</td>
-            <td>
-              <button type="button" class="wl-btn" data-user-detail-id="${userId}">表示</button>
-            </td>
-          </tr>
-        `;
-      })
-      .join("");
-  }
-
-  function filterAndRenderNewUsers() {
-    const q = (getUserListSearch()?.value || "").trim().toLowerCase();
-    if (!q) {
-      renderNewUserRows(newUsersCache);
-      return;
-    }
-
-    const filtered = newUsersCache.filter((u) => {
-      const hay = [
-        u.id,
-        u.username,
-        u.name,
-        u.wiki_id,
-        u.game_linked_wiki_id,
-        u.game_linked_wiki_name,
-        u.rank,
-        Number(u.is_online) === 1 ? "オンライン" : "オフライン",
-      ]
-        .filter(Boolean)
-        .join(" ")
-        .toLowerCase();
-      return hay.includes(q);
-    });
-
-    renderNewUserRows(filtered);
-  }
-
-  window.requestWikiUserList = function () {
-    const tbody = getUserListBody();
-    if (tbody) {
-      tbody.innerHTML = `<tr><td colspan="5" class="wl-empty">読み込み中...</td></tr>`;
-    }
-
-    const socket = getSocket();
-    if (!socket || typeof socket.emit !== "function") {
-      if (tbody) {
-        tbody.innerHTML = `<tr><td colspan="5" class="wl-empty">Socket未接続です</td></tr>`;
-      }
-      return;
-    }
-
-    let settled = false;
-    const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      if (tbody) {
-        tbody.innerHTML = `<tr><td colspan="5" class="wl-empty">応答がありません（サーバー側の list_users 実装を確認してください）</td></tr>`;
-      }
-    }, 5000);
-
-    socket.emit("list_users", {}, (res) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-
-      const list = Array.isArray(res?.users) ? res.users : (Array.isArray(res) ? res : null);
-      if (res?.ok !== false && Array.isArray(list)) {
-        newUsersCache = list;
-        filterAndRenderNewUsers();
-      } else if (tbody) {
-        tbody.innerHTML = `<tr><td colspan="5" class="wl-empty">${escapeHtml(res?.message || "ユーザ一覧の取得に失敗しました")}</td></tr>`;
-      }
-    });
-  };
-
-  window.toggleUserListWindow = function (forceState) {
-    const wrap = getUserListWrap();
-    if (!wrap) return;
-
-    const nextOpen =
-      typeof forceState === "boolean"
-        ? forceState
-        : !wrap.classList.contains("is-open");
-
-    wrap.classList.toggle("is-open", nextOpen);
-    if (nextOpen) {
-      centerModal(wrap);
-      window.requestWikiUserList();
-    }
-  };
-
-  window.toggleNewUserListWindow = window.toggleUserListWindow;
-
-  // =========================================================
   // 共通イベント（検索入力・編集/詳細/表示ボタン・IDコピー）
   // =========================================================
   document.addEventListener("input", (e) => {
@@ -1429,8 +1287,6 @@
       filterAndRenderNewSeries();
     } else if (e.target && e.target.id === "wikiImageSearchNewInput") {
       filterAndRenderNewImages();
-    } else if (e.target && e.target.id === "wikiUserSearchInput") {
-      filterAndRenderNewUsers();
     }
   });
 
@@ -1495,23 +1351,6 @@
           fetchSingleImageData(targetId, (loadedSrc) => {
             showImagePreview(targetImg, loadedSrc);
           });
-        }
-      }
-      return;
-    }
-
-    const userDetailBtn = e.target.closest?.("[data-user-detail-id]");
-    if (userDetailBtn) {
-      const targetId = userDetailBtn.getAttribute("data-user-detail-id");
-      const targetUser = newUsersCache.find(
-        (u) => String(u.id ?? u.user_id) === String(targetId)
-      );
-      if (targetUser) {
-        window.selectedWikiUser = targetUser;
-        if (typeof window.openUserProfile === "function") {
-          window.openUserProfile(targetUser.id ?? targetUser.user_id, targetUser);
-        } else if (typeof window.openWikiEditProfile === "function") {
-          window.openWikiEditProfile(targetUser);
         }
       }
       return;
@@ -1625,191 +1464,182 @@ function renderWikiImageListNewRows(items) {
     });
 }
 
-const getProfileEditWrap = () => document.getElementById("wikiEditProfileWrap");
-const getProfileEditForm = () => document.getElementById("wikiEditProfileForm");
+  const getProfileEditWrap = () => document.getElementById("wikiEditProfileWrap");
+  const getProfileEditForm = () => document.getElementById("wikiEditProfileForm");
 
-function setProfileInputValue(id, val) {
-  const el = document.getElementById(id);
-  if (!el) return;
-  if (val === null || val === undefined || String(val).toLowerCase() === "null") {
-    el.value = "";
-    return;
+  function setProfileInputValue(id, val) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    if (val === null || val === undefined || String(val).toLowerCase() === "null") {
+      el.value = "";
+      return;
+    }
+    el.value = String(val);
   }
-  el.value = String(val);
-}
 
-function setProfileText(id, val) {
-  const el = document.getElementById(id);
-  if (el) el.textContent = val ?? "—";
-}
-
-window.openWikiEditProfile = function (profile = {}) {
-  const wrap = getProfileEditWrap();
-  if (!wrap) return;
-
-  const p = profile && typeof profile === "object"
-    ? profile
-    : (window.currentUserProfile || window.hero || {});
-  window.currentUserProfile = p;
-
-  setProfileText("profMetaNo", p.no ?? p.id ?? "—");
-  setProfileText("profMetaUserId", p.user_id ?? p.userId ?? "—");
-  setProfileText("profMetaLv", p.lv ?? p.level ?? "—");
-  setProfileText("profMetaRank", p.rank ?? "—");
-  setProfileText("profMetaPop", p.popularity ?? p.pop ?? "—");
-  setProfileText("profMetaCond", p.condition_pct ?? p.condition ?? "—");
-  setProfileText("profMetaReg", p.registered_at ?? p.created_at ?? "—");
-  setProfileText("profMetaLastAccess", p.last_access ?? "—");
-  setProfileText("profMetaItemRate", p.item_rate ?? 0);
-
-  setProfileInputValue("profUsername", p.username ?? p.name);
-  setProfileInputValue("profStatus", p.status ?? "public");
-  setProfileInputValue("profPlan", p.plan ?? "regular");
-  setProfileInputValue("profType", p.type);
-  setProfileInputValue("profBirthday", p.birthday);
-  setProfileInputValue("profZone", p.zone);
-  setProfileInputValue("profEmail", p.email);
-
-  setProfileInputValue("profBirthplace", p.birthplace ?? p.hometown);
-  setProfileInputValue("profOccupation", p.occupation);
-  setProfileInputValue("profJobType", p.job_type ?? p.jobType);
-  setProfileInputValue("profSpecialty", p.specialty);
-  setProfileInputValue("profResearch", p.research);
-  setProfileInputValue("profHobby", p.hobby);
-  setProfileInputValue("profGoal", p.goal);
-  setProfileInputValue("profMindset", p.mindset);
-  setProfileInputValue("profKeyword", p.keyword);
-  setProfileInputValue("profOwnedGameId", p.owned_game_id ?? p.ownedGameId);
-  setProfileInputValue("profPetId", p.pet_id ?? p.petId);
-  setProfileInputValue("profBasePageId", p.base_page_id ?? p.basePageId);
-  setProfileInputValue("profCommunityId", p.community_id ?? p.communityId);
-
-  setProfileInputValue("profBio", p.bio ?? p.introduction);
-  setProfileInputValue("profRespectPerson", p.respect_person);
-  setProfileInputValue("profRespectPage", p.respect_page);
-  setProfileInputValue("profRespectGarden", p.respect_garden);
-  setProfileInputValue("profRoutinePage", p.routine_page);
-  setProfileInputValue("profTask", p.task);
-  setProfileInputValue("profConditionText", p.condition_text ?? p.state_text);
-  setProfileInputValue("profSign", p.sign ?? "no_sign");
-  setProfileInputValue("profThumbnail", p.thumbnail ?? "no_thumbnail");
-  setProfileInputValue("profFrame", p.frame ?? "no_frame");
-  setProfileInputValue("profHpUrl", p.hp_url ?? p.hpUrl);
-  setProfileInputValue("profBlogUrl", p.blog_url ?? p.blogUrl);
-  setProfileInputValue("profGameLinkId", p.game_link_id ?? p.gameLinkId);
-
-  setProfileInputValue("profFavAnimal", p.fav_animal ?? p.favorites?.animal);
-  setProfileInputValue("profFavFood", p.fav_food ?? p.favorites?.food);
-  setProfileInputValue("profFavPhoto", p.fav_photo ?? p.favorites?.photo);
-  setProfileInputValue("profFavBook", p.fav_book ?? p.favorites?.book);
-  setProfileInputValue("profFavCharacter", p.fav_character ?? p.favorites?.character);
-  setProfileInputValue("profFavColor", p.fav_color ?? p.favorites?.color);
-  setProfileInputValue("profFavPage", p.fav_page ?? p.favorites?.page);
-  setProfileInputValue("profFavSlogan", p.fav_slogan ?? p.favorites?.slogan);
-  setProfileInputValue("profFavTreasure", p.fav_treasure ?? p.favorites?.treasure);
-  setProfileInputValue("profFavWord", p.fav_word ?? p.favorites?.word);
-
-  wrap.classList.add("is-open");
-  centerModal(wrap);
-};
-
-window.toggleWikiEditProfile = function (forceState) {
-  const wrap = getProfileEditWrap();
-  if (!wrap) return;
-
-  const nextOpen =
-    typeof forceState === "boolean"
-      ? forceState
-      : !wrap.classList.contains("is-open");
-
-  if (nextOpen) {
-    window.openWikiEditProfile(window.currentUserProfile || window.hero || {});
-  } else {
-    wrap.classList.remove("is-open");
+  function setProfileText(id, val) {
+    const el = document.getElementById(id);
+    if (el) el.textContent = val ?? "—";
   }
-};
 
-document.addEventListener("submit", (e) => {
-  const form = getProfileEditForm();
-  if (!form || e.target !== form) return;
-  e.preventDefault();
+  window.openWikiEditProfile = function (profile = {}) {
+    const wrap = getProfileEditWrap();
+    if (!wrap) return;
 
-  const readNullOrTrim = (id) => {
-    const v = (document.getElementById(id)?.value || "").trim();
-    return v === "" ? null : v;
+    const p = profile && typeof profile === "object"
+      ? profile
+      : (window.currentUserProfile || window.hero || {});
+    window.currentUserProfile = p;
+
+    setProfileText("profMetaNo", p.no ?? p.id ?? "—");
+    setProfileText("profMetaUserId", p.user_id ?? p.userId ?? "—");
+    setProfileText("profMetaLv", p.lv ?? p.level ?? "—");
+    setProfileText("profMetaRank", p.rank ?? "—");
+    setProfileText("profMetaPop", p.popularity ?? p.pop ?? "—");
+    setProfileText("profMetaCond", p.condition_pct ?? p.condition ?? "—");
+    setProfileText("profMetaReg", p.registered_at ?? p.created_at ?? "—");
+    setProfileText("profMetaLastAccess", p.last_access ?? "—");
+    setProfileText("profMetaItemRate", p.item_rate ?? 0);
+
+    setProfileInputValue("profUsername", p.username ?? p.name);
+    setProfileInputValue("profStatus", p.status ?? "public");
+    setProfileInputValue("profPlan", p.plan ?? "regular");
+    setProfileInputValue("profType", p.type);
+    setProfileInputValue("profBirthday", p.birthday);
+    setProfileInputValue("profZone", p.zone);
+    setProfileInputValue("profEmail", p.email);
+
+    setProfileInputValue("profBirthplace", p.birthplace ?? p.hometown);
+    setProfileInputValue("profOccupation", p.occupation);
+    setProfileInputValue("profJobType", p.job_type ?? p.jobType);
+    setProfileInputValue("profSpecialty", p.specialty);
+    setProfileInputValue("profResearch", p.research);
+    setProfileInputValue("profHobby", p.hobby);
+    setProfileInputValue("profGoal", p.goal);
+    setProfileInputValue("profMindset", p.mindset);
+    setProfileInputValue("profKeyword", p.keyword);
+    setProfileInputValue("profOwnedGameId", p.owned_game_id ?? p.ownedGameId);
+    setProfileInputValue("profPetId", p.pet_id ?? p.petId);
+    setProfileInputValue("profBasePageId", p.base_page_id ?? p.basePageId);
+    setProfileInputValue("profCommunityId", p.community_id ?? p.communityId);
+
+    setProfileInputValue("profBio", p.bio ?? p.introduction);
+    setProfileInputValue("profRespectPerson", p.respect_person);
+    setProfileInputValue("profRespectPage", p.respect_page);
+    setProfileInputValue("profRespectGarden", p.respect_garden);
+    setProfileInputValue("profRoutinePage", p.routine_page);
+    setProfileInputValue("profTask", p.task);
+    setProfileInputValue("profConditionText", p.condition_text ?? p.state_text);
+    setProfileInputValue("profSign", p.sign ?? "no_sign");
+    setProfileInputValue("profThumbnail", p.thumbnail ?? "no_thumbnail");
+    setProfileInputValue("profFrame", p.frame ?? "no_frame");
+    setProfileInputValue("profHpUrl", p.hp_url ?? p.hpUrl);
+    setProfileInputValue("profBlogUrl", p.blog_url ?? p.blogUrl);
+    setProfileInputValue("profGameLinkId", p.game_link_id ?? p.gameLinkId);
+
+    setProfileInputValue("profFavAnimal", p.fav_animal ?? p.favorites?.animal);
+    setProfileInputValue("profFavFood", p.fav_food ?? p.favorites?.food);
+    setProfileInputValue("profFavPhoto", p.fav_photo ?? p.favorites?.photo);
+    setProfileInputValue("profFavBook", p.fav_book ?? p.favorites?.book);
+    setProfileInputValue("profFavCharacter", p.fav_character ?? p.favorites?.character);
+    setProfileInputValue("profFavColor", p.fav_color ?? p.favorites?.color);
+    setProfileInputValue("profFavPage", p.fav_page ?? p.favorites?.page);
+    setProfileInputValue("profFavSlogan", p.fav_slogan ?? p.favorites?.slogan);
+    setProfileInputValue("profFavTreasure", p.fav_treasure ?? p.favorites?.treasure);
+    setProfileInputValue("profFavWord", p.fav_word ?? p.favorites?.word);
+
+    wrap.classList.add("is-open");
+    centerModal(wrap);
   };
 
-  const payload = {
-    username: readNullOrTrim("profUsername"),
-    status: readNullOrTrim("profStatus") || "public",
-    plan: readNullOrTrim("profPlan") || "regular",
-    type: readNullOrTrim("profType"),
-    birthday: readNullOrTrim("profBirthday"),
-    zone: readNullOrTrim("profZone"),
-    email: readNullOrTrim("profEmail"),
+  window.toggleWikiEditProfile = function (forceState) {
+    const wrap = getProfileEditWrap();
+    if (!wrap) return;
 
-    birthplace: readNullOrTrim("profBirthplace"),
-    occupation: readNullOrTrim("profOccupation"),
-    job_type: readNullOrTrim("profJobType"),
-    specialty: readNullOrTrim("profSpecialty"),
-    research: readNullOrTrim("profResearch"),
-    hobby: readNullOrTrim("profHobby"),
-    goal: readNullOrTrim("profGoal"),
-    mindset: readNullOrTrim("profMindset"),
-    keyword: readNullOrTrim("profKeyword"),
-    owned_game_id: readNullOrTrim("profOwnedGameId"),
-    pet_id: readNullOrTrim("profPetId"),
-    base_page_id: readNullOrTrim("profBasePageId"),
-    community_id: readNullOrTrim("profCommunityId"),
+    const nextOpen =
+      typeof forceState === "boolean"
+        ? forceState
+        : !wrap.classList.contains("is-open");
 
-    bio: readNullOrTrim("profBio"),
-    respect_person: readNullOrTrim("profRespectPerson"),
-    respect_page: readNullOrTrim("profRespectPage"),
-    respect_garden: readNullOrTrim("profRespectGarden"),
-    routine_page: readNullOrTrim("profRoutinePage"),
-    task: readNullOrTrim("profTask"),
-    condition_text: readNullOrTrim("profConditionText"),
-    sign: readNullOrTrim("profSign") || "no_sign",
-    thumbnail: readNullOrTrim("profThumbnail") || "no_thumbnail",
-    frame: readNullOrTrim("profFrame") || "no_frame",
-    hp_url: readNullOrTrim("profHpUrl"),
-    blog_url: readNullOrTrim("profBlogUrl"),
-    game_link_id: readNullOrTrim("profGameLinkId"),
-
-    fav_animal: readNullOrTrim("profFavAnimal"),
-    fav_food: readNullOrTrim("profFavFood"),
-    fav_photo: readNullOrTrim("profFavPhoto"),
-    fav_book: readNullOrTrim("profFavBook"),
-    fav_character: readNullOrTrim("profFavCharacter"),
-    fav_color: readNullOrTrim("profFavColor"),
-    fav_page: readNullOrTrim("profFavPage"),
-    fav_slogan: readNullOrTrim("profFavSlogan"),
-    fav_treasure: readNullOrTrim("profFavTreasure"),
-    fav_word: readNullOrTrim("profFavWord"),
+    if (nextOpen) {
+      window.openWikiEditProfile(window.currentUserProfile || window.hero || {});
+    } else {
+      wrap.classList.remove("is-open");
+    }
   };
 
-  const socket = getSocket();
-  if (socket && typeof socket.emit === "function") {
-    socket.emit("update_profile", payload, (res) => {
-      if (res?.ok) {
-        if (res.profile) {
-          window.currentUserProfile = res.profile;
+  document.addEventListener("submit", (e) => {
+    const form = getProfileEditForm();
+    if (!form || e.target !== form) return;
+    e.preventDefault();
+
+    const readNullOrTrim = (id) => {
+      const v = (document.getElementById(id)?.value || "").trim();
+      return v === "" ? null : v;
+    };
+
+    const payload = {
+      username: readNullOrTrim("profUsername"),
+      status: readNullOrTrim("profStatus") || "public",
+      plan: readNullOrTrim("profPlan") || "regular",
+      type: readNullOrTrim("profType"),
+      birthday: readNullOrTrim("profBirthday"),
+      zone: readNullOrTrim("profZone"),
+      email: readNullOrTrim("profEmail"),
+
+      birthplace: readNullOrTrim("profBirthplace"),
+      occupation: readNullOrTrim("profOccupation"),
+      job_type: readNullOrTrim("profJobType"),
+      specialty: readNullOrTrim("profSpecialty"),
+      research: readNullOrTrim("profResearch"),
+      hobby: readNullOrTrim("profHobby"),
+      goal: readNullOrTrim("profGoal"),
+      mindset: readNullOrTrim("profMindset"),
+      keyword: readNullOrTrim("profKeyword"),
+      owned_game_id: readNullOrTrim("profOwnedGameId"),
+      pet_id: readNullOrTrim("profPetId"),
+      base_page_id: readNullOrTrim("profBasePageId"),
+      community_id: readNullOrTrim("profCommunityId"),
+
+      bio: readNullOrTrim("profBio"),
+      respect_person: readNullOrTrim("profRespectPerson"),
+      respect_page: readNullOrTrim("profRespectPage"),
+      respect_garden: readNullOrTrim("profRespectGarden"),
+      routine_page: readNullOrTrim("profRoutinePage"),
+      task: readNullOrTrim("profTask"),
+      condition_text: readNullOrTrim("profConditionText"),
+      sign: readNullOrTrim("profSign") || "no_sign",
+      thumbnail: readNullOrTrim("profThumbnail") || "no_thumbnail",
+      frame: readNullOrTrim("profFrame") || "no_frame",
+      hp_url: readNullOrTrim("profHpUrl"),
+      blog_url: readNullOrTrim("profBlogUrl"),
+      game_link_id: readNullOrTrim("profGameLinkId"),
+
+      fav_animal: readNullOrTrim("profFavAnimal"),
+      fav_food: readNullOrTrim("profFavFood"),
+      fav_photo: readNullOrTrim("profFavPhoto"),
+      fav_book: readNullOrTrim("profFavBook"),
+      fav_character: readNullOrTrim("profFavCharacter"),
+      fav_color: readNullOrTrim("profFavColor"),
+      fav_page: readNullOrTrim("profFavPage"),
+      fav_slogan: readNullOrTrim("profFavSlogan"),
+      fav_treasure: readNullOrTrim("profFavTreasure"),
+      fav_word: readNullOrTrim("profFavWord"),
+    };
+
+    const socket = getSocket();
+    if (socket && typeof socket.emit === "function") {
+      socket.emit("update_profile", payload, (res) => {
+        if (res?.ok) {
+          if (res.profile) {
+            window.currentUserProfile = res.profile;
+          }
+          window.toggleWikiEditProfile(false);
+        } else {
+          console.error("[PROFILE] 更新失敗:", res?.message);
         }
-        window.toggleWikiEditProfile(false);
-      } else {
-        console.error("[PROFILE] 更新失敗:", res?.message);
-      }
-    });
-  } else if (socket && socket.readyState === WebSocket.OPEN) {
-    socket.send(JSON.stringify({ type: "update_profile", payload }));
-  }
-});
-
-/*
-```[cite: 4]
-
-### 補足（CSS側の確認）
-このコードでは他のウィンドウと同じく `.is-open` クラスで表示を切り替えています[cite: 4]。もし CSS 側で `#wikiUserListWrap` が `display: none` になっていて `.wiki-modal-wrap.is-open { display: block; }` のようなルールがない場合は、CSS側に `.wiki-modal-wrap.is-open { display: block; }` を入れておくと確実に表示されます。
-
-サーバー側（Node.js / Socket.IO）の `list_users` イベント側の実装もあわせて用意しますか？
-*/
+      });
+    } else if (socket && socket.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({ type: "update_profile", payload }));
+    }
+  });
