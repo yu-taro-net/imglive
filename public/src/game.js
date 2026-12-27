@@ -1095,63 +1095,18 @@ function toggleSeriesWindow() {
 // 📦 サーバーから受け取った写真データを格納する変数
 let currentPhotoItems = [];
 
-// 📥 サーバーからの写真データ受信＆写真ドロップ関連イベント（1か所に集約）
-if (typeof socket !== 'undefined' && socket && !socket._photoHandlersBound) {
-    socket._photoHandlersBound = true;
-
+// 📥 サーバーからの写真データを受信（1か所に集約）
+if (typeof socket !== 'undefined' && socket) {
     socket.on('receive_photo_data', (data) => {
         console.log("📥 写真データを受信しました:", data);
-        const rawPhotos = (data && Array.isArray(data.photos)) ? data.photos : [];
-        const validPhotos = rawPhotos.filter(
-            p => p && typeof p.photo_src === 'string' && p.photo_src.trim() !== ''
-        );
+        const photos = (data && Array.isArray(data.photos)) ? data.photos : [];
 
-        currentPhotoItems = rawPhotos;
-        window.clientPhotoPool = validPhotos;
+        currentPhotoItems = photos;
+        window.clientPhotoPool = photos;
         window._photoPoolRequested = false;
-
-        console.log('受信した写真件数（有効）:', validPhotos.length);
-
-        if (validPhotos.length > 0 && window._pendingPhotoPickup) {
-            window._pendingPhotoPickup = false;
-            const picked = validPhotos[Math.floor(Math.random() * validPhotos.length)];
-            if (typeof collectDroppedPhoto === 'function') {
-                collectDroppedPhoto({
-                    type: 'photo_drop',
-                    isPhoto: true,
-                    photo_id: picked.photo_id || null,
-                    name: picked.photo_name || picked.name || '拾った写真',
-                    photo_src: picked.photo_src
-                });
-            }
-        }
 
         if (typeof renderPhotoList === 'function') {
             renderPhotoList();
-        }
-    });
-
-    socket.on('pickup_photo', (data) => {
-        const hasSrc = Boolean(data && typeof data.photo_src === 'string' && data.photo_src.trim() !== '');
-        if (!hasSrc && (!Array.isArray(window.clientPhotoPool) || window.clientPhotoPool.length === 0)) {
-            window._pendingPhotoPickup = true;
-            if (typeof requestPhotosFromServer === 'function') {
-                requestPhotosFromServer();
-            } else if (!window._photoPoolRequested && typeof socket !== 'undefined' && socket) {
-                window._photoPoolRequested = true;
-                socket.emit('request_photo_data');
-            }
-            return;
-        }
-
-        if (typeof collectDroppedPhoto === 'function') {
-            collectDroppedPhoto({
-                type: 'photo_drop',
-                isPhoto: true,
-                photo_id: data && data.photo_id ? data.photo_id : null,
-                name: data && data.photo_name ? data.photo_name : '拾った写真',
-                photo_src: hasSrc ? data.photo_src : ''
-            });
         }
     });
 }
@@ -3949,7 +3904,7 @@ function saveLogsToStorage() {
 }
 
 // ============================================================
-// 4. ログを追加して保存する関数（追加が一番上・スクロールも上）
+// 4. ログを追加して保存する関数
 // ============================================================
 function addNetworkLog(message, type = 'login', createdAt = Date.now()) {
     const logContainer = document.getElementById('login-activity-log');
@@ -3969,25 +3924,15 @@ function addNetworkLog(message, type = 'login', createdAt = Date.now()) {
     newLog.style.transform = 'translateY(-5px)';
     newLog.style.transition = 'all 0.3s ease';
 
-    // 一番上（先頭）に追加
-    logContainer.prepend(newLog);
+    logContainer.appendChild(newLog);
 
     setTimeout(() => {
         newLog.style.opacity = '1';
         newLog.style.transform = 'translateY(0)';
     }, 10);
 
-    // 20件を超えたら一番下（末尾＝最も古いログ）から削除
     while (logContainer.children.length > 20) {
-        logContainer.removeChild(logContainer.lastElementChild);
-    }
-
-    // スクロール位置を一番上（最新ログ）に戻す
-    logContainer.scrollTop = 0;
-    if (typeof requestAnimationFrame === 'function') {
-        requestAnimationFrame(() => {
-            logContainer.scrollTop = 0;
-        });
+        logContainer.removeChild(logContainer.firstElementChild);
     }
 
     saveLogsToStorage();
@@ -10833,7 +10778,6 @@ function formatRelativeTime(createdAt) {
 
 // ============================================================
 // 🖥️ ログイン画面の NETWORK FEED（#login-activity-log）描画
-// 配列の最初（index 0）に最新ログを配置し、画面上部（scrollTop = 0）に表示
 // ============================================================
 function renderLoginActivityLog(logs) {
     const logBox = document.getElementById('login-activity-log');
@@ -10841,22 +10785,10 @@ function renderLoginActivityLog(logs) {
 
     if (!Array.isArray(logs) || logs.length === 0) {
         logBox.innerHTML = `<div style="color: #777;">履歴はまだありません。 </div>`;
-        logBox.scrollTop = 0;
         return;
     }
 
-    // 配列の最初（index 0）が最新になるよう降順（新しい日時 → 古い日時）に並べる
-    const newestFirstLogs = [...logs].sort((a, b) => {
-        const timeA = a && a.created_at ? new Date(a.created_at).getTime() : NaN;
-        const timeB = b && b.created_at ? new Date(b.created_at).getTime() : NaN;
-
-        if (!Number.isNaN(timeA) && !Number.isNaN(timeB) && timeA !== timeB) {
-            return timeB - timeA;
-        }
-        return 0;
-    });
-
-    logBox.innerHTML = newestFirstLogs.map((row) => {
+    logBox.innerHTML = logs.map((row) => {
         const isLogin = row.event_type === 'LOGIN';
         const color = isLogin ? '#4CAF50' : '#ff6b6b';
         const suffix = isLogin ? 'さんがログインしました' : 'さんがログアウトしました';
@@ -10890,9 +10822,8 @@ function renderLoginActivityLog(logs) {
         `;
     }).join('');
 
-    logBox.scrollTop = 0;
+    logBox.scrollTop = logBox.scrollHeight;
 }
-
 
 function loadLoginActivityLog() {
     console.log("🔍 [LOGIN_LOG DEBUG] loadLoginActivityLog 呼び出し開始");
@@ -14366,6 +14297,47 @@ function collectDroppedPhoto(item) {
     console.log('✅ [PICKUP_PHOTO] 拾った写真に追加しました:', normalizedSrc.slice(0, 80));
   }
   return added;
+}
+
+// Socket.IO イベント登録（重複防止）
+if (typeof socket !== 'undefined' && socket && !socket._photoHandlersBound) {
+  socket._photoHandlersBound = true;
+
+  socket.on('receive_photo_data', (data) => {
+    const photos = (data && Array.isArray(data.photos)) ? data.photos : [];
+    const validPhotos = photos.filter(p => p && typeof p.photo_src === 'string' && p.photo_src.trim() !== '');
+    window.clientPhotoPool = validPhotos;
+    console.log('受信した写真件数:', validPhotos.length);
+
+    if (validPhotos.length > 0 && window._pendingPhotoPickup) {
+      window._pendingPhotoPickup = false;
+      const picked = validPhotos[Math.floor(Math.random() * validPhotos.length)];
+      collectDroppedPhoto({
+        type: 'photo_drop',
+        isPhoto: true,
+        photo_id: picked.photo_id || null,
+        name: picked.photo_name || picked.name || '拾った写真',
+        photo_src: picked.photo_src
+      });
+    }
+  });
+
+  socket.on('pickup_photo', (data) => {
+    const hasSrc = Boolean(data && typeof data.photo_src === 'string' && data.photo_src.trim() !== '');
+    if (!hasSrc && (!Array.isArray(window.clientPhotoPool) || window.clientPhotoPool.length === 0)) {
+      window._pendingPhotoPickup = true;
+      requestPhotosFromServer();
+      return;
+    }
+
+    collectDroppedPhoto({
+      type: 'photo_drop',
+      isPhoto: true,
+      photo_id: data && data.photo_id ? data.photo_id : null,
+      name: data && data.photo_name ? data.photo_name : '拾った写真',
+      photo_src: data && data.photo_src ? data.photo_src : ''
+    });
+  });
 }
 
 // 初期表示

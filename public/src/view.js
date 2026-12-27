@@ -12408,28 +12408,20 @@ function drawPickupEffects(hero, others) {
             }
         } else if (isPhotoEffect) {
             let rawPhotoSrc = eff.photo_src || eff.photoSrc || '';
-            const targetPhotoId = eff.photo_id ?? eff.wiki_image_id ?? eff.image_id ?? null;
 
-            if (!rawPhotoSrc && targetPhotoId != null) {
-                const poolList = Array.isArray(window.clientPhotoPool) && window.clientPhotoPool.length > 0
-                    ? window.clientPhotoPool
-                    : ((typeof currentPhotoItems !== 'undefined' && Array.isArray(currentPhotoItems)) ? currentPhotoItems : []);
+            if (!rawPhotoSrc && Array.isArray(window.clientPhotoPool) && window.clientPhotoPool.length > 0) {
+                const validPool = window.clientPhotoPool.filter(p => p && p.photo_src);
+                if (validPool.length > 0) {
+                    const picked = validPool[Math.floor(Math.random() * validPool.length)];
+                    rawPhotoSrc = picked.photo_src;
+                    eff.photo_src = picked.photo_src;
+                }
+            }
 
-                const matched = poolList.find(p => {
-                    if (!p || typeof p !== 'object') return false;
-                    const pId = p.photo_id ?? p.wiki_image_id ?? p.image_id ?? p.id;
-                    return pId != null && String(pId) === String(targetPhotoId);
-                });
-
-                if (matched) {
-                    const matchedSrc = matched.photo_src || matched.image_data || matched.image_url || '';
-                    if (matchedSrc) {
-                        rawPhotoSrc = matchedSrc;
-                        eff.photo_src = matchedSrc;
-                        if (!eff.name && (matched.photo_name || matched.title || matched.file_name)) {
-                            eff.name = matched.photo_name || matched.title || matched.file_name;
-                        }
-                    }
+            if (!rawPhotoSrc && window.photoDropImageCache) {
+                const cachedKeys = Object.keys(window.photoDropImageCache);
+                if (cachedKeys.length > 0) {
+                    rawPhotoSrc = cachedKeys[0];
                 }
             }
 
@@ -12462,6 +12454,23 @@ function drawPickupEffects(hero, others) {
                     candidate.naturalHeight > 0
                 ) {
                     img = candidate;
+                }
+            }
+
+            if (!img && window.photoDropImageCache) {
+                for (const key of Object.keys(window.photoDropImageCache)) {
+                    const cachedImg = window.photoDropImageCache[key];
+                    if (
+                        cachedImg &&
+                        cachedImg.complete &&
+                        typeof cachedImg.naturalWidth === 'number' &&
+                        cachedImg.naturalWidth > 0 &&
+                        typeof cachedImg.naturalHeight === 'number' &&
+                        cachedImg.naturalHeight > 0
+                    ) {
+                        img = cachedImg;
+                        break;
+                    }
                 }
             }
         } else if (isAvatarEffect) {
@@ -12517,12 +12526,6 @@ function drawPickupEffects(hero, others) {
                 const imgDrawW = natW * coverScale;
                 const imgDrawH = natH * coverScale;
                 ctx.drawImage(img, -imgDrawW / 2, -imgDrawH / 2, imgDrawW, imgDrawH);
-            } else {
-                ctx.font = `${Math.max(11, Math.round(circleSize * 0.42))}px sans-serif`;
-                ctx.textAlign = 'center';
-                ctx.textBaseline = 'middle';
-                ctx.fillStyle = '#ffffff';
-                ctx.fillText('📷', 0, 0.5);
             }
             ctx.restore();
 
@@ -14515,41 +14518,27 @@ function drawAvatarOrStandardDrop(ctx, item, img, isImageSafe, isAvatarItem, dra
 // :::DRAW_ITEMS::: 💎 フィールド上のドロップアイテム描画 (丸枠＆アイテム感マシマシ版)
 // ============================================================
 function drawItems(items, frame) {
-    if (!items || !Array.isArray(items) || items.length === 0) return;
+    if (!items || !Array.isArray(items)) return;
 
-    if (!window.itemImageCache) window.itemImageCache = {};
-    if (!window.photoDropImageCache) window.photoDropImageCache = {};
-
-    const safeFrame = frame || 0;
-    const baseDrawSize = (typeof VIEW_CONFIG !== 'undefined' && VIEW_CONFIG.item && VIEW_CONFIG.item.drawSize) || 32;
-    const floatSpeed = (typeof VIEW_CONFIG !== 'undefined' && VIEW_CONFIG.item && VIEW_CONFIG.item.floatSpeed) || 0.08;
-    const floatAmplitude = (typeof VIEW_CONFIG !== 'undefined' && VIEW_CONFIG.item && VIEW_CONFIG.item.floatAmplitude) || 3;
-
-    for (let idx = 0; idx < items.length; idx++) {
-        const item = items[idx];
-        if (!item || item.isPickedUp) continue;
+    items.forEach(item => {
+        if (item.isPickedUp) return;
 
         ctx.save();
 
         const offset = item.id || (item.x + item.y);
-        const pulse = 0.5 + 0.5 * Math.sin(safeFrame * 0.08 + offset);
-        const floatY = item.landed
-            ? -Math.abs(Math.sin(safeFrame * floatSpeed + offset) * floatAmplitude)
-            : 0;
+        const pulse = 0.5 + 0.5 * Math.sin((frame || 0) * 0.08 + offset);
+        const floatY = item.landed ? -Math.abs(Math.sin(frame * VIEW_CONFIG.item.floatSpeed + offset) * VIEW_CONFIG.item.floatAmplitude) : 0;
 
         const numericItemId = Number(item.item_id || item.itemId || 0);
-        const typeStr = item.type ? String(item.type) : '';
-        const typeLower = typeStr.toLowerCase();
-
         const isMonsterCard = Boolean(
             item.cardId ||
-            typeStr === 'monster_card' ||
+            item.type === 'monster_card' ||
             item.category === 'card' ||
-            typeLower.startsWith('monster')
+            (item.type && item.type.toLowerCase().startsWith('monster'))
         );
         const isPhotoDrop = !isMonsterCard && Boolean(
             item.isPhoto ||
-            typeStr === 'photo_drop' ||
+            item.type === 'photo_drop' ||
             item.category === 'photo'
         );
         const isAvatarItem = !isMonsterCard && !isPhotoDrop && Boolean(
@@ -14557,9 +14546,10 @@ function drawItems(items, frame) {
             item.iconUrl ||
             item.icon_url ||
             (numericItemId >= 50000 && numericItemId < 60000) ||
-            typeStr.startsWith('avatar_')
+            String(item.type || '').startsWith('avatar_')
         );
 
+        const baseDrawSize = VIEW_CONFIG.item.drawSize || 32;
         const drawSize = (isAvatarItem || isPhotoDrop)
             ? Number(item.dropSize || item.iconSize || (isPhotoDrop ? 42 : 44))
             : baseDrawSize;
@@ -14575,9 +14565,10 @@ function drawItems(items, frame) {
             ctx.rotate(item.angle);
         } else {
             item.angle = 0;
+            ctx.rotate(0);
         }
 
-        const rawConfig = (typeof ITEM_CONFIG !== 'undefined') ? ITEM_CONFIG[item.type] : null;
+        const rawConfig = ITEM_CONFIG[item.type];
         const config = rawConfig || {
             name: item.type,
             display_name: item.name || "不明なアイテム",
@@ -14602,6 +14593,7 @@ function drawItems(items, frame) {
             const resolvedSrc = primarySrc || fallbackSrc;
 
             if (resolvedSrc) {
+                if (!window.itemImageCache) window.itemImageCache = {};
                 if (!window.itemImageCache[resolvedSrc]) {
                     const cardImg = new Image();
                     cardImg.crossOrigin = "anonymous";
@@ -14620,81 +14612,79 @@ function drawItems(items, frame) {
             }
         } else if (isPhotoDrop) {
             let rawPhotoSrc = item.photo_src || item.photoSrc || '';
+            if (!rawPhotoSrc && Array.isArray(window.clientPhotoPool) && window.clientPhotoPool.length > 0) {
+                const validPool = window.clientPhotoPool.filter(p => p && p.photo_src);
+                if (validPool.length > 0) {
+                    const picked = validPool[Math.floor(Math.random() * validPool.length)];
+                    rawPhotoSrc = picked.photo_src;
+                    item.photo_src = picked.photo_src;
+                    if (picked.photo_name) item.name = picked.photo_name;
+                    if (picked.photo_id) item.photo_id = picked.photo_id;
 
-            // photo_src が空の場合、clientPhotoPool から1回だけ補完を試みる（描画ループの負荷・連発を防止）
-            if (!rawPhotoSrc && !item._photoPoolTried && Array.isArray(window.clientPhotoPool) && window.clientPhotoPool.length > 0) {
-                item._photoPoolTried = true;
-                for (let pIdx = 0; pIdx < window.clientPhotoPool.length; pIdx++) {
-                    const p = window.clientPhotoPool[pIdx];
-                    if (p && p.photo_src) {
-                        rawPhotoSrc = p.photo_src;
-                        item.photo_src = p.photo_src;
-                        if (!item.name && p.photo_name) item.name = p.photo_name;
-                        if (!item.photo_id && p.photo_id) item.photo_id = p.photo_id;
-                        break;
+                    if (!item._syncedPhotoSrc && typeof socket !== 'undefined' && socket && item.id) {
+                        item._syncedPhotoSrc = true;
+                        socket.emit('sync_photo_drop_src', {
+                            itemId: item.id,
+                            photo_src: item.photo_src,
+                            photo_name: item.name || '拾った写真',
+                            photo_id: item.photo_id || null
+                        });
                     }
                 }
+            }
+
+            if (!rawPhotoSrc && !window._photoPoolRequested && typeof socket !== 'undefined' && socket) {
+                window._photoPoolRequested = true;
+                socket.emit('request_photo_data');
             }
 
             const normalizedPhotoSrc = rawPhotoSrc
                 ? (typeof normalizePhotoSrc === 'function' ? normalizePhotoSrc(rawPhotoSrc) : String(rawPhotoSrc))
                 : '';
 
+            let photoImg = null;
             if (normalizedPhotoSrc) {
+                if (!window.itemImageCache) window.itemImageCache = {};
                 if (!window.itemImageCache[normalizedPhotoSrc]) {
                     const newPhotoImg = new Image();
-                    if (!normalizedPhotoSrc.startsWith('data:') && normalizedPhotoSrc.startsWith('http')) {
-                        try {
-                            const urlObj = new URL(normalizedPhotoSrc);
-                            if (urlObj.origin === window.location.origin) {
-                                newPhotoImg.crossOrigin = 'anonymous';
-                            }
-                        } catch (_) {}
-                    }
+                    newPhotoImg.crossOrigin = "anonymous";
                     newPhotoImg._photoLoadStatus = 'loading';
                     newPhotoImg.onload = () => {
                         newPhotoImg._photoLoadStatus = 'loaded';
-                        newPhotoImg._photoReady = true;
                     };
                     newPhotoImg.onerror = () => {
                         newPhotoImg._photoLoadStatus = 'error';
-                        newPhotoImg._photoError = true;
                     };
                     newPhotoImg.src = normalizedPhotoSrc;
                     window.itemImageCache[normalizedPhotoSrc] = newPhotoImg;
                 }
-                img = window.itemImageCache[normalizedPhotoSrc];
-                if (!window.photoDropImageCache[normalizedPhotoSrc]) {
-                    window.photoDropImageCache[normalizedPhotoSrc] = img;
-                }
+                photoImg = window.itemImageCache[normalizedPhotoSrc];
+                img = photoImg;
             }
         }
 
         if (!img && typeof sprites !== 'undefined' && sprites.items && config.name && sprites.items[config.name]) {
             img = config.isAnimated && Array.isArray(sprites.items[config.name])
-                ? sprites.items[config.name][Math.floor((safeFrame + (offset * 10)) / 10) % 10]
+                ? sprites.items[config.name][Math.floor((frame + (offset * 10)) / 10) % 10]
                 : sprites.items[config.name];
         }
 
-        const isImageSafe = Boolean(
-            img &&
+        const isImageSafe = img &&
             img.complete &&
             typeof img.naturalWidth === 'number' &&
             img.naturalWidth > 0 &&
-            typeof img.naturalHeight === 'number' &&
-            img.naturalHeight > 0
-        );
+            img.naturalHeight > 0;
 
         if (isMonsterCard) {
-            drawMonsterCardDrop(ctx, item, img, isImageSafe, pulse, safeFrame);
+            drawMonsterCardDrop(ctx, item, img, isImageSafe, pulse, frame);
         } else if (isPhotoDrop) {
-            drawPhotoDropItem(ctx, item, drawSize, pulse, offset, safeFrame);
+            drawPhotoDropItem(ctx, item, drawSize, pulse, offset, frame);
         } else {
-            drawAvatarOrStandardDrop(ctx, item, img, isImageSafe, isAvatarItem, drawSize, halfSize, pulse, offset, safeFrame, rawConfig, config);
+            drawAvatarOrStandardDrop(ctx, item, img, isImageSafe, isAvatarItem, drawSize, halfSize, pulse, offset, frame, rawConfig, config);
         }
 
         ctx.restore();
-    }
+    });
 }
 
 // --- ホットバー専用のキャッシュ用キャンバス ---

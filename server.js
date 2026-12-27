@@ -9760,7 +9760,6 @@ const DROP_DATABASE = {
 
 const DROP_CHANCE_TABLES = {
   "Drop_Monster1": { "drop_rate": 100, "paper": 50, "paper2": 50, "paper3": 50, "sword_r5_07": 50, "ring_sakura": 50, "ring_emerald": 50, "shield": 80,　"sword": 80, "exp": 80, "scroll30_shield": 80, "scroll30_sword": 80, "avatar_x11_y15": 50, "proof_monster1": 80, "scroll60_shield": 50, "normal_gold": 70, "avatar": 10, "pouch": 10 }, // 50%でドロップ、そのうち20%で金塊
-  //"Drop_Monster1": { "drop_rate": 100, "proof_monster1": 80}, // 50%でドロップ、そのうち20%で金塊
   "Drop_Monster2": { "drop_rate": 100, "normal_gold": 70, "shield": 100,　"sword": 100, "avatar_x11_y15": 80, "avatar_x07_y12": 80 },
   "Drop_Monster3": { "drop_rate": 100, "normal_gold": 50 },
   "Drop_Monster4": { "drop_rate": 100, "normal_gold": 80, "treasure": 80, "sweets": 80, "shield": 20 },
@@ -10534,6 +10533,7 @@ function spawnDropItems(enemy, chId) {
 	
     try {
         // --- 1. 基本チェック ---
+        // 🌟 修正：droppedItems[chId] が存在するかチェック
         if (!enemy || !chId || !droppedItems[chId]) return;
 
         // --- 2. ドロップテーブルの決定 ---
@@ -10555,9 +10555,10 @@ function spawnDropItems(enemy, chId) {
         }
 		
 		// ========================================================
-        // 🌟 Drop1〜4ごとのオーラ別ドロップ抽選
+        // 🌟 【ここに追加！】Drop1〜4ごとのオーラ別ドロップ抽選
         // ========================================================
         if (enemy.auraType && enemy.auraType !== 'none') {
+            // 例: "Drop1" + "_" + "Red" -> "Drop1_Red" というテーブル名を作る
             const auraTableName = `${setting.table}_${enemy.auraType.charAt(0).toUpperCase() + enemy.auraType.slice(1)}`;
             
             if (DROP_CHANCE_TABLES[auraTableName]) {
@@ -10587,10 +10588,12 @@ function spawnDropItems(enemy, chId) {
             ? global.cachedWikiImages
             : ((typeof cachedWikiImages !== 'undefined' && Array.isArray(cachedWikiImages)) ? cachedWikiImages : []);
 
-		console.log('[WIKI_CACHE_CHECK]', rawWikiList.length);
-		
         const validWikiPhotos = Array.isArray(rawWikiList)
-            ? rawWikiList.filter(r => r && typeof r === 'object' && (r.image_url || r.image_data || r.photo_src))
+            ? rawWikiList.filter(r => {
+                if (!r || typeof r !== 'object') return false;
+                const src = r.image_url || r.image_data || r.photo_src || '';
+                return typeof src === 'string' && src.trim().length > 0;
+            })
             : [];
 
         if (validWikiPhotos.length === 0 && typeof fetchWikiImagesForDrop === 'function') {
@@ -10599,12 +10602,13 @@ function spawnDropItems(enemy, chId) {
             });
         }
 
-        // ★ wiki_images に有効な画像があるときのみ、他のアイテムと同時に追加
+        // ★ 100%ドロップ維持：wiki_images に有効な画像があるときのみ、他のアイテムと同時に追加
         if (validWikiPhotos.length > 0) {
             itemsToDrop.push('photo_drop');
         }
 
         // 🌟 モンスターカードも「他のアイテムと同じ並び」に入れるため itemsToDrop へ合流
+        // （重複を許容して1枚〜2枚追加したい場合はここで push）
         const rawMonsterType = enemy.type || enemy.monsterKey || enemy.name || 'monster1';
         const monsterKey = String(rawMonsterType).toLowerCase().replace(/\s+/g, '');
         let baseCardName = enemy.displayName || enemy.name || monsterKey;
@@ -10621,8 +10625,8 @@ function spawnDropItems(enemy, chId) {
             6: '虹'
         };
 
-        const cardDropChance = 95.0;
-        const cardRollCount = 1;
+        const cardDropChance = 95.0; // 必要に応じて調整
+        const cardRollCount = 1;    // 二つ出てもよい設定（1にすれば1枚）
         for (let c = 0; c < cardRollCount; c++) {
             if (Math.random() * 100 <= cardDropChance) {
                 const cardRank = Math.floor(Math.random() * 6) + 1;
@@ -10643,26 +10647,27 @@ function spawnDropItems(enemy, chId) {
         if (itemsToDrop.length === 0) return;
 
         const totalCount = itemsToDrop.length;
+        // 🌟 幅を節約しつつ、アイテム同士が少し重なる程度の均等間隔
         const stepX = totalCount > 10 ? 7 : (totalCount > 5 ? 9 : 11);
         const maxHalf = Math.max(1, (totalCount - 1) / 2);
-
-        if (typeof global !== 'undefined' && !global._photoSrcById) {
-            global._photoSrcById = Object.create(null);
-        }
 
         itemsToDrop.forEach((entry, i) => {
             const isCardDrop = Boolean(entry && typeof entry === 'object' && entry.type === 'monster_card');
             const type = isCardDrop ? entry.type : entry;
 
+            // 🌟 モンスター中心（originX）を基準に全アイテム（カード含む）を均等な等間隔で配置
             const centeredIndex = i - (totalCount - 1) / 2;
             const offsetX = centeredIndex * stepX;
 
+            // 🌟 中心からの均等な比率に合わせて横幅を抑えつつ外へ広がる初速を付与
             const ratio = centeredIndex / maxHalf;
             const outwardVx = ratio * 2.0;
             const outwardVy = -4.2 - Math.abs(ratio) * 0.8;
 
+            // アイテムの個別性能鑑定 (既存のロジック)
             const stats = identifyItem(type);
 
+            // 🌟 カタログ取得の判定をより確実に（ラストソード 10035 / 剣 101 / 盾 102 / エメラルドリング 30005）
             const typeLower = String(type || '').toLowerCase();
             const isLastSwordDrop = (typeLower === 'sword_r5_07' || typeLower === '10035');
             const isRingDrop = (typeLower === 'ring_emerald' || typeLower === 'ring' || typeLower.startsWith('ring_'));
@@ -10709,6 +10714,7 @@ function spawnDropItems(enemy, chId) {
 
             const fallbackLv = isLastSwordDrop ? 20 : 50;
 
+            // アイテムオブジェクトの組み立て
             const newItem = {
                 id: Date.now() + Math.random() + i,
                 x: originX + offsetX,
@@ -10716,32 +10722,46 @@ function spawnDropItems(enemy, chId) {
                 vx: outwardVx,
                 vy: outwardVy,
                 type: type,
-                ch: chId,
+                ch: chId, // 🌟 どのチャンネルのアイテムか保持
+				
+				// 🌟 【ここに追加！】新しく生み出されたアイテムは最初はもちろん未装備
                 isEquipped: false,
+
+                // 🌟 ここで強制的に値を代入
                 lv: (catalogBase && catalogBase.lv !== undefined) ? catalogBase.lv : fallbackLv,
-                category: (catalogBase && catalogBase.category) ? catalogBase.category : ((isLastSwordDrop || type === 'sword') ? "sword" : (type === 'shield' ? "shield" : "")),
-                totalUpgrade: (catalogBase && catalogBase.totalUpgrade !== undefined) ? catalogBase.totalUpgrade : 7,
+                
+				category: (catalogBase && catalogBase.category) ? catalogBase.category : ((isLastSwordDrop || type === 'sword') ? "sword" : (type === 'shield' ? "shield" : "")),
+				totalUpgrade: (catalogBase && catalogBase.totalUpgrade !== undefined) ? catalogBase.totalUpgrade : 7,
                 star: (catalogBase && catalogBase.star !== undefined) ? catalogBase.star : 0,
                 successCount: 0,
                 failCount: 0,
                 isTradeable: (catalogBase && catalogBase.isTradeable !== undefined) ? catalogBase.isTradeable : true,
+
+                // ステータス (鑑定結果 stats を優先、なければカタログ)
                 atk: initAtk,
                 def: initDef,
                 matk: initMatk,
+
+                // 詳細ステータス (0で上書きされないよう慎重に代入)
                 str: initStr,
                 dex: initDex,
                 int: initInt,
                 luk: initLuk,
                 maxHp: initMaxHp,
                 maxMp: initMaxMp,
+
+                // 表示名と色
                 name: (type === 'sword' ? "剣" : (type === 'shield' ? "盾" : type)) + stats.qualityLabel,
                 color: stats.itemColor,
+
                 phase: Math.random() * Math.PI * 2,
                 landed: false,
                 totalFirstStats: resolvedFirstStats,
+                // 🌟 ログイン時・インベントリ構築時とアルゴリズムを統一（Math.floor で端数切り捨て）
                 totalALLStats: calcInitialStatTotal
             };
 
+            // カードドロップ時のプロパティ反映
             if (isCardDrop) {
                 newItem.category = 'card';
                 newItem.isCard = true;
@@ -10756,6 +10776,7 @@ function spawnDropItems(enemy, chId) {
                 newItem.icon_url = entry.icon_url;
             }
 
+            // 特殊処理（メダル・金塊・写真ドロップ）
             if (type === 'medal1') {
                 newItem.goldValue = enemy.money;
             } else if (type === 'normal_gold') {
@@ -10764,36 +10785,36 @@ function spawnDropItems(enemy, chId) {
                 newItem.goldValue = enemy.money * 3;
             } else if (type === 'photo_drop') {
                 const pickedPhoto = validWikiPhotos[Math.floor(Math.random() * validWikiPhotos.length)];
-                const src = pickedPhoto
-                    ? ((typeof resolveWikiPhotoSrc === 'function')
-                        ? resolveWikiPhotoSrc(pickedPhoto)
-                        : String(pickedPhoto.image_url || pickedPhoto.image_data || pickedPhoto.photo_src || ''))
-                    : '';
+                const src = pickedPhoto ? String(pickedPhoto.image_url || pickedPhoto.image_data || pickedPhoto.photo_src || '').trim() : '';
 
                 if (!pickedPhoto || !src) {
                     return;
                 }
 
                 const resolvedId = pickedPhoto.image_id ?? pickedPhoto.id ?? null;
-                if (typeof global !== 'undefined' && global._photoSrcById && resolvedId != null) {
-                    global._photoSrcById[String(resolvedId)] = src;
-                }
-
                 newItem.isPhoto = true;
                 newItem.category = 'photo';
                 newItem.sourceTable = 'wiki_images';
                 newItem.wiki_image_id = resolvedId;
                 newItem.photo_id = resolvedId;
                 newItem.name = pickedPhoto.title || pickedPhoto.file_name || pickedPhoto.name || '拾った写真';
-                newItem.photo_src = src;
+                // [切り分け用] src系プロパティを一時的に空にして挙動を確認
+                newItem.photo_src = '';
+                newItem.photoSrc = '';
+                newItem.iconUrl = '';
+                newItem.icon_url = '';
 
-                console.log('[PHOTO_DROP_CHECK]', {
-                    id: resolvedId,
-                    isDataUrl: String(src).startsWith('data:'),
-                    length: String(src).length
+                console.log('🔍 [PHOTO_DROP_SERVER]', {
+                    itemId: newItem.id,
+                    sourceTable: newItem.sourceTable,
+                    validPhotosCount: validWikiPhotos.length,
+                    hasPhotoSrc: Boolean(newItem.photo_src),
+                    pickedId: newItem.photo_id,
+                    srcHead: String(src || '').slice(0, 80)
                 });
             }
 
+            // 🌟 修正：そのチャンネル専用のドロップリストに追加
             droppedItems[chId].push(newItem);
         });
 
