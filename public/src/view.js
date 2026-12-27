@@ -3714,21 +3714,31 @@ function updateProfileEquipment(p) {
     const container = document.getElementById("profile-equip-slots");
     if (!container) return;
 
-    // 最新の hero 状態があれば優先して参照（プロフィール再オープン時の古いスナップショット巻き戻し防止）
     const latestHero = (typeof hero !== 'undefined' && hero && typeof hero === 'object')
         ? hero
         : ((typeof window !== 'undefined' && window.hero && typeof window.hero === 'object') ? window.hero : null);
 
-    const targetPlayer = latestHero
-        ? Object.assign({}, p || {}, latestHero, {
+    // 表示対象 p が自分自身かどうかを判定
+    const isSelf = Boolean(
+        p && latestHero && (
+            p === latestHero ||
+            (p.id !== undefined && latestHero.id !== undefined && String(p.id) === String(latestHero.id)) ||
+            (p.dbId !== undefined && latestHero.dbId !== undefined && String(p.dbId) === String(latestHero.dbId)) ||
+            (p.userId !== undefined && latestHero.userId !== undefined && String(p.userId) === String(latestHero.userId))
+        )
+    );
+
+    // 自分自身のときだけ最新の hero 状態を優先し、他プレイヤーは p 自身のデータのみを使う
+    const targetPlayer = isSelf
+        ? Object.assign({}, p, latestHero, {
             inventory: Array.isArray(latestHero.inventory)
                 ? latestHero.inventory
-                : (p && Array.isArray(p.inventory) ? p.inventory : []),
+                : (Array.isArray(p.inventory) ? p.inventory : []),
             equipment: (latestHero.equipment && typeof latestHero.equipment === 'object')
                 ? latestHero.equipment
-                : (p && p.equipment)
+                : p.equipment
         })
-        : p;
+        : (p || {});
 
     // 一旦中身をクリア
     container.innerHTML = "";
@@ -10947,34 +10957,73 @@ function setPlayerNameStyle(presetName) {
     return PLAYER_NAME_STYLE_PRESET;
 }
 
-function isRingEmeraldEquipped(p, isMe) {
+const RING_ITEMS = new Set([
+    'ring_silver',
+    'ring_amber',
+    'ring_amethyst',
+    'ring_crimson',
+    'ring_emerald',
+    'ring_gold',
+    'ring_ice',
+    'ring_neon',
+    'ring_obsidian',
+    'ring_sakura'
+]);
+
+function isAnyRingEquipped(p, isMe, targetRings = RING_ITEMS) {
     const target = isMe ? ((typeof hero !== 'undefined' && hero) ? hero : p) : p;
     if (!target) return false;
+
+    const ringSet = (targetRings instanceof Set)
+        ? targetRings
+        : new Set(Array.isArray(targetRings) ? targetRings : [targetRings]);
+
+    const matchesRing = (entry) => {
+        if (!entry) return false;
+
+        if (typeof entry === 'string') {
+            return ringSet.has(entry) || entry.startsWith('ring_');
+        }
+
+        if (typeof entry === 'object') {
+            const candidates = [
+                entry.id,
+                entry.item_id,
+                entry.itemId,
+                entry.code,
+                entry.name
+            ];
+            if (candidates.some((v) => v !== undefined && v !== null && ringSet.has(String(v)))) {
+                return true;
+            }
+            if (entry.category === 'ring') {
+                return true;
+            }
+            if (typeof entry.name === 'string' && entry.name.startsWith('ring_')) {
+                return true;
+            }
+        }
+
+        return false;
+    };
 
     const eq = target.equipped ?? target.equipment ?? target.equip ?? null;
     if (!eq) return false;
 
     if (Array.isArray(eq)) {
-        return eq.some((entry) => {
-            if (typeof entry === 'string') return entry === 'ring_emerald';
-            if (entry && typeof entry === 'object') {
-                return entry.id === 'ring_emerald' || entry.item_id === 'ring_emerald' || entry.code === 'ring_emerald';
-            }
-            return false;
-        });
+        return eq.some(matchesRing);
     }
 
     if (typeof eq === 'object') {
-        return Object.values(eq).some((val) => {
-            if (typeof val === 'string') return val === 'ring_emerald';
-            if (val && typeof val === 'object') {
-                return val.id === 'ring_emerald' || val.item_id === 'ring_emerald' || val.code === 'ring_emerald';
-            }
-            return false;
-        });
+        return Object.values(eq).some(matchesRing);
     }
 
     return false;
+}
+
+// 既存の関数名で呼び出している箇所がある場合の後方互換ラッパー
+function isRingEmeraldEquipped(p, isMe) {
+    return isAnyRingEquipped(p, isMe, RING_ITEMS);
 }
 
 // ============================================================
@@ -11014,6 +11063,68 @@ function handlePlayerNameStyleCommand(text) {
 // ============================================================
 // :::DRAW_PLAYER_UI::: 🏷️ キャラクター頭上UI（HPバー・名前）の表示
 // ============================================================
+const RING_STYLE_MAP = {
+    '30001': 'silver',
+    '30002': 'amber',
+    '30003': 'amethyst',
+    '30004': 'crimson',
+    '30005': 'emerald',
+    '30006': 'gold',
+    '30007': 'ice',
+    '30008': 'neon',
+    '30009': 'obsidian',
+    '30010': 'sakura',
+    ring_silver: 'silver',
+    ring_amber: 'amber',
+    ring_amethyst: 'amethyst',
+    ring_crimson: 'crimson',
+    ring_emerald: 'emerald',
+    ring_gold: 'gold',
+    ring_ice: 'ice',
+    ring_neon: 'neon',
+    ring_obsidian: 'obsidian',
+    ring_sakura: 'sakura'
+};
+
+function resolveEquippedRingStyleKey(p, isMe) {
+    const target = isMe ? ((typeof hero !== 'undefined' && hero) ? hero : p) : p;
+    if (!target) return null;
+
+    const eq = target.equipped ?? target.equipment ?? target.equip ?? null;
+    if (!eq) return null;
+
+    const entries = Array.isArray(eq) ? eq : Object.values(eq);
+
+    for (const entry of entries) {
+        if (!entry) continue;
+
+        if (typeof entry === 'string') {
+            if (RING_STYLE_MAP[entry]) return RING_STYLE_MAP[entry];
+            if (entry.startsWith('ring_')) {
+                const suffix = entry.slice('ring_'.length);
+                if (typeof PLAYER_NAME_STYLES !== 'undefined' && PLAYER_NAME_STYLES[suffix]) {
+                    return suffix;
+                }
+            }
+        } else if (typeof entry === 'object') {
+            const keys = [entry.id, entry.item_id, entry.itemId, entry.code, entry.name];
+            for (const k of keys) {
+                if (k !== undefined && k !== null && RING_STYLE_MAP[String(k)]) {
+                    return RING_STYLE_MAP[String(k)];
+                }
+            }
+            if (typeof entry.name === 'string' && entry.name.startsWith('ring_')) {
+                const suffix = entry.name.slice('ring_'.length);
+                if (typeof PLAYER_NAME_STYLES !== 'undefined' && PLAYER_NAME_STYLES[suffix]) {
+                    return suffix;
+                }
+            }
+        }
+    }
+
+    return null;
+}
+
 function drawPlayerUI(ctx, p, isMe, pW, frame) {
 
     // 💡 自分(isMe)なら hero を、他人なら p を参照するステータス判定
@@ -11045,7 +11156,10 @@ function drawPlayerUI(ctx, p, isMe, pW, frame) {
     }
 
     // --- 2. 装飾プリセットと表示名の決定 ---
-    const activeStyleKey = isRingEmeraldEquipped(p, isMe) ? 'emerald' : PLAYER_NAME_STYLE_PRESET;
+    const ringStyleKey = resolveEquippedRingStyleKey(p, isMe);
+    const activeStyleKey = (ringStyleKey && PLAYER_NAME_STYLES[ringStyleKey])
+        ? ringStyleKey
+        : PLAYER_NAME_STYLE_PRESET;
     const styleCfg = PLAYER_NAME_STYLES[activeStyleKey] || PLAYER_NAME_STYLES.default;
     const rawName = p.name || "Player";
     
@@ -12294,20 +12408,28 @@ function drawPickupEffects(hero, others) {
             }
         } else if (isPhotoEffect) {
             let rawPhotoSrc = eff.photo_src || eff.photoSrc || '';
+            const targetPhotoId = eff.photo_id ?? eff.wiki_image_id ?? eff.image_id ?? null;
 
-            if (!rawPhotoSrc && Array.isArray(window.clientPhotoPool) && window.clientPhotoPool.length > 0) {
-                const validPool = window.clientPhotoPool.filter(p => p && p.photo_src);
-                if (validPool.length > 0) {
-                    const picked = validPool[Math.floor(Math.random() * validPool.length)];
-                    rawPhotoSrc = picked.photo_src;
-                    eff.photo_src = picked.photo_src;
-                }
-            }
+            if (!rawPhotoSrc && targetPhotoId != null) {
+                const poolList = Array.isArray(window.clientPhotoPool) && window.clientPhotoPool.length > 0
+                    ? window.clientPhotoPool
+                    : ((typeof currentPhotoItems !== 'undefined' && Array.isArray(currentPhotoItems)) ? currentPhotoItems : []);
 
-            if (!rawPhotoSrc && window.photoDropImageCache) {
-                const cachedKeys = Object.keys(window.photoDropImageCache);
-                if (cachedKeys.length > 0) {
-                    rawPhotoSrc = cachedKeys[0];
+                const matched = poolList.find(p => {
+                    if (!p || typeof p !== 'object') return false;
+                    const pId = p.photo_id ?? p.wiki_image_id ?? p.image_id ?? p.id;
+                    return pId != null && String(pId) === String(targetPhotoId);
+                });
+
+                if (matched) {
+                    const matchedSrc = matched.photo_src || matched.image_data || matched.image_url || '';
+                    if (matchedSrc) {
+                        rawPhotoSrc = matchedSrc;
+                        eff.photo_src = matchedSrc;
+                        if (!eff.name && (matched.photo_name || matched.title || matched.file_name)) {
+                            eff.name = matched.photo_name || matched.title || matched.file_name;
+                        }
+                    }
                 }
             }
 
@@ -12340,23 +12462,6 @@ function drawPickupEffects(hero, others) {
                     candidate.naturalHeight > 0
                 ) {
                     img = candidate;
-                }
-            }
-
-            if (!img && window.photoDropImageCache) {
-                for (const key of Object.keys(window.photoDropImageCache)) {
-                    const cachedImg = window.photoDropImageCache[key];
-                    if (
-                        cachedImg &&
-                        cachedImg.complete &&
-                        typeof cachedImg.naturalWidth === 'number' &&
-                        cachedImg.naturalWidth > 0 &&
-                        typeof cachedImg.naturalHeight === 'number' &&
-                        cachedImg.naturalHeight > 0
-                    ) {
-                        img = cachedImg;
-                        break;
-                    }
                 }
             }
         } else if (isAvatarEffect) {
@@ -12412,6 +12517,12 @@ function drawPickupEffects(hero, others) {
                 const imgDrawW = natW * coverScale;
                 const imgDrawH = natH * coverScale;
                 ctx.drawImage(img, -imgDrawW / 2, -imgDrawH / 2, imgDrawW, imgDrawH);
+            } else {
+                ctx.font = `${Math.max(11, Math.round(circleSize * 0.42))}px sans-serif`;
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillStyle = '#ffffff';
+                ctx.fillText('📷', 0, 0.5);
             }
             ctx.restore();
 
@@ -14404,27 +14515,41 @@ function drawAvatarOrStandardDrop(ctx, item, img, isImageSafe, isAvatarItem, dra
 // :::DRAW_ITEMS::: 💎 フィールド上のドロップアイテム描画 (丸枠＆アイテム感マシマシ版)
 // ============================================================
 function drawItems(items, frame) {
-    if (!items || !Array.isArray(items)) return;
+    if (!items || !Array.isArray(items) || items.length === 0) return;
 
-    items.forEach(item => {
-        if (item.isPickedUp) return;
+    if (!window.itemImageCache) window.itemImageCache = {};
+    if (!window.photoDropImageCache) window.photoDropImageCache = {};
+
+    const safeFrame = frame || 0;
+    const baseDrawSize = (typeof VIEW_CONFIG !== 'undefined' && VIEW_CONFIG.item && VIEW_CONFIG.item.drawSize) || 32;
+    const floatSpeed = (typeof VIEW_CONFIG !== 'undefined' && VIEW_CONFIG.item && VIEW_CONFIG.item.floatSpeed) || 0.08;
+    const floatAmplitude = (typeof VIEW_CONFIG !== 'undefined' && VIEW_CONFIG.item && VIEW_CONFIG.item.floatAmplitude) || 3;
+
+    for (let idx = 0; idx < items.length; idx++) {
+        const item = items[idx];
+        if (!item || item.isPickedUp) continue;
 
         ctx.save();
 
         const offset = item.id || (item.x + item.y);
-        const pulse = 0.5 + 0.5 * Math.sin((frame || 0) * 0.08 + offset);
-        const floatY = item.landed ? -Math.abs(Math.sin(frame * VIEW_CONFIG.item.floatSpeed + offset) * VIEW_CONFIG.item.floatAmplitude) : 0;
+        const pulse = 0.5 + 0.5 * Math.sin(safeFrame * 0.08 + offset);
+        const floatY = item.landed
+            ? -Math.abs(Math.sin(safeFrame * floatSpeed + offset) * floatAmplitude)
+            : 0;
 
         const numericItemId = Number(item.item_id || item.itemId || 0);
+        const typeStr = item.type ? String(item.type) : '';
+        const typeLower = typeStr.toLowerCase();
+
         const isMonsterCard = Boolean(
             item.cardId ||
-            item.type === 'monster_card' ||
+            typeStr === 'monster_card' ||
             item.category === 'card' ||
-            (item.type && item.type.toLowerCase().startsWith('monster'))
+            typeLower.startsWith('monster')
         );
         const isPhotoDrop = !isMonsterCard && Boolean(
             item.isPhoto ||
-            item.type === 'photo_drop' ||
+            typeStr === 'photo_drop' ||
             item.category === 'photo'
         );
         const isAvatarItem = !isMonsterCard && !isPhotoDrop && Boolean(
@@ -14432,10 +14557,9 @@ function drawItems(items, frame) {
             item.iconUrl ||
             item.icon_url ||
             (numericItemId >= 50000 && numericItemId < 60000) ||
-            String(item.type || '').startsWith('avatar_')
+            typeStr.startsWith('avatar_')
         );
 
-        const baseDrawSize = VIEW_CONFIG.item.drawSize || 32;
         const drawSize = (isAvatarItem || isPhotoDrop)
             ? Number(item.dropSize || item.iconSize || (isPhotoDrop ? 42 : 44))
             : baseDrawSize;
@@ -14451,10 +14575,9 @@ function drawItems(items, frame) {
             ctx.rotate(item.angle);
         } else {
             item.angle = 0;
-            ctx.rotate(0);
         }
 
-        const rawConfig = ITEM_CONFIG[item.type];
+        const rawConfig = (typeof ITEM_CONFIG !== 'undefined') ? ITEM_CONFIG[item.type] : null;
         const config = rawConfig || {
             name: item.type,
             display_name: item.name || "不明なアイテム",
@@ -14479,7 +14602,6 @@ function drawItems(items, frame) {
             const resolvedSrc = primarySrc || fallbackSrc;
 
             if (resolvedSrc) {
-                if (!window.itemImageCache) window.itemImageCache = {};
                 if (!window.itemImageCache[resolvedSrc]) {
                     const cardImg = new Image();
                     cardImg.crossOrigin = "anonymous";
@@ -14498,79 +14620,81 @@ function drawItems(items, frame) {
             }
         } else if (isPhotoDrop) {
             let rawPhotoSrc = item.photo_src || item.photoSrc || '';
-            if (!rawPhotoSrc && Array.isArray(window.clientPhotoPool) && window.clientPhotoPool.length > 0) {
-                const validPool = window.clientPhotoPool.filter(p => p && p.photo_src);
-                if (validPool.length > 0) {
-                    const picked = validPool[Math.floor(Math.random() * validPool.length)];
-                    rawPhotoSrc = picked.photo_src;
-                    item.photo_src = picked.photo_src;
-                    if (picked.photo_name) item.name = picked.photo_name;
-                    if (picked.photo_id) item.photo_id = picked.photo_id;
 
-                    if (!item._syncedPhotoSrc && typeof socket !== 'undefined' && socket && item.id) {
-                        item._syncedPhotoSrc = true;
-                        socket.emit('sync_photo_drop_src', {
-                            itemId: item.id,
-                            photo_src: item.photo_src,
-                            photo_name: item.name || '拾った写真',
-                            photo_id: item.photo_id || null
-                        });
+            // photo_src が空の場合、clientPhotoPool から1回だけ補完を試みる（描画ループの負荷・連発を防止）
+            if (!rawPhotoSrc && !item._photoPoolTried && Array.isArray(window.clientPhotoPool) && window.clientPhotoPool.length > 0) {
+                item._photoPoolTried = true;
+                for (let pIdx = 0; pIdx < window.clientPhotoPool.length; pIdx++) {
+                    const p = window.clientPhotoPool[pIdx];
+                    if (p && p.photo_src) {
+                        rawPhotoSrc = p.photo_src;
+                        item.photo_src = p.photo_src;
+                        if (!item.name && p.photo_name) item.name = p.photo_name;
+                        if (!item.photo_id && p.photo_id) item.photo_id = p.photo_id;
+                        break;
                     }
                 }
-            }
-
-            if (!rawPhotoSrc && !window._photoPoolRequested && typeof socket !== 'undefined' && socket) {
-                window._photoPoolRequested = true;
-                socket.emit('request_photo_data');
             }
 
             const normalizedPhotoSrc = rawPhotoSrc
                 ? (typeof normalizePhotoSrc === 'function' ? normalizePhotoSrc(rawPhotoSrc) : String(rawPhotoSrc))
                 : '';
 
-            let photoImg = null;
             if (normalizedPhotoSrc) {
-                if (!window.itemImageCache) window.itemImageCache = {};
                 if (!window.itemImageCache[normalizedPhotoSrc]) {
                     const newPhotoImg = new Image();
-                    newPhotoImg.crossOrigin = "anonymous";
+                    if (!normalizedPhotoSrc.startsWith('data:') && normalizedPhotoSrc.startsWith('http')) {
+                        try {
+                            const urlObj = new URL(normalizedPhotoSrc);
+                            if (urlObj.origin === window.location.origin) {
+                                newPhotoImg.crossOrigin = 'anonymous';
+                            }
+                        } catch (_) {}
+                    }
                     newPhotoImg._photoLoadStatus = 'loading';
                     newPhotoImg.onload = () => {
                         newPhotoImg._photoLoadStatus = 'loaded';
+                        newPhotoImg._photoReady = true;
                     };
                     newPhotoImg.onerror = () => {
                         newPhotoImg._photoLoadStatus = 'error';
+                        newPhotoImg._photoError = true;
                     };
                     newPhotoImg.src = normalizedPhotoSrc;
                     window.itemImageCache[normalizedPhotoSrc] = newPhotoImg;
                 }
-                photoImg = window.itemImageCache[normalizedPhotoSrc];
-                img = photoImg;
+                img = window.itemImageCache[normalizedPhotoSrc];
+                if (!window.photoDropImageCache[normalizedPhotoSrc]) {
+                    window.photoDropImageCache[normalizedPhotoSrc] = img;
+                }
             }
         }
 
         if (!img && typeof sprites !== 'undefined' && sprites.items && config.name && sprites.items[config.name]) {
             img = config.isAnimated && Array.isArray(sprites.items[config.name])
-                ? sprites.items[config.name][Math.floor((frame + (offset * 10)) / 10) % 10]
+                ? sprites.items[config.name][Math.floor((safeFrame + (offset * 10)) / 10) % 10]
                 : sprites.items[config.name];
         }
 
-        const isImageSafe = img &&
+        const isImageSafe = Boolean(
+            img &&
             img.complete &&
             typeof img.naturalWidth === 'number' &&
             img.naturalWidth > 0 &&
-            img.naturalHeight > 0;
+            typeof img.naturalHeight === 'number' &&
+            img.naturalHeight > 0
+        );
 
         if (isMonsterCard) {
-            drawMonsterCardDrop(ctx, item, img, isImageSafe, pulse, frame);
+            drawMonsterCardDrop(ctx, item, img, isImageSafe, pulse, safeFrame);
         } else if (isPhotoDrop) {
-            drawPhotoDropItem(ctx, item, drawSize, pulse, offset, frame);
+            drawPhotoDropItem(ctx, item, drawSize, pulse, offset, safeFrame);
         } else {
-            drawAvatarOrStandardDrop(ctx, item, img, isImageSafe, isAvatarItem, drawSize, halfSize, pulse, offset, frame, rawConfig, config);
+            drawAvatarOrStandardDrop(ctx, item, img, isImageSafe, isAvatarItem, drawSize, halfSize, pulse, offset, safeFrame, rawConfig, config);
         }
 
         ctx.restore();
-    });
+    }
 }
 
 // --- ホットバー専用のキャッシュ用キャンバス ---

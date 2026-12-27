@@ -454,11 +454,11 @@
     <div style="display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap;">
       <button type="button" id="pointShopBtn" onclick="openPointShop()" style="height: 32px; font-size: 11px; padding: 0 10px;">ポイントショップ</button>
       <button type="button" id="collectionBookBtn" onclick="toggleBookWindow()" style="height: 32px; font-size: 11px; padding: 0 10px;">📖 図鑑</button>
-      <button type="button" id="open-photo-window" style="height: 32px; font-size: 11px; padding: 0 10px;">コレクション</button>
+      <button type="button" id="open-photo-window" onclick="togglePhotoWindow()" style="height: 32px; font-size: 11px; padding: 0 10px;">コレクション</button>
 
       <!-- 新規作成まとめ -->
       <div class="util-menu-group">
-        <button type="button" class="util-menu-trigger" onclick="toggleUtilMenu('createMenu')" style="height: 32px; font-size: 11px; padding: 0 10px;">
+        <button type="button" class="util-menu-trigger" onclick="toggleUtilMenu('createMenu')">
           ➕ 新規作成 ▾
         </button>
         <div id="createMenu" class="util-menu-dropdown">
@@ -466,12 +466,17 @@
           <button type="button" class="util-menu-item" onclick="toggleNewPageForm(); closeAllUtilMenus();">📄 新規ページ作成</button>
           <button type="button" class="util-menu-item" onclick="toggleNewColumnForm(); closeAllUtilMenus();">📝 新規コラム作成</button>
           <button type="button" class="util-menu-item" onclick="toggleNewSeriesForm(); closeAllUtilMenus();">📚 新規シリーズ作成</button>
-        </div>
+          <button type="button" class="util-menu-item" onclick="toggleNewAppForm(); closeAllUtilMenus();">📱 新規アプリ登録</button>
+          <button type="button" class="util-menu-item" onclick="toggleNewBookForm(); closeAllUtilMenus();">📕 新規本登録</button>
+          <button type="button" class="util-menu-item" onclick="toggleNewGameForm(); closeAllUtilMenus();">🎮 新規ゲーム登録</button>
+          <button type="button" class="util-menu-item" onclick="toggleNewVideoForm(); closeAllUtilMenus();">🎬 新規動画登録</button>
+          <button type="button" class="util-menu-item" onclick="toggleNewMusicForm(); closeAllUtilMenus();">🎵 新規音楽登録</button>
+	      <button type="button" class="util-menu-item" onclick="toggleNewDiaryForm(); closeAllUtilMenus();">📓 日記を書く</button>        </div>
       </div>
 
       <!-- 一覧まとめ -->
       <div class="util-menu-group">
-        <button type="button" class="util-menu-trigger" onclick="toggleUtilMenu('listMenu')" style="height: 32px; font-size: 11px; padding: 0 10px;">
+        <button type="button" class="util-menu-trigger" onclick="toggleUtilMenu('listMenu')">
           📋 一覧 ▾
         </button>
         <div id="listMenu" class="util-menu-dropdown">
@@ -483,16 +488,23 @@
           <button type="button" class="util-menu-item" onclick="toggleNewColumnListWindow(); closeAllUtilMenus();">📝 コラム一覧(新)</button>
           <button type="button" class="util-menu-item" onclick="toggleSeriesWindow(); closeAllUtilMenus();">📚 シリーズ一覧</button>
           <button type="button" class="util-menu-item" onclick="toggleNewSeriesListWindow(); closeAllUtilMenus();">📚 シリーズ一覧(新)</button>
+          <button type="button" class="util-menu-item" onclick="toggleAppListWindow(); closeAllUtilMenus();">📱 アプリ一覧</button>
+          <button type="button" class="util-menu-item" onclick="toggleBookListWindow(); closeAllUtilMenus();">📕 本一覧</button>
+          <button type="button" class="util-menu-item" onclick="toggleGameListWindow(); closeAllUtilMenus();">🎮 ゲーム一覧</button>
+          <button type="button" class="util-menu-item" onclick="toggleVideoListWindow(); closeAllUtilMenus();">🎬 動画一覧</button>
+          <button type="button" class="util-menu-item" onclick="toggleMusicListWindow(); closeAllUtilMenus();">🎵 音楽一覧</button>
         </div>
       </div>
 
-      <button type="button" id="editPageWindowBtn" onclick="handleOpenPageEdit()" style="height: 32px; font-size: 11px; padding: 0 10px;">✏️ ページ編集</button>
+      <button type="button" id="editPageWindowBtn" onclick="handleOpenPageEdit()">✏️ ページ編集</button>
     </div>
 
-    <!-- 【2段目】グループ・ユーザ・露店・ログアウト -->
+    <!-- 【2段目】グループ・ユーザ・プロフ編集・露店・ログアウト -->
     <div style="display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap;">
       <button type="button" id="groupWindowBtn" onclick="toggleGroupWindow()" style="height: 32px; font-size: 11px; padding: 0 10px;">👥 グループ</button>
       <button type="button" id="userWindowBtn" onclick="toggleUserWindow()" style="height: 32px; font-size: 11px; padding: 0 10px;">👤 ユーザ一覧</button>
+	  <button type="button" id="userListNewBtn" onclick="toggleUserListWindow()" style="height: 32px; font-size: 11px; padding: 0 10px;">👤 ユーザ一覧(新)</button>
+	  <button type="button" id="editProfileWindowBtn" onclick="toggleWikiEditProfile()">🪪 プロフ編集</button>
       <button type="button" id="vendingOpenBtn" onclick="openVendingMenu()" style="height: 32px; font-size: 11px; padding: 0 10px;">⛺ 露店を開く</button>
       <!-- <button id="test-pickup-btn" style="display:none; height: 32px; font-size: 11px; padding: 0 10px;">【テスト】写真を1枚拾う</button> -->
       <button type="button" id="logoutBtn" onclick="logout()" style="height: 32px; font-size: 11px; padding: 0 10px;">ログアウト</button>

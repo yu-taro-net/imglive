@@ -1,4 +1,4 @@
-// src/wiki-create.js（ページ作成・編集・ページ一覧(新)・コラム作成・コラム一覧(新)・シリーズ作成・シリーズ一覧(新)・新規画像作成・切り抜き画像一覧 統合版）
+// src/wiki-create.js（ページ作成・編集・ページ一覧(新)・コラム作成・コラム一覧(新)・シリーズ作成・シリーズ一覧(新)・新規画像作成・切り抜き画像一覧・ユーザ一覧(新)・アプリ/本/ゲーム/動画/音楽一覧 統合版）
 (() => {
   const MODAL_IDS = [
     "wikiCreatePageWrap",
@@ -10,6 +10,13 @@
     "wikiSeriesListNewWrap",
     "wikiCreateImageWrap",
     "wikiImageListNewWrap",
+    "wikiEditProfileWrap",
+    "wikiUserListWrap",
+    "wikiAppListWrap",
+    "wikiBookListWrap",
+    "wikiGameListWrap",
+    "wikiVideoListWrap",
+    "wikiMusicListWrap",
   ];
 
   const getSocket = () => window.socket || window.ws || null;
@@ -19,7 +26,8 @@
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
+      //.replace(/"/g, "&quot;")
+      //.replace(/'/g, "&#39;");
   }
 
   function formatShortId(id) {
@@ -124,6 +132,7 @@
         : !wrap.classList.contains("is-open");
 
     wrap.classList.toggle("is-open", nextOpen);
+    wrap.style.display = nextOpen ? "flex" : "none";
     if (nextOpen) centerModal(wrap);
   };
 
@@ -192,6 +201,7 @@
     setVal("editSummaryText", page.summary_text || "");
 
     wrap.classList.add("is-open");
+    wrap.style.display = "flex";
     centerModal(wrap);
   };
 
@@ -205,6 +215,7 @@
         : !wrap.classList.contains("is-open");
 
     wrap.classList.toggle("is-open", nextOpen);
+    wrap.style.display = nextOpen ? "flex" : "none";
     if (nextOpen) centerModal(wrap);
   };
 
@@ -389,6 +400,7 @@
         : !wrap.classList.contains("is-open");
 
     wrap.classList.toggle("is-open", nextOpen);
+    wrap.style.display = nextOpen ? "flex" : "none";
     if (nextOpen) {
       centerModal(wrap);
       window.requestWikiPageListNew();
@@ -422,6 +434,7 @@
         : !wrap.classList.contains("is-open");
 
     wrap.classList.toggle("is-open", nextOpen);
+    wrap.style.display = nextOpen ? "flex" : "none";
     if (nextOpen) centerModal(wrap);
   };
 
@@ -592,6 +605,7 @@
         : !wrap.classList.contains("is-open");
 
     wrap.classList.toggle("is-open", nextOpen);
+    wrap.style.display = nextOpen ? "flex" : "none";
     if (nextOpen) {
       centerModal(wrap);
       window.requestWikiColumnListNew();
@@ -625,6 +639,7 @@
         : !wrap.classList.contains("is-open");
 
     wrap.classList.toggle("is-open", nextOpen);
+    wrap.style.display = nextOpen ? "flex" : "none";
     if (nextOpen) centerModal(wrap);
   };
 
@@ -639,12 +654,7 @@
     const isPublic = Number(document.getElementById("seriesPublic")?.value ?? 1);
     const description = (document.getElementById("seriesDescription")?.value || "").trim();
 
-    console.log("[SERIES] 送信入力値:", { title, reading, category, isPublic, description });
-
-    if (!title) {
-      console.warn("[SERIES] title が空のため送信中止");
-      return;
-    }
+    if (!title) return;
 
     const payload = {
       title,
@@ -655,11 +665,8 @@
     };
 
     const socket = getSocket();
-    console.log("[SERIES] socket:", !!socket, "connected:", socket?.connected, "readyState:", socket?.readyState);
-
     if (socket && typeof socket.emit === "function") {
       socket.emit("create_series", payload, (res) => {
-        console.log("[SERIES] サーバー応答:", res);
         if (res?.ok) {
           showCreatedSeriesMeta(res.id, res.series_id);
           if (res.data) window.currentWikiSeries = res.data;
@@ -672,8 +679,6 @@
       });
     } else if (socket && socket.readyState === WebSocket.OPEN) {
       socket.send(JSON.stringify({ type: "create_series", payload }));
-    } else {
-      console.error("[SERIES] 送信可能なソケットがありません");
     }
   });
 
@@ -807,6 +812,7 @@
         : !wrap.classList.contains("is-open");
 
     wrap.classList.toggle("is-open", nextOpen);
+    wrap.style.display = nextOpen ? "flex" : "none";
     if (nextOpen) {
       centerModal(wrap);
       window.requestWikiSeriesListNew();
@@ -913,6 +919,7 @@
         : !wrap.classList.contains("is-open");
 
     wrap.classList.toggle("is-open", nextOpen);
+    wrap.style.display = nextOpen ? "flex" : "none";
     if (nextOpen) centerModal(wrap);
   };
 
@@ -1042,7 +1049,6 @@
       const socket = getSocket();
       if (socket && typeof socket.emit === "function") {
         socket.emit("create_image", payload, (res) => {
-          console.log("[IMAGE] create_image 応答:", res);
           if (res?.ok) {
             window.currentWikiImage = res.data;
             if (getImageListWrap()?.classList.contains("is-open")) {
@@ -1070,9 +1076,18 @@
 
   function resolveImageSrc(img) {
     if (!img) return "";
-    if (img.image_data) return img.image_data;
-    if (img.image_url) return img.image_url;
-    return imageSrcCache.get(String(img.image_id)) || "";
+    const direct =
+      img.image_data ||
+      img.image_url ||
+      img.thumbnail_url ||
+      img.thumb_url ||
+      img.file_url ||
+      img.url ||
+      img.src ||
+      "";
+    if (direct) return direct;
+    const key = String(img.image_id ?? img.id ?? "");
+    return key ? (imageSrcCache.get(key) || "") : "";
   }
 
   function showImagePreview(img, src) {
@@ -1081,10 +1096,10 @@
     const imgEl = document.getElementById("wikiImagePreviewImg");
     const idEl = document.getElementById("wikiImagePreviewId");
     const specEl = document.getElementById("wikiImagePreviewSpec");
-    if (!box || !img) return;
+    if (!box || !imgEl) return;
 
     if (titleEl) titleEl.textContent = img.title || img.file_name || "無題の画像";
-    if (imgEl) imgEl.src = src || "";
+    imgEl.src = src || "";
     if (idEl) {
       idEl.textContent = img.image_id || "—";
       idEl.setAttribute("data-copy-id", img.image_id || "");
@@ -1138,13 +1153,13 @@
       .map((img) => {
         const no = escapeHtml(img.id ?? "—");
         const title = escapeHtml(img.title || img.file_name || "（無題）");
-        const rawImgId = String(img.image_id ?? "");
+        const rawImgId = String(img.image_id ?? img.id ?? "");
         const imgId = escapeHtml(rawImgId);
         const shortId = escapeHtml(formatShortId(rawImgId));
         const knownSrc = resolveImageSrc(img);
         const thumbHtml = knownSrc
-          ? `<img src="${escapeHtml(knownSrc)}" class="wi-thumb" alt="${title}">`
-          : `<span class="wi-thumb" data-lazy-thumb-id="${imgId}"></span>`;
+          ? `<img src="${escapeHtml(knownSrc)}" class="wi-thumb" alt="${title}" loading="lazy" data-new-img-preview-id="${imgId}">`
+          : `<span class="wi-thumb wi-thumb-empty" data-lazy-thumb-id="${imgId}" data-new-img-preview-id="${imgId}">—</span>`;
 
         const w = escapeHtml(img.width ?? "—");
         const h = escapeHtml(img.height ?? "—");
@@ -1158,11 +1173,15 @@
           <tr data-image-id="${imgId}">
             <td>${no}</td>
             <td>
-              ${thumbHtml}
-              <strong>${title}</strong>
-              <span class="wl-sub">
-                ID: <code class="wl-id-badge" title="${imgId}" data-copy-id="${imgId}">${shortId}</code>
-              </span>
+              <div class="wi-cell-main">
+                ${thumbHtml}
+                <div class="wi-cell-meta">
+                  <strong>${title}</strong>
+                  <span class="wl-sub">
+                    ID: <code class="wl-id-badge" title="${imgId}" data-copy-id="${imgId}">${shortId}</code>
+                  </span>
+                </div>
+              </div>
             </td>
             <td>
               <div>${w} × ${h}</div>
@@ -1255,11 +1274,427 @@
         : !wrap.classList.contains("is-open");
 
     wrap.classList.toggle("is-open", nextOpen);
+    wrap.style.display = nextOpen ? "flex" : "none";
     if (nextOpen) {
       centerModal(wrap);
       window.requestWikiImageListNew();
     }
   };
+
+  // =========================================================
+  // 10. ユーザ一覧(新) ウィンドウ（usersテーブル対応・ID省略＋ホバー表示＋クリックコピー）
+  // =========================================================
+  const getUserListWrap = () => document.getElementById("wikiUserListWrap");
+  const getUserListBody = () => document.getElementById("wikiUserListBody");
+  const getUserListSearch = () => document.getElementById("wikiUserSearchInput");
+
+  let newUsersCache = [];
+
+  function renderNewUserRows(users) {
+    const tbody = getUserListBody();
+    if (!tbody) return;
+
+    if (!Array.isArray(users) || users.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="5" class="wl-empty">該当するユーザがいません</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = users
+      .map((u, idx) => {
+        const no = escapeHtml(u.id ?? idx + 1);
+        const username = escapeHtml(u.username || u.name || "（名称未設定）");
+        const rawUserId = String(u.id ?? u.user_id ?? "");
+        const userId = escapeHtml(rawUserId);
+        const shortId = escapeHtml(formatShortId(rawUserId));
+
+        const isOnline = Number(u.is_online) === 1 || u.online === true;
+        const onlineLabel = isOnline ? "オンライン" : "オフライン";
+        const linkLabel =
+          u.game_linked_wiki_name ||
+          (Number(u.is_linked) === 1 ? "連携済" : "未連携");
+        const rankText = escapeHtml(u.rank || linkLabel);
+        const lastLoginText = escapeHtml(formatDateJa(u.last_login));
+        const famePt = Number(u.fame ?? u.pt ?? 0).toLocaleString();
+
+        return `
+          <tr data-user-id="${userId}">
+            <td>${no}</td>
+            <td>
+              <strong>${username}</strong>
+              <span class="wl-sub">
+                ID: <code class="wl-id-badge" title="${userId}" data-copy-id="${userId}">${shortId}</code>
+              </span>
+            </td>
+            <td>
+              <div>${escapeHtml(onlineLabel)} / ${rankText}</div>
+              <span class="wl-sub">最終ログイン: ${lastLoginText}</span>
+            </td>
+            <td>${escapeHtml(famePt)}</td>
+            <td>
+              <button type="button" class="wl-btn" data-user-detail-id="${userId}">表示</button>
+            </td>
+          </tr>
+        `;
+      })
+      .join("");
+  }
+
+  function filterAndRenderNewUsers() {
+    const q = (getUserListSearch()?.value || "").trim().toLowerCase();
+    if (!q) {
+      renderNewUserRows(newUsersCache);
+      return;
+    }
+
+    const filtered = newUsersCache.filter((u) => {
+      const hay = [
+        u.id,
+        u.username,
+        u.name,
+        u.wiki_id,
+        u.game_linked_wiki_id,
+        u.game_linked_wiki_name,
+        u.rank,
+        Number(u.is_online) === 1 ? "オンライン" : "オフライン",
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      return hay.includes(q);
+    });
+
+    renderNewUserRows(filtered);
+  }
+
+  window.requestWikiUserList = function () {
+    const tbody = getUserListBody();
+    if (tbody) {
+      tbody.innerHTML = `<tr><td colspan="5" class="wl-empty">読み込み中...</td></tr>`;
+    }
+
+    const socket = getSocket();
+    if (!socket || typeof socket.emit !== "function") {
+      if (tbody) {
+        tbody.innerHTML = `<tr><td colspan="5" class="wl-empty">Socket未接続です</td></tr>`;
+      }
+      return;
+    }
+
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      if (tbody) {
+        tbody.innerHTML = `<tr><td colspan="5" class="wl-empty">応答がありません（サーバー側の list_users 実装を確認してください）</td></tr>`;
+      }
+    }, 5000);
+
+    socket.emit("list_users", {}, (res) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+
+      const list = Array.isArray(res?.users) ? res.users : (Array.isArray(res) ? res : null);
+      if (res?.ok !== false && Array.isArray(list)) {
+        newUsersCache = list;
+        filterAndRenderNewUsers();
+      } else if (tbody) {
+        tbody.innerHTML = `<tr><td colspan="5" class="wl-empty">${escapeHtml(res?.message || "ユーザ一覧の取得に失敗しました")}</td></tr>`;
+      }
+    });
+  };
+
+  window.toggleUserListWindow = function (forceState) {
+    const wrap = getUserListWrap();
+    if (!wrap) return;
+
+    const nextOpen =
+      typeof forceState === "boolean"
+        ? forceState
+        : !wrap.classList.contains("is-open");
+
+    wrap.classList.toggle("is-open", nextOpen);
+    wrap.style.display = nextOpen ? "flex" : "none";
+
+    if (nextOpen) {
+      centerModal(wrap);
+      window.requestWikiUserList();
+    }
+  };
+
+  window.toggleNewUserListWindow = window.toggleUserListWindow;
+
+  // =========================================================
+  // 11. メディア一覧（アプリ・本・ゲーム・動画・音楽）コントローラ
+  // =========================================================
+  const mediaStores = new Map();
+
+  function createMediaListController(cfg) {
+    const getWrap = () => document.getElementById(cfg.wrapId);
+    const getBody = () => document.getElementById(cfg.bodyId);
+    const getSearch = () => document.getElementById(cfg.searchId);
+
+    let cache = [];
+
+    const store = {
+      genre: cfg.genre,
+      attrName: cfg.attrName,
+      currentGlobalKey: cfg.currentGlobalKey,
+      detailFnName: cfg.detailFnName,
+      findById: (targetId) =>
+        cache.find((item) => String(cfg.getItemId(item)) === String(targetId)) || null,
+    };
+    mediaStores.set(cfg.attrName, store);
+
+    function renderRows(items) {
+      const tbody = getBody();
+      if (!tbody) return;
+
+      if (!Array.isArray(items) || items.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="5" class="wl-empty">${escapeHtml(cfg.emptyText)}</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = items
+        .map((item, idx) => cfg.rowTemplate(item, idx))
+        .join("");
+    }
+
+    function filterAndRender() {
+      const q = (getSearch()?.value || "").trim().toLowerCase();
+      if (!q) {
+        renderRows(cache);
+        return;
+      }
+
+      const filtered = cache.filter((item) =>
+        cfg.searchFields(item)
+          .filter((v) => v !== null && v !== undefined)
+          .join(" ")
+          .toLowerCase()
+          .includes(q)
+      );
+
+      renderRows(filtered);
+    }
+
+    const requestList = function () {
+      const tbody = getBody();
+      if (tbody) {
+        tbody.innerHTML = `<tr><td colspan="5" class="wl-empty">読み込み中...</td></tr>`;
+      }
+
+      const socket = getSocket();
+      if (!socket || typeof socket.emit !== "function") {
+        if (tbody) {
+          tbody.innerHTML = `<tr><td colspan="5" class="wl-empty">Socket未接続です</td></tr>`;
+        }
+        return;
+      }
+
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        if (tbody) {
+          tbody.innerHTML = `<tr><td colspan="5" class="wl-empty">応答がありません（${escapeHtml(cfg.socketEvent)} を確認してください）</td></tr>`;
+        }
+      }, 5000);
+
+      socket.emit(cfg.socketEvent, {}, (res) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+
+        const list = Array.isArray(res?.[cfg.responseKey])
+          ? res[cfg.responseKey]
+          : (Array.isArray(res) ? res : null);
+
+        if (res?.ok !== false && Array.isArray(list)) {
+          cache = list;
+          filterAndRender();
+        } else if (tbody) {
+          tbody.innerHTML = `<tr><td colspan="5" class="wl-empty">${escapeHtml(res?.message || cfg.errorText)}</td></tr>`;
+        }
+      });
+    };
+
+    const toggleWindow = function (forceState) {
+      const wrap = getWrap();
+      if (!wrap) return;
+
+      const nextOpen =
+        typeof forceState === "boolean"
+          ? forceState
+          : !wrap.classList.contains("is-open");
+
+      wrap.classList.toggle("is-open", nextOpen);
+      wrap.style.display = nextOpen ? "flex" : "none";
+
+      if (nextOpen) {
+        centerModal(wrap);
+        requestList();
+      }
+    };
+
+    const searchEl = getSearch();
+    if (searchEl) {
+      searchEl.addEventListener("input", filterAndRender);
+    }
+
+    window[cfg.requestFnName] = requestList;
+    window[cfg.toggleFnName] = toggleWindow;
+  }
+
+  createMediaListController({
+    genre: "app",
+    attrName: "data-app-id",
+    currentGlobalKey: "currentWikiApp",
+    detailFnName: "openWikiAppDetail",
+    getItemId: (a) => a.app_id ?? a.id ?? "",
+    wrapId: "wikiAppListWrap",
+    bodyId: "wikiAppListBody",
+    searchId: "wikiAppSearchInput",
+    socketEvent: "list_apps",
+    responseKey: "apps",
+    requestFnName: "requestWikiAppList",
+    toggleFnName: "toggleAppListWindow",
+    emptyText: "該当するアプリがありません",
+    errorText: "アプリ一覧の取得に失敗しました",
+    searchFields: (a) => [a.id, a.app_id, a.title, a.name, a.category],
+    rowTemplate: (a, idx) => {
+      const rawId = String(a.app_id ?? a.id ?? "");
+      return `
+        <tr>
+          <td>${escapeHtml(a.id ?? idx + 1)}</td>
+          <td><strong>${escapeHtml(a.title || a.name || "（名称未設定）")}</strong> <code class="wl-id-badge" title="${escapeHtml(rawId)}" data-copy-id="${escapeHtml(rawId)}">${escapeHtml(formatShortId(rawId))}</code></td>
+          <td>${escapeHtml(a.category || a.status || "-")}</td>
+          <td>${escapeHtml(formatDateJa(a.updated_at || a.created_at))}</td>
+          <td><button type="button" class="wl-btn" data-app-id="${escapeHtml(rawId)}">表示</button></td>
+        </tr>
+      `;
+    },
+  });
+
+  createMediaListController({
+    genre: "book",
+    attrName: "data-book-id",
+    currentGlobalKey: "currentWikiBook",
+    detailFnName: "openWikiBookDetail",
+    getItemId: (b) => b.book_id ?? b.id ?? "",
+    wrapId: "wikiBookListWrap",
+    bodyId: "wikiBookListBody",
+    searchId: "wikiBookSearchInput",
+    socketEvent: "list_books",
+    responseKey: "books",
+    requestFnName: "requestWikiBookList",
+    toggleFnName: "toggleBookListWindow",
+    emptyText: "該当する本がありません",
+    errorText: "本一覧の取得に失敗しました",
+    searchFields: (b) => [b.id, b.book_id, b.title, b.name, b.author],
+    rowTemplate: (b, idx) => {
+      const rawId = String(b.book_id ?? b.id ?? "");
+      return `
+        <tr>
+          <td>${escapeHtml(b.id ?? idx + 1)}</td>
+          <td><strong>${escapeHtml(b.title || b.name || "（名称未設定）")}</strong> <code class="wl-id-badge" title="${escapeHtml(rawId)}" data-copy-id="${escapeHtml(rawId)}">${escapeHtml(formatShortId(rawId))}</code></td>
+          <td>${escapeHtml(b.author || b.status || "-")}</td>
+          <td>${escapeHtml(formatDateJa(b.created_at || b.updated_at))}</td>
+          <td><button type="button" class="wl-btn" data-book-id="${escapeHtml(rawId)}">表示</button></td>
+        </tr>
+      `;
+    },
+  });
+
+  createMediaListController({
+    genre: "game",
+    attrName: "data-game-id",
+    currentGlobalKey: "currentWikiGame",
+    detailFnName: "openWikiGameDetail",
+    getItemId: (g) => g.game_id ?? g.id ?? "",
+    wrapId: "wikiGameListWrap",
+    bodyId: "wikiGameListBody",
+    searchId: "wikiGameSearchInput",
+    socketEvent: "list_games",
+    responseKey: "games",
+    requestFnName: "requestWikiGameList",
+    toggleFnName: "toggleGameListWindow",
+    emptyText: "該当するゲームがありません",
+    errorText: "ゲーム一覧の取得に失敗しました",
+    searchFields: (g) => [g.id, g.game_id, g.title, g.name, g.genre],
+    rowTemplate: (g, idx) => {
+      const rawId = String(g.game_id ?? g.id ?? "");
+      return `
+        <tr>
+          <td>${escapeHtml(g.id ?? idx + 1)}</td>
+          <td><strong>${escapeHtml(g.title || g.name || "（名称未設定）")}</strong> <code class="wl-id-badge" title="${escapeHtml(rawId)}" data-copy-id="${escapeHtml(rawId)}">${escapeHtml(formatShortId(rawId))}</code></td>
+          <td>${escapeHtml(g.genre || g.status || "-")}</td>
+          <td>${escapeHtml(formatDateJa(g.updated_at || g.created_at))}</td>
+          <td><button type="button" class="wl-btn" data-game-id="${escapeHtml(rawId)}">表示</button></td>
+        </tr>
+      `;
+    },
+  });
+
+  createMediaListController({
+    genre: "video",
+    attrName: "data-video-id",
+    currentGlobalKey: "currentWikiVideo",
+    detailFnName: "openWikiVideoDetail",
+    getItemId: (v) => v.video_id ?? v.id ?? "",
+    wrapId: "wikiVideoListWrap",
+    bodyId: "wikiVideoListBody",
+    searchId: "wikiVideoSearchInput",
+    socketEvent: "list_videos",
+    responseKey: "videos",
+    requestFnName: "requestWikiVideoList",
+    toggleFnName: "toggleVideoListWindow",
+    emptyText: "該当する動画がありません",
+    errorText: "動画一覧の取得に失敗しました",
+    searchFields: (v) => [v.id, v.video_id, v.title, v.name, v.category, v.tag],
+    rowTemplate: (v, idx) => {
+      const rawId = String(v.video_id ?? v.id ?? "");
+      return `
+        <tr>
+          <td>${escapeHtml(v.id ?? idx + 1)}</td>
+          <td><strong>${escapeHtml(v.title || v.name || "（名称未設定）")}</strong> <code class="wl-id-badge" title="${escapeHtml(rawId)}" data-copy-id="${escapeHtml(rawId)}">${escapeHtml(formatShortId(rawId))}</code></td>
+          <td>${escapeHtml(v.category || v.status || "-")}</td>
+          <td>${escapeHtml(formatDateJa(v.created_at || v.updated_at))}</td>
+          <td><button type="button" class="wl-btn" data-video-id="${escapeHtml(rawId)}">表示</button></td>
+        </tr>
+      `;
+    },
+  });
+
+  createMediaListController({
+    genre: "music",
+    attrName: "data-music-id",
+    currentGlobalKey: "currentWikiMusic",
+    detailFnName: "openWikiMusicDetail",
+    getItemId: (m) => m.music_id ?? m.id ?? "",
+    wrapId: "wikiMusicListWrap",
+    bodyId: "wikiMusicListBody",
+    searchId: "wikiMusicSearchInput",
+    socketEvent: "list_music",
+    responseKey: "music",
+    requestFnName: "requestWikiMusicList",
+    toggleFnName: "toggleMusicListWindow",
+    emptyText: "該当する音楽がありません",
+    errorText: "音楽一覧の取得に失敗しました",
+    searchFields: (m) => [m.id, m.music_id, m.title, m.name, m.artist],
+    rowTemplate: (m, idx) => {
+      const rawId = String(m.music_id ?? m.id ?? "");
+      return `
+        <tr>
+          <td>${escapeHtml(m.id ?? idx + 1)}</td>
+          <td><strong>${escapeHtml(m.title || m.name || "（名称未設定）")}</strong> <code class="wl-id-badge" title="${escapeHtml(rawId)}" data-copy-id="${escapeHtml(rawId)}">${escapeHtml(formatShortId(rawId))}</code></td>
+          <td>${escapeHtml(m.artist || m.genre || "-")}</td>
+          <td>${escapeHtml(formatDateJa(m.created_at || m.updated_at))}</td>
+          <td><button type="button" class="wl-btn" data-music-id="${escapeHtml(rawId)}">表示</button></td>
+        </tr>
+      `;
+    },
+  });
 
   // =========================================================
   // 共通イベント（検索入力・編集/詳細/表示ボタン・IDコピー）
@@ -1273,6 +1708,8 @@
       filterAndRenderNewSeries();
     } else if (e.target && e.target.id === "wikiImageSearchNewInput") {
       filterAndRenderNewImages();
+    } else if (e.target && e.target.id === "wikiUserSearchInput") {
+      filterAndRenderNewUsers();
     }
   });
 
@@ -1342,6 +1779,43 @@
       return;
     }
 
+    const userDetailBtn = e.target.closest?.("[data-user-detail-id]");
+    if (userDetailBtn) {
+      const targetId = userDetailBtn.getAttribute("data-user-detail-id");
+      const targetUser = newUsersCache.find(
+        (u) => String(u.id ?? u.user_id) === String(targetId)
+      );
+      if (targetUser) {
+        window.selectedWikiUser = targetUser;
+        if (typeof window.openUserProfile === "function") {
+          window.openUserProfile(targetUser.id ?? targetUser.user_id, targetUser);
+        } else if (typeof window.openWikiEditProfile === "function") {
+          window.openWikiEditProfile(targetUser);
+        }
+      }
+      return;
+    }
+
+    for (const [attrName, store] of mediaStores.entries()) {
+      const mediaBtn = e.target.closest?.(`[${attrName}]`);
+      if (mediaBtn) {
+        const targetId = mediaBtn.getAttribute(attrName);
+        const item = store.findById(targetId);
+        if (item) {
+          window[store.currentGlobalKey] = item;
+          if (typeof window[store.detailFnName] === "function") {
+            window[store.detailFnName](item);
+          } else {
+            const socket = getSocket();
+            if (socket && typeof socket.emit === "function") {
+              socket.emit("open_wiki_media_detail", { genre: store.genre, item, id: targetId });
+            }
+          }
+        }
+        return;
+      }
+    }
+
     const badge = e.target.closest?.("[data-copy-id]");
     if (badge) {
       const fullId = badge.getAttribute("data-copy-id");
@@ -1351,3 +1825,695 @@
     }
   });
 })();
+
+const socketRef = window.socket || window.ws || (typeof socket !== "undefined" ? socket : null);
+
+if (socketRef && typeof socketRef.on === "function") {
+  socketRef.on("open_new_page_form", (payload) => {
+    if (typeof window.toggleNewPageForm === "function") {
+      window.toggleNewPageForm(payload);
+    } else {
+      console.warn("⚠️ toggleNewPageForm が見つかりません:", payload);
+    }
+  });
+
+  socketRef.on("open_new_column_form", (payload) => {
+    if (typeof window.toggleNewColumnForm === "function") {
+      window.toggleNewColumnForm(payload);
+    } else {
+      console.warn("⚠️ toggleNewColumnForm が見つかりません:", payload);
+    }
+  });
+
+  socketRef.on("open_new_series_form", (payload) => {
+    if (typeof window.toggleNewSeriesForm === "function") {
+      window.toggleNewSeriesForm(payload);
+    } else {
+      console.warn("⚠️ toggleNewSeriesForm が見つかりません:", payload);
+    }
+  });
+}
+
+const getProfileEditWrap = () => document.getElementById("wikiEditProfileWrap");
+const getProfileEditForm = () => document.getElementById("wikiEditProfileForm");
+
+function setProfileInputValue(id, val) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  if (val === null || val === undefined || String(val).toLowerCase() === "null") {
+    el.value = "";
+    return;
+  }
+  el.value = String(val);
+}
+
+function setProfileText(id, val) {
+  const el = document.getElementById(id);
+  if (el) el.textContent = val ?? "—";
+}
+
+window.openWikiEditProfile = function (profile = {}) {
+  const wrap = getProfileEditWrap();
+  if (!wrap) return;
+
+  const p = profile && typeof profile === "object"
+    ? profile
+    : (window.currentUserProfile || window.hero || {});
+  window.currentUserProfile = p;
+
+  setProfileText("profMetaNo", p.no ?? p.id ?? "—");
+  setProfileText("profMetaUserId", p.user_id ?? p.userId ?? "—");
+  setProfileText("profMetaLv", p.lv ?? p.level ?? "—");
+  setProfileText("profMetaRank", p.rank ?? "—");
+  setProfileText("profMetaPop", p.popularity ?? p.pop ?? "—");
+  setProfileText("profMetaCond", p.condition_pct ?? p.condition ?? "—");
+  setProfileText("profMetaReg", p.registered_at ?? p.created_at ?? "—");
+  setProfileText("profMetaLastAccess", p.last_access ?? "—");
+  setProfileText("profMetaItemRate", p.item_rate ?? 0);
+
+  setProfileInputValue("profUsername", p.username ?? p.name);
+  setProfileInputValue("profStatus", p.status ?? "public");
+  setProfileInputValue("profPlan", p.plan ?? "regular");
+  setProfileInputValue("profType", p.type);
+  setProfileInputValue("profBirthday", p.birthday);
+  setProfileInputValue("profZone", p.zone);
+  setProfileInputValue("profEmail", p.email);
+
+  setProfileInputValue("profBirthplace", p.birthplace ?? p.hometown);
+  setProfileInputValue("profOccupation", p.occupation);
+  setProfileInputValue("profJobType", p.job_type ?? p.jobType);
+  setProfileInputValue("profSpecialty", p.specialty);
+  setProfileInputValue("profResearch", p.research);
+  setProfileInputValue("profHobby", p.hobby);
+  setProfileInputValue("profGoal", p.goal);
+  setProfileInputValue("profMindset", p.mindset);
+  setProfileInputValue("profKeyword", p.keyword);
+  setProfileInputValue("profOwnedGameId", p.owned_game_id ?? p.ownedGameId);
+  setProfileInputValue("profPetId", p.pet_id ?? p.petId);
+  setProfileInputValue("profBasePageId", p.base_page_id ?? p.basePageId);
+  setProfileInputValue("profCommunityId", p.community_id ?? p.communityId);
+
+  setProfileInputValue("profBio", p.bio ?? p.introduction);
+  setProfileInputValue("profRespectPerson", p.respect_person);
+  setProfileInputValue("profRespectPage", p.respect_page);
+  setProfileInputValue("profRespectGarden", p.respect_garden);
+  setProfileInputValue("profRoutinePage", p.routine_page);
+  setProfileInputValue("profTask", p.task);
+  setProfileInputValue("profConditionText", p.condition_text ?? p.state_text);
+  setProfileInputValue("profSign", p.sign ?? "no_sign");
+  setProfileInputValue("profThumbnail", p.thumbnail ?? "no_thumbnail");
+  setProfileInputValue("profFrame", p.frame ?? "no_frame");
+  setProfileInputValue("profHpUrl", p.hp_url ?? p.hpUrl);
+  setProfileInputValue("profBlogUrl", p.blog_url ?? p.blogUrl);
+  setProfileInputValue("profGameLinkId", p.game_link_id ?? p.gameLinkId);
+
+  setProfileInputValue("profFavAnimal", p.fav_animal ?? p.favorites?.animal);
+  setProfileInputValue("profFavFood", p.fav_food ?? p.favorites?.food);
+  setProfileInputValue("profFavPhoto", p.fav_photo ?? p.favorites?.photo);
+  setProfileInputValue("profFavBook", p.fav_book ?? p.favorites?.book);
+  setProfileInputValue("profFavCharacter", p.fav_character ?? p.favorites?.character);
+  setProfileInputValue("profFavColor", p.fav_color ?? p.favorites?.color);
+  setProfileInputValue("profFavPage", p.fav_page ?? p.favorites?.page);
+  setProfileInputValue("profFavSlogan", p.fav_slogan ?? p.favorites?.slogan);
+  setProfileInputValue("profFavTreasure", p.fav_treasure ?? p.favorites?.treasure);
+  setProfileInputValue("profFavWord", p.fav_word ?? p.favorites?.word);
+
+  wrap.classList.add("is-open");
+  wrap.style.display = "flex";
+  if (typeof window.centerWikiModal === "function") {
+    window.centerWikiModal("wikiEditProfileWrap");
+  }
+};
+
+window.toggleWikiEditProfile = function (forceState) {
+  const wrap = getProfileEditWrap();
+  if (!wrap) return;
+
+  const nextOpen =
+    typeof forceState === "boolean"
+      ? forceState
+      : !wrap.classList.contains("is-open");
+
+  if (nextOpen) {
+    window.openWikiEditProfile(window.currentUserProfile || window.hero || {});
+  } else {
+    wrap.classList.remove("is-open");
+    wrap.style.display = "none";
+  }
+};
+
+document.addEventListener("submit", (e) => {
+  const form = getProfileEditForm();
+  if (!form || e.target !== form) return;
+  e.preventDefault();
+
+  const readNullOrTrim = (id) => {
+    const v = (document.getElementById(id)?.value || "").trim();
+    return v === "" ? null : v;
+  };
+
+  const payload = {
+    username: readNullOrTrim("profUsername"),
+    status: readNullOrTrim("profStatus") || "public",
+    plan: readNullOrTrim("profPlan") || "regular",
+    type: readNullOrTrim("profType"),
+    birthday: readNullOrTrim("profBirthday"),
+    zone: readNullOrTrim("profZone"),
+    email: readNullOrTrim("profEmail"),
+
+    birthplace: readNullOrTrim("profBirthplace"),
+    occupation: readNullOrTrim("profOccupation"),
+    job_type: readNullOrTrim("profJobType"),
+    specialty: readNullOrTrim("profSpecialty"),
+    research: readNullOrTrim("profResearch"),
+    hobby: readNullOrTrim("profHobby"),
+    goal: readNullOrTrim("profGoal"),
+    mindset: readNullOrTrim("profMindset"),
+    keyword: readNullOrTrim("profKeyword"),
+    owned_game_id: readNullOrTrim("profOwnedGameId"),
+    pet_id: readNullOrTrim("profPetId"),
+    base_page_id: readNullOrTrim("profBasePageId"),
+    community_id: readNullOrTrim("profCommunityId"),
+
+    bio: readNullOrTrim("profBio"),
+    respect_person: readNullOrTrim("profRespectPerson"),
+    respect_page: readNullOrTrim("profRespectPage"),
+    respect_garden: readNullOrTrim("profRespectGarden"),
+    routine_page: readNullOrTrim("profRoutinePage"),
+    task: readNullOrTrim("profTask"),
+    condition_text: readNullOrTrim("profConditionText"),
+    sign: readNullOrTrim("profSign") || "no_sign",
+    thumbnail: readNullOrTrim("profThumbnail") || "no_thumbnail",
+    frame: readNullOrTrim("profFrame") || "no_frame",
+    hp_url: readNullOrTrim("profHpUrl"),
+    blog_url: readNullOrTrim("profBlogUrl"),
+    game_link_id: readNullOrTrim("profGameLinkId"),
+
+    fav_animal: readNullOrTrim("profFavAnimal"),
+    fav_food: readNullOrTrim("profFavFood"),
+    fav_photo: readNullOrTrim("profFavPhoto"),
+    fav_book: readNullOrTrim("profFavBook"),
+    fav_character: readNullOrTrim("profFavCharacter"),
+    fav_color: readNullOrTrim("profFavColor"),
+    fav_page: readNullOrTrim("profFavPage"),
+    fav_slogan: readNullOrTrim("profFavSlogan"),
+    fav_treasure: readNullOrTrim("profFavTreasure"),
+    fav_word: readNullOrTrim("profFavWord"),
+  };
+
+  const s = window.socket || window.ws || (typeof socket !== "undefined" ? socket : null);
+  if (s && typeof s.emit === "function") {
+    s.emit("update_profile", payload, (res) => {
+      if (res?.ok) {
+        if (res.profile) {
+          window.currentUserProfile = res.profile;
+        }
+        window.toggleWikiEditProfile(false);
+      } else {
+        console.error("[PROFILE] 更新失敗:", res?.message);
+      }
+    });
+  } else if (s && s.readyState === WebSocket.OPEN) {
+    s.send(JSON.stringify({ type: "update_profile", payload }));
+  }
+});
+
+function registerMediaCreateForm(cfg) {
+  const getWrap = () => document.getElementById(cfg.wrapId);
+  const getForm = () => document.getElementById(cfg.formId);
+
+  function showCreatedMeta(noVal, idVal) {
+    const box = document.getElementById(cfg.metaBoxId);
+    const noEl = document.getElementById(cfg.noElId);
+    const idEl = document.getElementById(cfg.idElId);
+    if (!box || !noEl || !idEl) return;
+
+    noEl.textContent = noVal ?? "—";
+    idEl.textContent = idVal ?? "—";
+    box.style.display = "block";
+  }
+
+  window[cfg.toggleFnName] = function (forceState) {
+    const wrap = getWrap();
+    if (!wrap) return;
+
+    const nextOpen =
+      typeof forceState === "boolean"
+        ? forceState
+        : !wrap.classList.contains("is-open");
+
+    wrap.classList.toggle("is-open", nextOpen);
+    wrap.style.display = nextOpen ? "flex" : "none";
+    if (nextOpen) centerModal(wrap);
+  };
+
+  document.addEventListener("submit", (e) => {
+    const form = getForm();
+    if (!form || e.target !== form) return;
+    e.preventDefault();
+
+    const payload = cfg.buildPayload();
+    if (!payload) return;
+
+    const socket = getSocket();
+    if (socket && typeof socket.emit === "function") {
+      socket.emit(cfg.socketEvent, payload, (res) => {
+        if (res?.ok) {
+          showCreatedMeta(res.id, res[cfg.idResponseKey]);
+          if (res.data && cfg.currentGlobalKey) {
+            window[cfg.currentGlobalKey] = res.data;
+          }
+          const listWrap = document.getElementById(cfg.listWrapId);
+          if (listWrap?.classList.contains("is-open") && typeof window[cfg.refreshListFnName] === "function") {
+            window[cfg.refreshListFnName]();
+          }
+        } else {
+          console.error(`[${cfg.socketEvent}] 登録失敗:`, res?.message);
+        }
+      });
+    } else if (socket && socket.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({ type: cfg.socketEvent, payload }));
+    }
+  });
+}
+
+const readTrim = (id) => (document.getElementById(id)?.value || "").trim();
+const readNull = (id) => {
+  const v = readTrim(id);
+  return v === "" ? null : v;
+};
+const readNumOrNull = (id) => {
+  const v = readTrim(id);
+  if (v === "") return null;
+  const n = Number(v);
+  return Number.isNaN(n) ? null : n;
+};
+
+registerMediaCreateForm({
+  wrapId: "wikiCreateAppWrap",
+  formId: "wikiCreateAppForm",
+  toggleFnName: "toggleNewAppForm",
+  metaBoxId: "wikiCreatedAppMetaBox",
+  noElId: "createdAppNo",
+  idElId: "createdAppId",
+  socketEvent: "create_app",
+  idResponseKey: "app_id",
+  currentGlobalKey: "currentWikiApp",
+  listWrapId: "wikiAppListWrap",
+  refreshListFnName: "requestWikiAppList",
+  buildPayload: () => {
+    const title = readTrim("appTitle");
+    if (!title) return null;
+    return {
+      title,
+      category: readNull("appCategory"),
+      app_url: readNull("appUrl"),
+      summary: readNull("appSummary"),
+      is_public: Number(document.getElementById("appPublic")?.value ?? 1),
+    };
+  },
+});
+
+registerMediaCreateForm({
+  wrapId: "wikiCreateBookWrap",
+  formId: "wikiCreateBookForm",
+  toggleFnName: "toggleNewBookForm",
+  metaBoxId: "wikiCreatedBookMetaBox",
+  noElId: "createdBookNo",
+  idElId: "createdBookId",
+  socketEvent: "create_book",
+  idResponseKey: "book_id",
+  currentGlobalKey: "currentWikiBook",
+  listWrapId: "wikiBookListWrap",
+  refreshListFnName: "requestWikiBookList",
+  buildPayload: () => {
+    const title = readTrim("bookTitle");
+    if (!title) return null;
+    return {
+      title,
+      author: readNull("bookAuthor"),
+      category: readNull("bookCategory"),
+      summary: readNull("bookSummary"),
+      is_public: Number(document.getElementById("bookPublic")?.value ?? 1),
+    };
+  },
+});
+
+registerMediaCreateForm({
+  wrapId: "wikiCreateGameWrap",
+  formId: "wikiCreateGameForm",
+  toggleFnName: "toggleNewGameForm",
+  metaBoxId: "wikiCreatedGameMetaBox",
+  noElId: "createdGameNo",
+  idElId: "createdGameId",
+  socketEvent: "create_game",
+  idResponseKey: "game_id",
+  currentGlobalKey: "currentWikiGame",
+  listWrapId: "wikiGameListWrap",
+  refreshListFnName: "requestWikiGameList",
+  buildPayload: () => {
+    const title = readTrim("gameTitle");
+    if (!title) return null;
+    return {
+      title,
+      genre: readNull("gameGenre"),
+      game_url: readNull("gameUrl"),
+      summary: readNull("gameSummary"),
+      is_public: Number(document.getElementById("gamePublic")?.value ?? 1),
+    };
+  },
+});
+
+registerMediaCreateForm({
+  wrapId: "wikiCreateVideoWrap",
+  formId: "wikiCreateVideoForm",
+  toggleFnName: "toggleNewVideoForm",
+  metaBoxId: "wikiCreatedVideoMetaBox",
+  noElId: "createdVideoNo",
+  idElId: "createdVideoId",
+  socketEvent: "create_video",
+  idResponseKey: "video_id",
+  currentGlobalKey: "currentWikiVideo",
+  listWrapId: "wikiVideoListWrap",
+  refreshListFnName: "requestWikiVideoList",
+  buildPayload: () => {
+    const title = readTrim("videoTitle");
+    if (!title) return null;
+    return {
+      title,
+      category: readNull("videoCategory"),
+      tag: readNull("videoTag"),
+      video_url: readNull("videoUrl"),
+      duration_sec: readNumOrNull("videoDuration"),
+      is_public: Number(document.getElementById("videoPublic")?.value ?? 1),
+    };
+  },
+});
+
+registerMediaCreateForm({
+  wrapId: "wikiCreateMusicWrap",
+  formId: "wikiCreateMusicForm",
+  toggleFnName: "toggleNewMusicForm",
+  metaBoxId: "wikiCreatedMusicMetaBox",
+  noElId: "createdMusicNo",
+  idElId: "createdMusicId",
+  socketEvent: "create_music",
+  idResponseKey: "music_id",
+  currentGlobalKey: "currentWikiMusic",
+  listWrapId: "wikiMusicListWrap",
+  refreshListFnName: "requestWikiMusicList",
+  buildPayload: () => {
+    const title = readTrim("musicTitle");
+    if (!title) return null;
+    return {
+      title,
+      artist: readNull("musicArtist"),
+      genre: readNull("musicGenre"),
+      audio_url: readNull("musicUrl"),
+      duration_sec: readNumOrNull("musicDuration"),
+      is_public: Number(document.getElementById("musicPublic")?.value ?? 1),
+    };
+  },
+});
+
+(() => {
+  const getDiaryWrap = () => document.getElementById("wikiCreateDiaryWrap");
+  const getDiaryForm = () => document.getElementById("wikiCreateDiaryForm");
+
+  function getTodayLocalDateStr() {
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  }
+
+  function showCreatedDiaryMeta(diaryNo, diaryId) {
+    const box = document.getElementById("wikiCreatedDiaryMetaBox");
+    const noEl = document.getElementById("createdDiaryNo");
+    const idEl = document.getElementById("createdDiaryId");
+    if (!box || !noEl || !idEl) return;
+
+    noEl.textContent = diaryNo ?? "—";
+    idEl.textContent = diaryId ?? "—";
+    box.style.display = "block";
+  }
+
+  window.toggleNewDiaryForm = function (forceState) {
+    const wrap = getDiaryWrap();
+    if (!wrap) return;
+
+    const nextOpen =
+      typeof forceState === "boolean"
+        ? forceState
+        : !wrap.classList.contains("is-open");
+
+    wrap.classList.toggle("is-open", nextOpen);
+    wrap.style.display = nextOpen ? "flex" : "none";
+
+    if (nextOpen) {
+      const dateInput = document.getElementById("diaryDate");
+      if (dateInput && !dateInput.value) {
+        dateInput.value = getTodayLocalDateStr();
+      }
+      if (typeof centerModal === "function") {
+        centerModal(wrap);
+      } else if (typeof window.centerWikiModal === "function") {
+        window.centerWikiModal("wikiCreateDiaryWrap");
+      }
+    }
+  };
+
+  document.addEventListener("submit", (e) => {
+    const form = getDiaryForm();
+    if (!form || e.target !== form) return;
+    e.preventDefault();
+
+    const diaryDate = (document.getElementById("diaryDate")?.value || "").trim() || getTodayLocalDateStr();
+    const rawTitle = (document.getElementById("diaryTitle")?.value || "").trim();
+    const title = rawTitle || `${diaryDate} の日記`;
+    const mood = (document.getElementById("diaryMood")?.value || "").trim() || null;
+    const body = (document.getElementById("diaryBody")?.value || "").trim();
+    const isPublic = Number(document.getElementById("diaryPublic")?.value ?? 0);
+
+    if (!body) return;
+
+    const payload = {
+      diary_date: diaryDate,
+      title,
+      mood,
+      body,
+      is_public: isPublic,
+    };
+
+    const socket =
+      typeof getSocket === "function"
+        ? getSocket()
+        : (window.socket || window.ws || null);
+
+    if (socket && typeof socket.emit === "function") {
+      socket.emit("create_diary", payload, (res) => {
+        if (res?.ok) {
+          showCreatedDiaryMeta(res.id, res.diary_id);
+          if (res.data) {
+            window.currentWikiDiary = res.data;
+          }
+          if (
+            document.getElementById("wikiDiaryListWrap")?.classList.contains("is-open") &&
+            typeof window.requestWikiDiaryList === "function"
+          ) {
+            window.requestWikiDiaryList();
+          }
+        } else {
+          console.error("[DIARY] 登録失敗:", res?.message);
+        }
+      });
+    } else if (socket && socket.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({ type: "create_diary", payload }));
+    }
+  });
+})();
+
+// ============================================================
+// 🔗 リンクボタンのオンマウスURLポップアップ制御（https:// 補完なし）
+// ============================================================
+(function initLinkUrlPopover() {
+  if (window.__acLinkUrlPopoverInitialized) return;
+  window.__acLinkUrlPopoverInitialized = true;
+
+  const LINK_SELECTOR = '#purpose-blocks-wrap a.purpose-link-block, #ac-wiki-hero-search a[href]';
+
+  function stripNativeTitles(root = document) {
+    root.querySelectorAll('#purpose-blocks-wrap a.purpose-link-block[title], #ac-wiki-hero-search a[title]').forEach((el) => {
+      if (!el.dataset.origTitle) {
+        el.dataset.origTitle = el.getAttribute('title') || '';
+      }
+      el.removeAttribute('title');
+    });
+  }
+
+  stripNativeTitles();
+
+  let popover = document.getElementById('ac-url-popover');
+  if (!popover) {
+    popover = document.createElement('div');
+    popover.id = 'ac-url-popover';
+    popover.setAttribute('role', 'tooltip');
+    popover.innerHTML = `
+      <div class="ac-url-pop-head">
+        <span class="ac-url-pop-title"></span>
+        <span class="ac-url-pop-badge">LINK URL</span>
+      </div>
+      <div class="ac-url-pop-url"></div>
+    `;
+    document.body.appendChild(popover);
+  }
+
+  const titleEl = popover.querySelector('.ac-url-pop-title');
+  const badgeEl = popover.querySelector('.ac-url-pop-badge');
+  const urlEl = popover.querySelector('.ac-url-pop-url');
+
+  let activeLink = null;
+
+  function formatDisplayUrl(rawHref) {
+    const trimmed = (rawHref || '').trim();
+    if (!trimmed || trimmed === '#' || /^\/+$/.test(trimmed)) {
+      return { display: 'リンク先URL未設定', isEmpty: true };
+    }
+    return { display: trimmed, isEmpty: false };
+  }
+
+  function positionPopover(clientX, clientY) {
+    const offset = 12;
+    const rect = popover.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+
+    let left = clientX + offset;
+    let top = clientY + offset;
+
+    if (left + rect.width > vw - 10) {
+      left = Math.max(10, clientX - rect.width - offset);
+    }
+    if (top + rect.height > vh - 10) {
+      top = Math.max(10, clientY - rect.height - offset);
+    }
+
+    popover.style.left = `${Math.round(left)}px`;
+    popover.style.top = `${Math.round(top)}px`;
+  }
+
+  function showPopoverForLink(linkEl, clientX, clientY) {
+    if (!linkEl) return;
+
+    if (linkEl.hasAttribute('title')) {
+      if (!linkEl.dataset.origTitle) {
+        linkEl.dataset.origTitle = linkEl.getAttribute('title') || '';
+      }
+      linkEl.removeAttribute('title');
+    }
+
+    const rawHref = linkEl.getAttribute('href') || '';
+    const { display, isEmpty } = formatDisplayUrl(rawHref);
+
+    const labelText =
+      linkEl.querySelector('.purpose-link-label')?.textContent?.trim() ||
+      linkEl.dataset.origTitle?.trim() ||
+      linkEl.textContent?.trim() ||
+      'リンク';
+
+    titleEl.textContent = labelText;
+    badgeEl.textContent = isEmpty ? 'UNSET' : 'URL';
+    urlEl.textContent = display;
+    popover.classList.toggle('is-empty', isEmpty);
+    popover.classList.add('is-visible');
+
+    if (typeof clientX === 'number' && typeof clientY === 'number') {
+      positionPopover(clientX, clientY);
+    } else {
+      const r = linkEl.getBoundingClientRect();
+      positionPopover(r.left + r.width / 2, r.bottom);
+    }
+  }
+
+  function hidePopover() {
+    activeLink = null;
+    popover.classList.remove('is-visible');
+  }
+
+  document.addEventListener('pointerover', (e) => {
+    const link = e.target.closest(LINK_SELECTOR);
+    if (!link) return;
+    activeLink = link;
+    showPopoverForLink(link, e.clientX, e.clientY);
+  });
+
+  document.addEventListener('pointermove', (e) => {
+    if (!activeLink) return;
+    if (!e.target.closest || e.target.closest(LINK_SELECTOR) !== activeLink) return;
+    positionPopover(e.clientX, e.clientY);
+  }, { passive: true });
+
+  document.addEventListener('pointerout', (e) => {
+    if (!activeLink) return;
+    const related = e.relatedTarget;
+    if (related && activeLink.contains(related)) return;
+    hidePopover();
+  });
+
+  document.addEventListener('focusin', (e) => {
+    const link = e.target.closest(LINK_SELECTOR);
+    if (!link) return;
+    activeLink = link;
+    showPopoverForLink(link);
+  });
+
+  document.addEventListener('focusout', (e) => {
+    if (e.target.closest && e.target.closest(LINK_SELECTOR) === activeLink) {
+      hidePopover();
+    }
+  });
+
+  window.addEventListener('scroll', hidePopover, { passive: true, capture: true });
+  window.addEventListener('blur', hidePopover);
+})();
+
+// ============================================================
+// 📰 ログイン画面タブ切り替え（ログイン / 今日の新聞）
+// ============================================================
+function switchLoginOverlayTab(tabName = 'login') {
+  const isNews = tabName === 'news';
+
+  const loginBtn = document.getElementById('tab-btn-login');
+  const newsBtn = document.getElementById('tab-btn-news');
+  const loginPanel = document.getElementById('login-tab-panel-login');
+  const newsPanel = document.getElementById('login-tab-panel-news');
+  const descEl = document.getElementById('form-mode-desc');
+  const dateEl = document.getElementById('ac-today-newspaper-date');
+
+  if (loginBtn) {
+    loginBtn.classList.toggle('is-active', !isNews);
+    loginBtn.setAttribute('aria-selected', String(!isNews));
+  }
+  if (newsBtn) {
+    newsBtn.classList.toggle('is-active', isNews);
+    newsBtn.setAttribute('aria-selected', String(isNews));
+  }
+  if (loginPanel) {
+    loginPanel.hidden = isNews;
+  }
+  if (newsPanel) {
+    newsPanel.hidden = !isNews;
+  }
+  if (descEl) {
+    descEl.textContent = isNews ? "TODAY'S VILLAGE NEWSPAPER" : 'WELCOME TO THE VILLAGE GATE';
+  }
+
+  if (isNews && dateEl) {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = now.getMonth() + 1;
+    const d = now.getDate();
+    const weekdays = ['日', '月', '火', '水', '木', '金', '土'];
+    const w = weekdays[now.getDay()];
+    dateEl.textContent = `${y}年${m}月${d}日（${w}）号`;
+  }
+}

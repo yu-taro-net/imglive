@@ -1095,30 +1095,75 @@ function toggleSeriesWindow() {
 // 📦 サーバーから受け取った写真データを格納する変数
 let currentPhotoItems = [];
 
-// 📥 サーバーからの写真データを受信（1か所に集約）
-if (typeof socket !== 'undefined' && socket) {
+// 📥 サーバーからの写真データ受信＆写真ドロップ関連イベント（1か所に集約）
+if (typeof socket !== 'undefined' && socket && !socket._photoHandlersBound) {
+    socket._photoHandlersBound = true;
+
     socket.on('receive_photo_data', (data) => {
         console.log("📥 写真データを受信しました:", data);
-        const photos = (data && Array.isArray(data.photos)) ? data.photos : [];
+        const rawPhotos = (data && Array.isArray(data.photos)) ? data.photos : [];
+        const validPhotos = rawPhotos.filter(
+            p => p && typeof p.photo_src === 'string' && p.photo_src.trim() !== ''
+        );
 
-        currentPhotoItems = photos;
-        window.clientPhotoPool = photos;
+        currentPhotoItems = rawPhotos;
+        window.clientPhotoPool = validPhotos;
         window._photoPoolRequested = false;
 
-        if (typeof renderPhotoList === 'function') {
-            renderPhotoList();
+        console.log('受信した写真件数（有効）:', validPhotos.length);
+
+        if (validPhotos.length > 0 && window._pendingPhotoPickup) {
+            window._pendingPhotoPickup = false;
+            const picked = validPhotos[Math.floor(Math.random() * validPhotos.length)];
+            if (typeof collectDroppedPhoto === 'function') {
+                collectDroppedPhoto({
+                    type: 'photo_drop',
+                    isPhoto: true,
+                    photo_id: picked.photo_id || null,
+                    name: picked.photo_name || picked.name || '拾った写真',
+                    photo_src: picked.photo_src
+                });
+            }
+        }
+
+        if (typeof renderPhotoLibraryList === 'function') {
+            renderPhotoLibraryList();
+        }
+    });
+
+    socket.on('pickup_photo', (data) => {
+        const hasSrc = Boolean(data && typeof data.photo_src === 'string' && data.photo_src.trim() !== '');
+        if (!hasSrc && (!Array.isArray(window.clientPhotoPool) || window.clientPhotoPool.length === 0)) {
+            window._pendingPhotoPickup = true;
+            if (typeof requestPhotosFromServer === 'function') {
+                requestPhotosFromServer();
+            } else if (!window._photoPoolRequested && typeof socket !== 'undefined' && socket) {
+                window._photoPoolRequested = true;
+                socket.emit('request_photo_data');
+            }
+            return;
+        }
+
+        if (typeof collectDroppedPhoto === 'function') {
+            collectDroppedPhoto({
+                type: 'photo_drop',
+                isPhoto: true,
+                photo_id: data && data.photo_id ? data.photo_id : null,
+                name: data && data.photo_name ? data.photo_name : '拾った写真',
+                photo_src: hasSrc ? data.photo_src : ''
+            });
         }
     });
 }
 
 // 🚀 写真の一覧を左ペインに描画する関数
-function renderPhotoList() {
+function renderPhotoLibraryList() {
     const container = document.getElementById('photo-list-content');
     if (!container) return;
 
     container.innerHTML = '';
 
-    if (currentPhotoItems.length === 0) {
+    if (!Array.isArray(currentPhotoItems) || currentPhotoItems.length === 0) {
         container.innerHTML = "<div style='color:#888; padding:10px; text-align:center;'>写真データがありません</div>";
         return;
     }
@@ -1144,7 +1189,9 @@ function renderPhotoList() {
             document.querySelectorAll('.photo-item-row').forEach(r => r.style.background = '');
             row.style.background = '#e2e8f0';
 
-            showPhotoDetail(item);
+            if (typeof showPhotoDetail === 'function') {
+                showPhotoDetail(item);
+            }
         };
 
         container.appendChild(row);
@@ -1244,18 +1291,24 @@ function showPhotoDetail(item) {
     `;
 }
 
-// 🚀 ページ読み込み時や接続時にテスト用データをサーバーに要求する関数
-function fetchPhotoData() {
-    if (typeof socket !== 'undefined' && socket) {
-        console.log("🚀 サーバーへ写真データを要求します...");
-        socket.emit('request_photo_data');
+let isFetchingPhotoData = false;
+
+// サーバーへ写真データを要求する関数（重複送信を防止）
+function fetchPhotoData(force = false) {
+    if (typeof socket === 'undefined' || !socket) return;
+    if (isFetchingPhotoData && !force) {
+        console.log("⏳ 写真データ要求中のためスキップしました");
+        return;
     }
+    isFetchingPhotoData = true;
+    console.log("🚀 サーバーへ写真データを要求します...");
+    socket.emit('request_photo_data');
 }
 
-// テスト用：画面（DOM）の読み込みが完了したら自動でサーバーへデータ取得をリクエスト
-window.addEventListener('DOMContentLoaded', () => {
-    fetchPhotoData();
-});
+// ※ DOMContentLoaded での常時自動要求は、不要なら外すか必要な画面だけにする
+// window.addEventListener('DOMContentLoaded', () => {
+//     fetchPhotoData();
+// });
 
 // 🖼️ 写真一覧ウィンドウを開閉する関数
 function togglePhotoWindow() {
@@ -1265,15 +1318,12 @@ function togglePhotoWindow() {
         return;
     }
 
-    // 現在の表示状態をチェック
     const isHidden = (win.style.display === 'none' || win.style.display === '');
 
     if (isHidden) {
-        // ウィンドウを開く
-        win.style.display = 'flex'; // 中央配置などのレイアウトを維持するため flex に設定
+        win.style.display = 'flex';
         console.log("📂 写真一覧ウィンドウを開きました");
 
-        // まだ写真データが読み込まれていない場合は、自動でサーバーへ取得をリクエスト
         if (typeof currentPhotoItems === 'undefined' || currentPhotoItems.length === 0) {
             if (typeof fetchPhotoData === 'function') {
                 fetchPhotoData();
@@ -1281,13 +1331,11 @@ function togglePhotoWindow() {
                 console.warn("⚠️ fetchPhotoData 関数が見つかりません。");
             }
         } else {
-            // すでにデータがある場合はリストを描画し直す
-            if (typeof renderPhotoList === 'function') {
-                renderPhotoList();
+            if (typeof renderPhotoLibraryList === 'function') {
+                renderPhotoLibraryList();
             }
         }
     } else {
-        // ウィンドウを閉じる
         win.style.display = 'none';
         console.log("📁 写真一覧ウィンドウを閉じました");
     }
@@ -3904,7 +3952,7 @@ function saveLogsToStorage() {
 }
 
 // ============================================================
-// 4. ログを追加して保存する関数
+// 4. ログを追加して保存する関数（追加が一番上・スクロールも上）
 // ============================================================
 function addNetworkLog(message, type = 'login', createdAt = Date.now()) {
     const logContainer = document.getElementById('login-activity-log');
@@ -3924,15 +3972,25 @@ function addNetworkLog(message, type = 'login', createdAt = Date.now()) {
     newLog.style.transform = 'translateY(-5px)';
     newLog.style.transition = 'all 0.3s ease';
 
-    logContainer.appendChild(newLog);
+    // 一番上（先頭）に追加
+    logContainer.prepend(newLog);
 
     setTimeout(() => {
         newLog.style.opacity = '1';
         newLog.style.transform = 'translateY(0)';
     }, 10);
 
+    // 20件を超えたら一番下（末尾＝最も古いログ）から削除
     while (logContainer.children.length > 20) {
-        logContainer.removeChild(logContainer.firstElementChild);
+        logContainer.removeChild(logContainer.lastElementChild);
+    }
+
+    // スクロール位置を一番上（最新ログ）に戻す
+    logContainer.scrollTop = 0;
+    if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => {
+            logContainer.scrollTop = 0;
+        });
     }
 
     saveLogsToStorage();
@@ -10778,6 +10836,7 @@ function formatRelativeTime(createdAt) {
 
 // ============================================================
 // 🖥️ ログイン画面の NETWORK FEED（#login-activity-log）描画
+// 配列の最初（index 0）に最新ログを配置し、画面上部（scrollTop = 0）に表示
 // ============================================================
 function renderLoginActivityLog(logs) {
     const logBox = document.getElementById('login-activity-log');
@@ -10785,10 +10844,22 @@ function renderLoginActivityLog(logs) {
 
     if (!Array.isArray(logs) || logs.length === 0) {
         logBox.innerHTML = `<div style="color: #777;">履歴はまだありません。 </div>`;
+        logBox.scrollTop = 0;
         return;
     }
 
-    logBox.innerHTML = logs.map((row) => {
+    // 配列の最初（index 0）が最新になるよう降順（新しい日時 → 古い日時）に並べる
+    const newestFirstLogs = [...logs].sort((a, b) => {
+        const timeA = a && a.created_at ? new Date(a.created_at).getTime() : NaN;
+        const timeB = b && b.created_at ? new Date(b.created_at).getTime() : NaN;
+
+        if (!Number.isNaN(timeA) && !Number.isNaN(timeB) && timeA !== timeB) {
+            return timeB - timeA;
+        }
+        return 0;
+    });
+
+    logBox.innerHTML = newestFirstLogs.map((row) => {
         const isLogin = row.event_type === 'LOGIN';
         const color = isLogin ? '#4CAF50' : '#ff6b6b';
         const suffix = isLogin ? 'さんがログインしました' : 'さんがログアウトしました';
@@ -10822,8 +10893,9 @@ function renderLoginActivityLog(logs) {
         `;
     }).join('');
 
-    logBox.scrollTop = logBox.scrollHeight;
+    logBox.scrollTop = 0;
 }
+
 
 function loadLoginActivityLog() {
     console.log("🔍 [LOGIN_LOG DEBUG] loadLoginActivityLog 呼び出し開始");
@@ -13544,9 +13616,71 @@ function handleLoginSuccess(data) {
 }
 
 // ============================================================
+// 🖼️ ログイン時1回だけ wiki_images を読み込んで使い回すヘルパー
+// ============================================================
+let _wikiImagesPreloadedOnce = false;
+
+function preloadWikiImagesOnceOnLogin(force = false) {
+    if (_wikiImagesPreloadedOnce && !force) return;
+
+    const targetSocket =
+        (typeof socket !== 'undefined' && socket && typeof socket.emit === 'function')
+            ? socket
+            : (typeof getSocket === 'function' ? getSocket() : null);
+
+    if (!targetSocket || typeof targetSocket.emit !== 'function') return;
+
+    _wikiImagesPreloadedOnce = true;
+
+    targetSocket.emit('list_images', { is_public: 1 }, (res) => {
+        if (!res || !res.ok || !Array.isArray(res.images)) {
+            _wikiImagesPreloadedOnce = false;
+            return;
+        }
+
+        if (typeof newImagesCache !== 'undefined') {
+            newImagesCache = res.images;
+        }
+
+        if (typeof imageSrcCache !== 'undefined' && imageSrcCache instanceof Map) {
+            res.images.forEach((img) => {
+                const key = String(img.image_id ?? img.id ?? '');
+                const src = img.image_data || img.image_url || '';
+                if (key && src) {
+                    imageSrcCache.set(key, src);
+                }
+            });
+        }
+
+        window.clientPhotoPool = res.images.filter(
+            (img) => typeof img.image_data === 'string' && img.image_data.trim() !== ''
+        );
+    });
+}
+
+// ============================================================
 // :::ON_LOGIN_DATA::: 🚀 本番ログインデータ受信・ゲーム開始・状態遷移
 // ============================================================
 socket.on('login_data', (data) => {
+
+	// 🔍 一時調査用：socket.emit の回数とイベント名を確認
+    (function () {
+        const targetSocket = (typeof socket !== 'undefined' && socket) ? socket : null;
+        if (!targetSocket || targetSocket._debugWrapped) return;
+        targetSocket._debugWrapped = true;
+
+        const origEmit = targetSocket.emit.bind(targetSocket);
+        const counts = {};
+
+        targetSocket.emit = function (eventName, ...args) {
+            counts[eventName] = (counts[eventName] || 0) + 1;
+            if (eventName === 'list_images' || eventName === 'get_image' || counts[eventName] % 10 === 1) {
+                console.log(`📡 [emit count] ${eventName}: ${counts[eventName]}回目`);
+            }
+            return origEmit(eventName, ...args);
+        };
+    })();
+	
     if (window._autoLoginTimeoutTimer) {
         clearTimeout(window._autoLoginTimeoutTimer);
         window._autoLoginTimeoutTimer = null;
@@ -13701,6 +13835,9 @@ socket.on('login_data', (data) => {
         
         // 🌟 ログインしてゲームが始まった瞬間にフレンドリストも要求する！
         socket.emit('get_friend_list');
+
+        // 🌟 ログイン時に1回だけ wiki_images を読み込んでキャッシュを使い回す
+        preloadWikiImagesOnceOnLogin();
 
         if (typeof audioCtx !== 'undefined' && audioCtx.state === 'suspended') audioCtx.resume();
         if (typeof playBGM === 'function') playBGM();
@@ -14096,6 +14233,7 @@ const openBtn = document.getElementById('open-photo-window');
 const closeBtn = document.getElementById('close-photo-window');
 const photoWindow = document.getElementById('photo-window');
 
+/*
 // 開く
 if (openBtn && photoWindow) {
   openBtn.addEventListener('click', () => {
@@ -14109,6 +14247,7 @@ if (closeBtn && photoWindow) {
     photoWindow.style.display = 'none';
   });
 }
+*/
 
 const photoList = document.getElementById('photo-list');
 const testPickupBtn = document.getElementById('test-pickup-btn');
@@ -14151,22 +14290,27 @@ function normalizePhotoSrc(rawSrc) {
 }
 
 // #photo-list の DOM を現在の window.collectedPhotos に合わせて描画する
-function renderPhotoList() {
-  if (!photoList) return;
+function renderCollectedPhotoList() {
+  const listEl = (typeof photoList !== 'undefined' && photoList)
+    ? photoList
+    : document.getElementById('photo-list');
+  if (!listEl) return;
 
-  photoList.innerHTML = '';
+  listEl.innerHTML = '';
 
   if (!Array.isArray(window.collectedPhotos) || window.collectedPhotos.length === 0) {
     const p = document.createElement('p');
     p.style.color = '#888';
     p.style.fontSize = '12px';
     p.textContent = 'まだ写真がありません';
-    photoList.appendChild(p);
+    listEl.appendChild(p);
     return;
   }
 
   window.collectedPhotos.forEach((photoObj, idx) => {
-    const src = typeof photoObj === 'string' ? photoObj : (photoObj && photoObj.src ? photoObj.src : '');
+    const src = typeof photoObj === 'string'
+      ? photoObj
+      : (photoObj && (photoObj.src || photoObj.photo_src) ? (photoObj.src || photoObj.photo_src) : '');
     if (!src) return;
 
     const img = document.createElement('img');
@@ -14176,19 +14320,25 @@ function renderPhotoList() {
     img.addEventListener('error', () => {
       console.warn('画像データの読み込みに失敗したため削除しました:', src.slice(0, 80));
       window.collectedPhotos = window.collectedPhotos.filter((_, i) => i !== idx);
-      renderPhotoList();
+      renderCollectedPhotoList();
     });
 
     img.src = src;
 
     img.addEventListener('click', () => {
-      if (previewImg && previewOverlay) {
-        previewImg.src = src;
-        previewOverlay.style.display = 'flex';
+      const ov = (typeof previewOverlay !== 'undefined' && previewOverlay)
+        ? previewOverlay
+        : document.getElementById('preview-overlay');
+      const pv = (typeof previewImg !== 'undefined' && previewImg)
+        ? previewImg
+        : document.getElementById('preview-img');
+      if (pv && ov) {
+        pv.src = src;
+        ov.style.display = 'flex';
       }
     });
 
-    photoList.appendChild(img);
+    listEl.appendChild(img);
   });
 }
 
@@ -14200,6 +14350,10 @@ function addPickedPhoto(base64Data, meta = {}) {
     return false;
   }
 
+  if (!Array.isArray(window.collectedPhotos)) {
+    window.collectedPhotos = [];
+  }
+
   window.collectedPhotos.push({
     photo_id: meta.photo_id || null,
     name: meta.name || '拾った写真',
@@ -14207,7 +14361,9 @@ function addPickedPhoto(base64Data, meta = {}) {
     pickedAt: Date.now()
   });
 
-  renderPhotoList();
+  if (typeof renderCollectedPhotoList === 'function') {
+    renderCollectedPhotoList();
+  }
   return true;
 }
 
@@ -14297,49 +14453,9 @@ function collectDroppedPhoto(item) {
   return added;
 }
 
-// Socket.IO イベント登録（重複防止）
-if (typeof socket !== 'undefined' && socket && !socket._photoHandlersBound) {
-  socket._photoHandlersBound = true;
-
-  socket.on('receive_photo_data', (data) => {
-    const photos = (data && Array.isArray(data.photos)) ? data.photos : [];
-    const validPhotos = photos.filter(p => p && typeof p.photo_src === 'string' && p.photo_src.trim() !== '');
-    window.clientPhotoPool = validPhotos;
-    console.log('受信した写真件数:', validPhotos.length);
-
-    if (validPhotos.length > 0 && window._pendingPhotoPickup) {
-      window._pendingPhotoPickup = false;
-      const picked = validPhotos[Math.floor(Math.random() * validPhotos.length)];
-      collectDroppedPhoto({
-        type: 'photo_drop',
-        isPhoto: true,
-        photo_id: picked.photo_id || null,
-        name: picked.photo_name || picked.name || '拾った写真',
-        photo_src: picked.photo_src
-      });
-    }
-  });
-
-  socket.on('pickup_photo', (data) => {
-    const hasSrc = Boolean(data && typeof data.photo_src === 'string' && data.photo_src.trim() !== '');
-    if (!hasSrc && (!Array.isArray(window.clientPhotoPool) || window.clientPhotoPool.length === 0)) {
-      window._pendingPhotoPickup = true;
-      requestPhotosFromServer();
-      return;
-    }
-
-    collectDroppedPhoto({
-      type: 'photo_drop',
-      isPhoto: true,
-      photo_id: data && data.photo_id ? data.photo_id : null,
-      name: data && data.photo_name ? data.photo_name : '拾った写真',
-      photo_src: data && data.photo_src ? data.photo_src : ''
-    });
-  });
-}
-
-// 初期表示
-renderPhotoList();
+// 初期表示：データが揃ってから描画するため、ここでは呼ばない（必要なら下のどちらかを残す）
+// if (typeof renderCollectedPhotoList === 'function') renderCollectedPhotoList();
+// if (typeof renderPhotoLibraryList === 'function') renderPhotoLibraryList();
 
 function toggleNewPageForm(forceState) {
     const wrap = document.getElementById("wikiCreatePageWrap");
@@ -14373,4 +14489,186 @@ function toggleNewPageForm(forceState) {
       window.closeAllUtilMenus();
     }
   });
+})();
+
+function togglePhotoWindow(forceState) {
+  const photoWindow = document.getElementById('photo-window');
+  if (!photoWindow) return;
+
+  const currentDisplay = getComputedStyle(photoWindow).display;
+  const isOpen = currentDisplay !== 'none';
+  const nextOpen = (typeof forceState === 'boolean') ? forceState : !isOpen;
+
+  photoWindow.style.display = nextOpen ? 'flex' : 'none';
+}
+
+(function initPurposeCategoryMenu() {
+  const headingMap = {
+    portal: '📌 案内・ポータル（全項目）',
+    article: '📄 記事・コラム・シリーズ（全項目）',
+    media: '🖼️ 画像・フォト・ギャラリー（全項目）',
+    community: '👥 交流・プロフ・活動（全項目）',
+    tools: '🛠️ 創作・メディア・ツール（全項目）',
+    all: '📋 すべて表示（全項目）'
+  };
+
+  window.selectPurposeCategoryMenu = function(categoryKey, btnEl) {
+    const wrap = document.getElementById('purpose-blocks-wrap');
+    const bar = document.getElementById('purpose-category-menu-bar');
+    const heading = document.getElementById('purpose-active-cat-heading');
+    if (!wrap) return;
+
+    if (bar) {
+      bar.querySelectorAll('.purpose-cat-menu-btn').forEach((btn) => {
+        btn.classList.remove('is-active');
+      });
+    }
+    if (btnEl) {
+      btnEl.classList.add('is-active');
+    }
+
+    if (heading && headingMap[categoryKey]) {
+      heading.textContent = headingMap[categoryKey];
+    }
+
+    wrap.querySelectorAll('.purpose-link-block').forEach((linkEl) => {
+      const cat = linkEl.getAttribute('data-purpose-cat') || 'portal';
+      const shouldShow = (categoryKey === 'all') || (cat === categoryKey);
+      linkEl.style.display = shouldShow ? '' : 'none';
+    });
+  };
+
+  window.selectInfoGate = function(gateKey, btnEl) {
+    const gateLabels = {
+      app: '📱 アプリ ゲート選択中',
+      game: '🎮 ゲーム ゲート選択中',
+      book: '📚 本 ゲート選択中',
+      video: '🎬 動画 ゲート選択中',
+      music: '🎵 音楽 ゲート選択中'
+    };
+
+    document.querySelectorAll('#ac-info-gate-grid .ac-gate-btn').forEach((b) => {
+      b.classList.remove('is-selected');
+    });
+    if (btnEl) btnEl.classList.add('is-selected');
+
+    const gateStatus = document.getElementById('ac-gate-status-label');
+    if (gateStatus && gateLabels[gateKey]) {
+      gateStatus.textContent = gateLabels[gateKey];
+    }
+
+    const toolsTabBtn = document.querySelector('#purpose-category-menu-bar .purpose-cat-menu-btn[data-cat-target="tools"]');
+    window.selectPurposeCategoryMenu('tools', toolsTabBtn);
+
+    const keywordMap = {
+      app: ['アプリ'],
+      game: ['ゲーム'],
+      book: ['ブック', '本登録'],
+      video: ['動画'],
+      music: ['ミュージック', '音楽', 'テーマソング']
+    };
+    const keywords = keywordMap[gateKey] || [];
+    const wrap = document.getElementById('purpose-blocks-wrap');
+    if (!wrap) return;
+
+    let firstMatched = null;
+    wrap.querySelectorAll('.purpose-link-block').forEach((el) => {
+      const text = el.textContent || '';
+      const matched = keywords.some((kw) => text.includes(kw));
+      el.style.outline = matched ? '2.5px solid #48a848' : '';
+      el.style.outlineOffset = matched ? '1px' : '';
+      if (matched && !firstMatched) {
+        firstMatched = el;
+      }
+    });
+
+    if (firstMatched && typeof firstMatched.scrollIntoView === 'function') {
+      firstMatched.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  };
+
+  document.addEventListener('DOMContentLoaded', () => {
+    const defaultBtn = document.querySelector('#purpose-category-menu-bar .purpose-cat-menu-btn[data-cat-target="portal"]');
+    window.selectPurposeCategoryMenu('portal', defaultBtn);
+  });
+})();
+
+(function () {
+  var mode = 'play';
+  var selectedBlock = null;
+  var playBtn = document.getElementById('enter-mode-play');
+  var wikiBtn = document.getElementById('enter-mode-wiki');
+  var statusEl = document.getElementById('purpose-enter-status');
+  var startBtn = document.getElementById('start-game-btn');
+  var blocks = Array.prototype.slice.call(document.querySelectorAll('.purpose-link-block[href]'));
+
+  function selectBlock(el) {
+    if (!el) return;
+    selectedBlock = el;
+    for (var i = 0; i < blocks.length; i++) {
+      blocks[i].classList.remove('is-selected');
+    }
+    el.classList.add('is-selected');
+    if (mode === 'wiki' && statusEl) {
+      statusEl.textContent = 'Enter → ' + (el.title || el.textContent.trim());
+    }
+  }
+
+  function setMode(nextMode) {
+    mode = nextMode === 'wiki' ? 'wiki' : 'play';
+    if (playBtn) playBtn.classList.toggle('is-play-active', mode === 'play');
+    if (wikiBtn) wikiBtn.classList.toggle('is-wiki-active', mode === 'wiki');
+    if (statusEl) {
+      if (mode === 'wiki') {
+        var name = selectedBlock ? (selectedBlock.title || selectedBlock.textContent.trim()) : 'wiki';
+        statusEl.textContent = 'Enter → ' + name;
+      } else {
+        statusEl.textContent = 'Enter → ログインして遊ぶ';
+      }
+    }
+  }
+
+  if (blocks.length > 0) {
+    selectBlock(blocks[0]);
+  }
+
+  if (playBtn) {
+    playBtn.addEventListener('click', function () {
+      setMode('play');
+    });
+  }
+
+  if (wikiBtn) {
+    wikiBtn.addEventListener('click', function () {
+      setMode('wiki');
+    });
+  }
+
+  for (var i = 0; i < blocks.length; i++) {
+    blocks[i].addEventListener('click', function () {
+      selectBlock(this);
+    });
+  }
+
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Enter') return;
+    var overlay = document.getElementById('login-overlay');
+    if (!overlay || window.getComputedStyle(overlay).display === 'none') return;
+
+    if (mode === 'wiki') {
+      e.preventDefault();
+      e.stopPropagation();
+      var target = selectedBlock || blocks[0];
+      if (target && target.href && target.getAttribute('href') !== '///') {
+        window.open(target.href, '_blank', 'noopener');
+      }
+      return;
+    }
+
+    var activeTag = document.activeElement ? document.activeElement.tagName.toLowerCase() : '';
+    if (activeTag !== 'button' && startBtn) {
+      e.preventDefault();
+      startBtn.click();
+    }
+  }, true);
 })();
