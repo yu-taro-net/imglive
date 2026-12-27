@@ -14091,6 +14091,190 @@ function drawMonsterCardDrop(ctx, item, img, isImageSafe, pulse, frame) {
 }
 
 // ============================================================
+// 📷 写真ドロップ描画ヘルパー（Select_FX_5_Sheet_Blue.png 4x4 枠拡大版）
+// ============================================================
+function drawPhotoDropItem(ctx, item, drawSize, pulse, offset, frame) {
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+
+    const circleSize = drawSize;
+    const radius = circleSize / 2;
+
+    const rawPhotoSrc = item.photo_src || item.photoSrc || '';
+    const resolvedPhotoSrc = rawPhotoSrc
+        ? (typeof normalizePhotoSrc === 'function' ? normalizePhotoSrc(rawPhotoSrc) : String(rawPhotoSrc))
+        : '';
+
+    let photoImg = null;
+    if (resolvedPhotoSrc) {
+        if (!window.photoDropImageCache) window.photoDropImageCache = {};
+        if (!window.photoDropImageCache[resolvedPhotoSrc]) {
+            const pImg = new Image();
+            if (!resolvedPhotoSrc.startsWith('data:') && resolvedPhotoSrc.startsWith('http')) {
+                try {
+                    const urlObj = new URL(resolvedPhotoSrc);
+                    if (urlObj.origin === window.location.origin) {
+                        pImg.crossOrigin = 'anonymous';
+                    }
+                } catch (_) {}
+            }
+            pImg.onload = () => {
+                pImg._photoReady = true;
+            };
+            pImg.onerror = () => {
+                pImg._photoError = true;
+            };
+            pImg.src = resolvedPhotoSrc;
+            window.photoDropImageCache[resolvedPhotoSrc] = pImg;
+        }
+        photoImg = window.photoDropImageCache[resolvedPhotoSrc];
+    }
+
+    const hasPhotoImg = Boolean(
+        photoImg &&
+        !photoImg._photoError &&
+        photoImg.complete &&
+        typeof photoImg.naturalWidth === 'number' &&
+        photoImg.naturalWidth > 0 &&
+        typeof photoImg.naturalHeight === 'number' &&
+        photoImg.naturalHeight > 0
+    );
+
+    // 🌟 4x4 スプライトシート（Select_FX_5_Sheet_Blue.png）枠拡大版
+    const blueSheetSrc = '//imglive.net/item_assets/Select_FX_5_Sheet_Blue.png';
+    if (!window.itemImageCache) window.itemImageCache = {};
+    if (!window.itemImageCache[blueSheetSrc]) {
+        const sheetImg = new Image();
+        sheetImg.crossOrigin = "anonymous";
+        sheetImg.src = blueSheetSrc;
+        window.itemImageCache[blueSheetSrc] = sheetImg;
+    }
+    const blueSheetImg = window.itemImageCache[blueSheetSrc];
+
+    if (
+        blueSheetImg &&
+        blueSheetImg.complete &&
+        typeof blueSheetImg.naturalWidth === 'number' &&
+        blueSheetImg.naturalWidth > 0 &&
+        typeof blueSheetImg.naturalHeight === 'number' &&
+        blueSheetImg.naturalHeight > 0
+    ) {
+        const cols = 4;
+        const rows = 4;
+        const totalFrames = cols * rows;
+        item._photoEffectTick = (item._photoEffectTick || 0) + 1;
+
+        const phaseOffset = Math.abs(Math.floor(Number(offset) || 0));
+        const animFrame = (Math.floor(item._photoEffectTick / 2) + phaseOffset) % totalFrames;
+
+        const col = animFrame % cols;
+        const row = Math.floor(animFrame / cols);
+        const cellW = blueSheetImg.naturalWidth / cols;
+        const cellH = blueSheetImg.naturalHeight / rows;
+        const effectSize = circleSize * 2.1;
+
+        ctx.save();
+        ctx.rotate(-(item.angle || 0));
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = 0.78;
+        ctx.drawImage(
+            blueSheetImg,
+            col * cellW,
+            row * cellH,
+            cellW,
+            cellH,
+            -effectSize / 2,
+            -effectSize / 2,
+            effectSize,
+            effectSize
+        );
+        ctx.restore();
+    }
+
+    ctx.save();
+    const outerGlow = ctx.createRadialGradient(0, 0, radius * 0.65, 0, 0, radius + 9 + pulse * 3);
+    outerGlow.addColorStop(0, `rgba(125, 211, 252, ${0.28 + pulse * 0.14})`);
+    outerGlow.addColorStop(0.65, `rgba(167, 243, 208, ${0.16 + pulse * 0.10})`);
+    outerGlow.addColorStop(1, "rgba(125, 211, 252, 0)");
+    ctx.fillStyle = outerGlow;
+    ctx.beginPath();
+    ctx.arc(0, 0, radius + 12, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(0, 0, radius, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(15, 23, 42, 0.82)";
+    ctx.fill();
+    ctx.closePath();
+    ctx.clip();
+
+    if (hasPhotoImg) {
+        const natW = photoImg.naturalWidth;
+        const natH = photoImg.naturalHeight;
+        const coverScale = Math.max(circleSize / natW, circleSize / natH);
+        const imgDrawW = natW * coverScale;
+        const imgDrawH = natH * coverScale;
+        ctx.drawImage(photoImg, -imgDrawW / 2, -imgDrawH / 2, imgDrawW, imgDrawH);
+    } else {
+        ctx.font = `${Math.max(12, Math.round(circleSize * 0.42))}px sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText('📷', 0, 0.5);
+    }
+
+    const glossGrad = ctx.createLinearGradient(0, -radius, 0, radius * 0.55);
+    glossGrad.addColorStop(0, "rgba(255, 255, 255, 0.30)");
+    glossGrad.addColorStop(0.45, "rgba(255, 255, 255, 0.06)");
+    glossGrad.addColorStop(1, "rgba(255, 255, 255, 0)");
+    ctx.fillStyle = glossGrad;
+    ctx.fillRect(-radius, -radius, circleSize, circleSize);
+    ctx.restore();
+
+    const ringGrad = ctx.createLinearGradient(-radius, -radius, radius, radius);
+    ringGrad.addColorStop(0, "#e0f2fe");
+    ringGrad.addColorStop(0.5, "#38bdf8");
+    ringGrad.addColorStop(1, "#bae6fd");
+
+    ctx.save();
+    ctx.shadowColor = `rgba(56, 189, 248, ${0.45 + pulse * 0.25})`;
+    ctx.shadowBlur = 7 + pulse * 3;
+    ctx.beginPath();
+    ctx.arc(0, 0, radius, 0, Math.PI * 2);
+    ctx.strokeStyle = ringGrad;
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+
+    ctx.shadowBlur = 0;
+    ctx.beginPath();
+    ctx.arc(0, 0, Math.max(1, radius - 2.2), 0, Math.PI * 2);
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.35)";
+    ctx.lineWidth = 0.8;
+    ctx.stroke();
+    ctx.restore();
+
+    const sparkleAlpha = 0.45 + 0.55 * Math.sin((frame || 0) * 0.14 + offset);
+    const sx = -radius * 0.62;
+    const sy = -radius * 0.62;
+    const sr = 3.0 + pulse * 0.8;
+    ctx.save();
+    ctx.globalAlpha = sparkleAlpha;
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.moveTo(sx, sy - sr);
+    ctx.quadraticCurveTo(sx, sy, sx + sr, sy);
+    ctx.quadraticCurveTo(sx, sy, sx, sy + sr);
+    ctx.quadraticCurveTo(sx, sy, sx - sr, sy);
+    ctx.quadraticCurveTo(sx, sy, sx, sy - sr);
+    ctx.fill();
+    ctx.restore();
+
+    ctx.imageSmoothingEnabled = false;
+}
+
+// ============================================================
 // 🟢 アバター・通常アイテム描画ヘルパー
 // ============================================================
 function drawAvatarOrStandardDrop(ctx, item, img, isImageSafe, isAvatarItem, drawSize, halfSize, pulse, offset, frame, rawConfig, config) {
@@ -14328,247 +14512,6 @@ function drawAvatarOrStandardDrop(ctx, item, img, isImageSafe, isAvatarItem, dra
 }
 
 // ============================================================
-// 🖼️ 写真ドロップ用：オフスクリーン焼き込み（1回だけ生成して使い回す）
-// ============================================================
-function bakePhotoDropCircle(photoImg, circleSize) {
-    const pad = 6;
-    const size = Math.ceil(circleSize + pad * 2);
-    const radius = circleSize / 2;
-    const cx = size / 2;
-    const cy = size / 2;
-
-    const canvas = document.createElement('canvas');
-    canvas.width = size;
-    canvas.height = size;
-    const octx = canvas.getContext('2d');
-
-    const isReady = Boolean(
-        photoImg &&
-        !photoImg._photoError &&
-        photoImg.complete &&
-        typeof photoImg.naturalWidth === 'number' &&
-        photoImg.naturalWidth > 0 &&
-        typeof photoImg.naturalHeight === 'number' &&
-        photoImg.naturalHeight > 0
-    );
-
-    // 1. 円形クリップ＆写真描画（読み込み完了時に1回だけ縮小）
-    octx.save();
-    octx.beginPath();
-    octx.arc(cx, cy, radius, 0, Math.PI * 2);
-    octx.fillStyle = "rgba(15, 23, 42, 0.85)";
-    octx.fill();
-    octx.clip();
-
-    if (isReady) {
-        const natW = photoImg.naturalWidth;
-        const natH = photoImg.naturalHeight;
-        const coverScale = Math.max(circleSize / natW, circleSize / natH);
-        const imgDrawW = natW * coverScale;
-        const imgDrawH = natH * coverScale;
-        octx.imageSmoothingEnabled = true;
-        octx.imageSmoothingQuality = 'medium';
-        octx.drawImage(photoImg, cx - imgDrawW / 2, cy - imgDrawH / 2, imgDrawW, imgDrawH);
-    } else {
-        octx.font = `${Math.max(12, Math.round(circleSize * 0.42))}px sans-serif`;
-        octx.textAlign = 'center';
-        octx.textBaseline = 'middle';
-        octx.fillStyle = '#ffffff';
-        octx.fillText('📷', cx, cy + 0.5);
-    }
-
-    // 光沢（1回だけ生成）
-    const glossGrad = octx.createLinearGradient(0, cy - radius, 0, cy + radius * 0.55);
-    glossGrad.addColorStop(0, "rgba(255, 255, 255, 0.28)");
-    glossGrad.addColorStop(0.45, "rgba(255, 255, 255, 0.05)");
-    glossGrad.addColorStop(1, "rgba(255, 255, 255, 0)");
-    octx.fillStyle = glossGrad;
-    octx.fillRect(cx - radius, cy - radius, circleSize, circleSize);
-    octx.restore();
-
-    // 2. リング枠＆キラキラ（shadowBlurなし・1回だけ描画）
-    const ringGrad = octx.createLinearGradient(cx - radius, cy - radius, cx + radius, cy + radius);
-    ringGrad.addColorStop(0, "#e0f2fe");
-    ringGrad.addColorStop(0.5, "#38bdf8");
-    ringGrad.addColorStop(1, "#bae6fd");
-
-    octx.save();
-    octx.beginPath();
-    octx.arc(cx, cy, radius, 0, Math.PI * 2);
-    octx.strokeStyle = ringGrad;
-    octx.lineWidth = 2.2;
-    octx.stroke();
-
-    octx.beginPath();
-    octx.arc(cx, cy, Math.max(1, radius - 2.2), 0, Math.PI * 2);
-    octx.strokeStyle = "rgba(255, 255, 255, 0.35)";
-    octx.lineWidth = 0.8;
-    octx.stroke();
-
-    const sx = cx - radius * 0.62;
-    const sy = cy - radius * 0.62;
-    const sr = 3.2;
-    octx.fillStyle = "rgba(255, 255, 255, 0.85)";
-    octx.beginPath();
-    octx.moveTo(sx, sy - sr);
-    octx.quadraticCurveTo(sx, sy, sx + sr, sy);
-    octx.quadraticCurveTo(sx, sy, sx, sy + sr);
-    octx.quadraticCurveTo(sx, sy, sx - sr, sy);
-    octx.quadraticCurveTo(sx, sy, sx, sy - sr);
-    octx.fill();
-    octx.restore();
-
-    return { canvas, bakedWithPhoto: isReady };
-}
-
-function getOrPreparePhotoDropCanvas(item, circleSize) {
-    if (!window.photoDropImageCache) window.photoDropImageCache = {};
-    if (!window.photoDropBakedCache) window.photoDropBakedCache = {};
-
-    const photoIdKey = item.image_id || item.photo_id || null;
-
-    if (!item.photo_src && !item.photoSrc && !item._photoPoolTried && Array.isArray(window.clientPhotoPool) && window.clientPhotoPool.length > 0) {
-        item._photoPoolTried = true;
-        for (let pIdx = 0; pIdx < window.clientPhotoPool.length; pIdx++) {
-            const p = window.clientPhotoPool[pIdx];
-            if (p && p.photo_src) {
-                item.photo_src = p.photo_src;
-                if (!item.image_id && p.image_id) item.image_id = p.image_id;
-                if (!item.name && p.photo_name) item.name = p.photo_name;
-                break;
-            }
-        }
-    }
-
-    const rawSrc = item.photo_src || item.photoSrc || '';
-    const resolvedSrc = rawSrc
-        ? (typeof normalizePhotoSrc === 'function' ? normalizePhotoSrc(rawSrc) : String(rawSrc))
-        : '';
-
-    const cacheKey = photoIdKey ? `id:${photoIdKey}` : (resolvedSrc ? `src:${resolvedSrc}` : null);
-    const bakeKey = `${cacheKey || 'none'}__${circleSize}`;
-
-    let photoImg = cacheKey ? window.photoDropImageCache[cacheKey] : null;
-
-    // 画像読み込みは1回だけ
-    if (cacheKey && resolvedSrc && !photoImg) {
-        const pImg = new Image();
-        if (!resolvedSrc.startsWith('data:') && resolvedSrc.startsWith('http')) {
-            try {
-                const urlObj = new URL(resolvedSrc);
-                if (urlObj.origin === window.location.origin) {
-                    pImg.crossOrigin = 'anonymous';
-                }
-            } catch (_) {}
-        }
-        pImg._photoError = false;
-        pImg.onload = () => {
-            pImg._photoError = false;
-            pImg._photoReady = true;
-            window.photoDropBakedCache[bakeKey] = bakePhotoDropCircle(pImg, circleSize);
-        };
-        pImg.onerror = () => {
-            pImg._photoError = true;
-        };
-        pImg.src = resolvedSrc;
-        window.photoDropImageCache[cacheKey] = pImg;
-        photoImg = pImg;
-    }
-
-    // 焼き込みも1回だけ（未作成、または画像未読込時の仮焼きから読込完了時への1回更新のみ）
-    let entry = window.photoDropBakedCache[bakeKey];
-    const readyNow = Boolean(
-        photoImg &&
-        !photoImg._photoError &&
-        photoImg.complete &&
-        photoImg.naturalWidth > 0 &&
-        photoImg.naturalHeight > 0
-    );
-
-    if (!entry || (!entry.bakedWithPhoto && readyNow)) {
-        entry = bakePhotoDropCircle(readyNow ? photoImg : null, circleSize);
-        window.photoDropBakedCache[bakeKey] = entry;
-    }
-
-    return entry ? entry.canvas : null;
-}
-
-// ============================================================
-// 📷 写真ドロップ描画ヘルパー（1回読み込み・1回焼き込み版）
-// ============================================================
-function drawPhotoDropItem(ctx, item, drawSize, pulse, offset, frame) {
-    const circleSize = drawSize;
-    const radius = circleSize / 2;
-
-    const bakedCanvas = getOrPreparePhotoDropCanvas(item, circleSize);
-
-    // 🌟 4x4 スプライトシート（Select_FX_5_Sheet_Blue.png）
-    const blueSheetSrc = '//imglive.net/item_assets/Select_FX_5_Sheet_Blue.png';
-    if (!window.itemImageCache) window.itemImageCache = {};
-    if (!window.itemImageCache[blueSheetSrc]) {
-        const sheetImg = new Image();
-        sheetImg.crossOrigin = "anonymous";
-        sheetImg.src = blueSheetSrc;
-        window.itemImageCache[blueSheetSrc] = sheetImg;
-    }
-    const blueSheetImg = window.itemImageCache[blueSheetSrc];
-
-    if (
-        blueSheetImg &&
-        blueSheetImg.complete &&
-        typeof blueSheetImg.naturalWidth === 'number' &&
-        blueSheetImg.naturalWidth > 0 &&
-        typeof blueSheetImg.naturalHeight === 'number' &&
-        blueSheetImg.naturalHeight > 0
-    ) {
-        const cols = 4;
-        const rows = 4;
-        const totalFrames = cols * rows;
-        item._photoEffectTick = (item._photoEffectTick || 0) + 1;
-
-        const phaseOffset = Math.abs(Math.floor(Number(offset) || 0));
-        const animFrame = (Math.floor(item._photoEffectTick / 2) + phaseOffset) % totalFrames;
-
-        const col = animFrame % cols;
-        const row = Math.floor(animFrame / cols);
-        const cellW = blueSheetImg.naturalWidth / cols;
-        const cellH = blueSheetImg.naturalHeight / rows;
-        const effectSize = circleSize * 2.1;
-
-        ctx.save();
-        ctx.rotate(-(item.angle || 0));
-        ctx.globalCompositeOperation = 'lighter';
-        ctx.globalAlpha = 0.78;
-        ctx.drawImage(
-            blueSheetImg,
-            col * cellW,
-            row * cellH,
-            cellW,
-            cellH,
-            -effectSize / 2,
-            -effectSize / 2,
-            effectSize,
-            effectSize
-        );
-        ctx.restore();
-    }
-
-    // 軽い外周リング（毎フレームのグラデーション生成・shadowBlurなし）
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(0, 0, radius + 4 + pulse * 2, 0, Math.PI * 2);
-    ctx.strokeStyle = `rgba(125, 211, 252, ${0.22 + pulse * 0.14})`;
-    ctx.lineWidth = 4;
-    ctx.stroke();
-    ctx.restore();
-
-    // 焼き込み済みアイコンを描画
-    if (bakedCanvas) {
-        ctx.drawImage(bakedCanvas, -bakedCanvas.width / 2, -bakedCanvas.height / 2);
-    }
-}
-
-// ============================================================
 // :::DRAW_ITEMS::: 💎 フィールド上のドロップアイテム描画 (丸枠＆アイテム感マシマシ版)
 // ============================================================
 function drawItems(items, frame) {
@@ -14676,7 +14619,55 @@ function drawItems(items, frame) {
                 img = window.itemImageCache[resolvedSrc];
             }
         } else if (isPhotoDrop) {
-            // 写真ドロップの画像読み込み・焼き込みは drawPhotoDropItem 側で1回だけ行う
+            let rawPhotoSrc = item.photo_src || item.photoSrc || '';
+
+            // photo_src が空の場合、clientPhotoPool から1回だけ補完を試みる（描画ループの負荷・連発を防止）
+            if (!rawPhotoSrc && !item._photoPoolTried && Array.isArray(window.clientPhotoPool) && window.clientPhotoPool.length > 0) {
+                item._photoPoolTried = true;
+                for (let pIdx = 0; pIdx < window.clientPhotoPool.length; pIdx++) {
+                    const p = window.clientPhotoPool[pIdx];
+                    if (p && p.photo_src) {
+                        rawPhotoSrc = p.photo_src;
+                        item.photo_src = p.photo_src;
+                        if (!item.name && p.photo_name) item.name = p.photo_name;
+                        if (!item.photo_id && p.photo_id) item.photo_id = p.photo_id;
+                        break;
+                    }
+                }
+            }
+
+            const normalizedPhotoSrc = rawPhotoSrc
+                ? (typeof normalizePhotoSrc === 'function' ? normalizePhotoSrc(rawPhotoSrc) : String(rawPhotoSrc))
+                : '';
+
+            if (normalizedPhotoSrc) {
+                if (!window.itemImageCache[normalizedPhotoSrc]) {
+                    const newPhotoImg = new Image();
+                    if (!normalizedPhotoSrc.startsWith('data:') && normalizedPhotoSrc.startsWith('http')) {
+                        try {
+                            const urlObj = new URL(normalizedPhotoSrc);
+                            if (urlObj.origin === window.location.origin) {
+                                newPhotoImg.crossOrigin = 'anonymous';
+                            }
+                        } catch (_) {}
+                    }
+                    newPhotoImg._photoLoadStatus = 'loading';
+                    newPhotoImg.onload = () => {
+                        newPhotoImg._photoLoadStatus = 'loaded';
+                        newPhotoImg._photoReady = true;
+                    };
+                    newPhotoImg.onerror = () => {
+                        newPhotoImg._photoLoadStatus = 'error';
+                        newPhotoImg._photoError = true;
+                    };
+                    newPhotoImg.src = normalizedPhotoSrc;
+                    window.itemImageCache[normalizedPhotoSrc] = newPhotoImg;
+                }
+                img = window.itemImageCache[normalizedPhotoSrc];
+                if (!window.photoDropImageCache[normalizedPhotoSrc]) {
+                    window.photoDropImageCache[normalizedPhotoSrc] = img;
+                }
+            }
         }
 
         if (!img && typeof sprites !== 'undefined' && sprites.items && config.name && sprites.items[config.name]) {
