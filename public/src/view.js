@@ -3714,31 +3714,21 @@ function updateProfileEquipment(p) {
     const container = document.getElementById("profile-equip-slots");
     if (!container) return;
 
+    // 最新の hero 状態があれば優先して参照（プロフィール再オープン時の古いスナップショット巻き戻し防止）
     const latestHero = (typeof hero !== 'undefined' && hero && typeof hero === 'object')
         ? hero
         : ((typeof window !== 'undefined' && window.hero && typeof window.hero === 'object') ? window.hero : null);
 
-    // 表示対象 p が自分自身かどうかを判定
-    const isSelf = Boolean(
-        p && latestHero && (
-            p === latestHero ||
-            (p.id !== undefined && latestHero.id !== undefined && String(p.id) === String(latestHero.id)) ||
-            (p.dbId !== undefined && latestHero.dbId !== undefined && String(p.dbId) === String(latestHero.dbId)) ||
-            (p.userId !== undefined && latestHero.userId !== undefined && String(p.userId) === String(latestHero.userId))
-        )
-    );
-
-    // 自分自身のときだけ最新の hero 状態を優先し、他プレイヤーは p 自身のデータのみを使う
-    const targetPlayer = isSelf
-        ? Object.assign({}, p, latestHero, {
+    const targetPlayer = latestHero
+        ? Object.assign({}, p || {}, latestHero, {
             inventory: Array.isArray(latestHero.inventory)
                 ? latestHero.inventory
-                : (Array.isArray(p.inventory) ? p.inventory : []),
+                : (p && Array.isArray(p.inventory) ? p.inventory : []),
             equipment: (latestHero.equipment && typeof latestHero.equipment === 'object')
                 ? latestHero.equipment
-                : p.equipment
+                : (p && p.equipment)
         })
-        : (p || {});
+        : p;
 
     // 一旦中身をクリア
     container.innerHTML = "";

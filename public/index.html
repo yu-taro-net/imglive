@@ -458,7 +458,7 @@
 
       <!-- 新規作成まとめ -->
       <div class="util-menu-group">
-        <button type="button" class="util-menu-trigger" onclick="toggleUtilMenu('createMenu')">
+        <button type="button" class="util-menu-trigger" onclick="toggleUtilMenu('createMenu')" style="height: 32px; font-size: 11px; padding: 0 10px;">
           ➕ 新規作成 ▾
         </button>
         <div id="createMenu" class="util-menu-dropdown">
@@ -471,7 +471,7 @@
 
       <!-- 一覧まとめ -->
       <div class="util-menu-group">
-        <button type="button" class="util-menu-trigger" onclick="toggleUtilMenu('listMenu')">
+        <button type="button" class="util-menu-trigger" onclick="toggleUtilMenu('listMenu')" style="height: 32px; font-size: 11px; padding: 0 10px;">
           📋 一覧 ▾
         </button>
         <div id="listMenu" class="util-menu-dropdown">
@@ -486,14 +486,13 @@
         </div>
       </div>
 
-      <button type="button" id="editPageWindowBtn" onclick="handleOpenPageEdit()">✏️ ページ編集</button>
+      <button type="button" id="editPageWindowBtn" onclick="handleOpenPageEdit()" style="height: 32px; font-size: 11px; padding: 0 10px;">✏️ ページ編集</button>
     </div>
 
-    <!-- 【2段目】グループ・ユーザ・プロフ編集・露店・ログアウト -->
+    <!-- 【2段目】グループ・ユーザ・露店・ログアウト -->
     <div style="display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap;">
       <button type="button" id="groupWindowBtn" onclick="toggleGroupWindow()" style="height: 32px; font-size: 11px; padding: 0 10px;">👥 グループ</button>
       <button type="button" id="userWindowBtn" onclick="toggleUserWindow()" style="height: 32px; font-size: 11px; padding: 0 10px;">👤 ユーザ一覧</button>
-      <button type="button" id="editProfileWindowBtn" onclick="toggleWikiEditProfile()">🪪 プロフ編集</button>
       <button type="button" id="vendingOpenBtn" onclick="openVendingMenu()" style="height: 32px; font-size: 11px; padding: 0 10px;">⛺ 露店を開く</button>
       <!-- <button id="test-pickup-btn" style="display:none; height: 32px; font-size: 11px; padding: 0 10px;">【テスト】写真を1枚拾う</button> -->
       <button type="button" id="logoutBtn" onclick="logout()" style="height: 32px; font-size: 11px; padding: 0 10px;">ログアウト</button>

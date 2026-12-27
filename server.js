@@ -7565,7 +7565,6 @@ socket.on("list_images", async (payload, callback) => {
         file_size_bytes,
         storage_type,
         image_url,
-        image_data,
         is_public,
         status,
         author_id,
@@ -7722,37 +7721,16 @@ socket.on('useConsumableItem', async (data) => {
 
             const isAvatarItem = (catalogSource === 'avatar') || requestedItemName.startsWith('avatar_');
 
-            let effectResult = null;
-            if (requestedItemName === 'paper') {
-                socket.emit('open_new_page_form', {
-                    itemName: 'paper',
-                    slotIndex
-                });
-                effectResult = { ok: true, openedNewPageForm: true };
-            } else if (requestedItemName === 'paper2') {
-                socket.emit('open_new_column_form', {
-                    itemName: 'paper2',
-                    slotIndex
-                });
-                effectResult = { ok: true, openedNewColumnForm: true };
-            } else if (requestedItemName === 'paper3') {
-                socket.emit('open_new_series_form', {
-                    itemName: 'paper3',
-                    slotIndex
-                });
-                effectResult = { ok: true, openedNewSeriesForm: true };
-            } else if (typeof executeConsumableItemEffect === 'function') {
-                effectResult = await executeConsumableItemEffect({
-                    requestedItemName,
-                    player,
-                    socket,
-                    connection,
-                    item,
-                    slotIndex,
-                    catalogItem,
-                    isAvatarItem
-                });
-            }
+            const effectResult = await executeConsumableItemEffect({
+                requestedItemName,
+                player,
+                socket,
+                connection,
+                item,
+                slotIndex,
+                catalogItem,
+                isAvatarItem
+            });
 
             if (effectResult && effectResult.aborted) {
                 return;
@@ -9384,7 +9362,7 @@ const DROP_DATABASE = {
 };
 
 const DROP_CHANCE_TABLES = {
-  "Drop_Monster1": { "drop_rate": 100, "paper": 50, "paper2": 50, "paper3": 50, "sword_r5_07": 50, "ring_sakura": 50, "ring_emerald": 50, "shield": 80,　"sword": 80, "exp": 80, "scroll30_shield": 80, "scroll30_sword": 80, "avatar_x11_y15": 50, "proof_monster1": 80, "scroll60_shield": 50, "normal_gold": 70, "avatar": 10, "pouch": 10 }, // 50%でドロップ、そのうち20%で金塊
+  "Drop_Monster1": { "drop_rate": 100, "paper": 50, "sword_r5_07": 50, "ring_sakura": 50, "ring_emerald": 50, "shield": 80,　"sword": 80, "exp": 80, "scroll30_shield": 80, "scroll30_sword": 80, "avatar_x11_y15": 50, "proof_monster1": 80, "scroll60_shield": 50, "normal_gold": 70, "avatar": 10, "pouch": 10 }, // 50%でドロップ、そのうち20%で金塊
   "Drop_Monster2": { "drop_rate": 100, "normal_gold": 70, "shield": 100,　"sword": 100, "avatar_x11_y15": 80, "avatar_x07_y12": 80 },
   "Drop_Monster3": { "drop_rate": 100, "normal_gold": 50 },
   "Drop_Monster4": { "drop_rate": 100, "normal_gold": 80, "treasure": 80, "sweets": 80, "shield": 20 },
@@ -10154,50 +10132,6 @@ function hashCode(str) {
 // ============================================================
 // :::SPAWN_DROP::: 🎁 アイテムの抽選・性能鑑定・チャンネル配置
 // ============================================================
-async function fetchWikiImagesForDrop() {
-    const sql = `
-        SELECT
-            id,
-            image_id,
-            title,
-            file_name,
-            mime_type,
-            width,
-            height,
-            file_size_bytes,
-            storage_type,
-            image_url,
-            image_data,
-            is_public,
-            status,
-            author_id,
-            created_at,
-            updated_at
-        FROM wiki_images
-        WHERE is_public = 1
-          AND (
-            (image_url IS NOT NULL AND image_url != '')
-            OR (image_data IS NOT NULL AND image_data != '')
-          )
-        ORDER BY id DESC
-        LIMIT 200
-    `;
-
-    const [rows] = await pool.execute(sql);
-    const list = Array.isArray(rows) ? rows : [];
-
-    if (list.length > 0) {
-        if (typeof global !== 'undefined') {
-            global.cachedWikiImages = list;
-        }
-        if (typeof cachedWikiImages !== 'undefined') {
-            cachedWikiImages = list;
-        }
-    }
-
-    return list;
-}
-
 function spawnDropItems(enemy, chId) {
 
 	// 停止 2026-9-24
@@ -10375,42 +10309,36 @@ function spawnDropItems(enemy, chId) {
                 newItem.photo_id = null;
                 newItem.photo_src = '';
 
-                const pickWikiPhoto = (rows) => {
-                    if (!Array.isArray(rows)) return null;
-                    const valid = rows.filter(r => r && (r.image_url || r.image_data));
-                    if (valid.length === 0) return null;
-                    return valid[Math.floor(Math.random() * valid.length)];
-                };
+                const sourceList = (typeof global !== 'undefined' && Array.isArray(global.cachedMergedPhotos) && global.cachedMergedPhotos.length > 0)
+                    ? global.cachedMergedPhotos
+                    : ((typeof cachedMergedPhotos !== 'undefined' && Array.isArray(cachedMergedPhotos)) ? cachedMergedPhotos : []);
 
-                const sourceList = (typeof global !== 'undefined' && Array.isArray(global.cachedWikiImages) && global.cachedWikiImages.length > 0)
-                    ? global.cachedWikiImages
-                    : ((typeof cachedWikiImages !== 'undefined' && Array.isArray(cachedWikiImages)) ? cachedWikiImages : []);
+                const validPhotos = sourceList.filter(p => p && p.photo_src);
 
-                const validPhotos = sourceList.filter(r => r && (r.image_url || r.image_data));
-                const pickedPhoto = pickWikiPhoto(sourceList);
-
-                if (pickedPhoto) {
-                    newItem.photo_id = pickedPhoto.image_id || pickedPhoto.id || null;
-                    newItem.name = pickedPhoto.title || pickedPhoto.file_name || '拾った写真';
-                    newItem.photo_src = pickedPhoto.image_url || pickedPhoto.image_data || '';
-                } else if (typeof fetchWikiImagesForDrop === 'function') {
-                    fetchWikiImagesForDrop()
+                if (validPhotos.length > 0) {
+                    const pickedPhoto = validPhotos[Math.floor(Math.random() * validPhotos.length)];
+                    newItem.photo_id = pickedPhoto.photo_id || null;
+                    newItem.name = pickedPhoto.photo_name || '拾った写真';
+                    newItem.photo_src = pickedPhoto.photo_src;
+                } else if (typeof fetchMergedPhotos === 'function') {
+                    fetchMergedPhotos()
                         .then(list => {
-                            const chosen = pickWikiPhoto(list);
-                            if (!chosen) return;
+                            const fetchedValid = Array.isArray(list) ? list.filter(p => p && p.photo_src) : [];
+                            if (fetchedValid.length === 0) return;
+                            const pickedPhoto = fetchedValid[Math.floor(Math.random() * fetchedValid.length)];
                             const chList = droppedItems[chId];
                             const targetItem = Array.isArray(chList)
                                 ? chList.find(d => d && d.id === newItem.id && !d.isPickedUp)
                                 : null;
                             if (targetItem) {
-                                targetItem.photo_id = chosen.image_id || chosen.id || null;
-                                targetItem.name = chosen.title || chosen.file_name || '拾った写真';
-                                targetItem.photo_src = chosen.image_url || chosen.image_data || '';
+                                targetItem.photo_id = pickedPhoto.photo_id || null;
+                                targetItem.name = pickedPhoto.photo_name || '拾った写真';
+                                targetItem.photo_src = pickedPhoto.photo_src;
                                 if (typeof sendState === 'function') sendState();
                             }
                         })
                         .catch(err => {
-                            console.error('❌ [PHOTO_DROP_WIKI_FETCH_ERROR]:', err);
+                            console.error('❌ [PHOTO_DROP_FETCH_ERROR]:', err);
                         });
                 }
 
