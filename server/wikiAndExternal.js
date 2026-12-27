@@ -39,7 +39,14 @@ function formatWikiPhotoForClient(row, index = 0) {
     };
 }
 
-async function fetchWikiImagesForDrop(pool) {
+async function fetchWikiImagesForDrop(poolArg) {
+    const dbPool = poolArg || (typeof db !== 'undefined' ? db : null) || (typeof global !== 'undefined' ? global.pool : null);
+
+    if (!dbPool || typeof dbPool.execute !== 'function') {
+        console.error('❌ [PHOTO_DROP_WIKI_PREFETCH_ERROR]: pool が undefined です（spawnDropItems から pool を渡しているか確認してください）');
+        return [];
+    }
+
     const startAt = Date.now();
     const callerStack = new Error().stack
         ?.split('\n')
@@ -79,7 +86,7 @@ async function fetchWikiImagesForDrop(pool) {
         LIMIT 200
     `;
 
-    const [rows] = await pool.execute(sql);
+    const [rows] = await dbPool.execute(sql);
     const list = Array.isArray(rows) ? rows : [];
 
     let dataUrlCount = 0;

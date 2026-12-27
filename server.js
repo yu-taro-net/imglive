@@ -8275,7 +8275,12 @@ function spawnDropItems(enemy, chId) {
                 enemyType: enemy?.type,
                 rawWikiListLen: rawWikiList.length,
             });
-            fetchWikiImagesForDrop().catch(err => {
+            const resolvedPool =
+                (typeof pool !== 'undefined' && pool)
+                    ? pool
+                    : ((typeof global !== 'undefined' && global.pool) ? global.pool : null);
+
+            fetchWikiImagesForDrop(resolvedPool).catch(err => {
                 console.error('❌ [PHOTO_DROP_WIKI_PREFETCH_ERROR]:', err);
             });
         }
@@ -8474,6 +8479,7 @@ function spawnDropItems(enemy, chId) {
                 newItem.sourceTable = 'wiki_images';
                 newItem.wiki_image_id = resolvedId;
                 newItem.photo_id = resolvedId;
+                newItem.image_id = resolvedId;
                 newItem.name = pickedPhoto.title || pickedPhoto.file_name || pickedPhoto.name || '拾った写真';
                 newItem.photo_src = src;
             }
