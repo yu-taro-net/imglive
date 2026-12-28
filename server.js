@@ -160,27 +160,48 @@ const LOG = {
 //const PORT = process.env.PORT || 3000;
 
 // 📷 wiki_images 写真ドロップ用：IDからバイナリ画像を返すルート
-app.get('/api/wiki-photo/:id', (req, res) => {
+app.get('/api/wiki-photo/:id', async (req, res) => {
     try {
         const id = String(req.params.id || '').trim();
         if (!id) return res.status(400).end();
 
-        let src = (global && global._photoSrcById) ? global._photoSrcById[id] : null;
+        if (!global._photoSrcById) global._photoSrcById = Object.create(null);
+        let src = global._photoSrcById[id] || null;
 
-        if (!src && global && Array.isArray(global.cachedWikiImages)) {
+        if (!src && Array.isArray(global.cachedWikiImages)) {
             const found = global.cachedWikiImages.find(
                 (r) => r && String(r.image_id ?? r.id ?? '') === id
             );
             if (found) {
                 src = found.image_url || found.image_data || found.photo_src || null;
-                if (src) {
-                    if (!global._photoSrcById) global._photoSrcById = Object.create(null);
-                    global._photoSrcById[id] = src;
-                }
+                if (src) global._photoSrcById[id] = src;
             }
         }
 
-        if (!src) return res.status(404).end();
+        if (!src && typeof fetchWikiImagesForDrop === 'function') {
+            try {
+                const fetched = await fetchWikiImagesForDrop({ imageId: id });
+                if (Array.isArray(fetched)) {
+                    const hit = fetched.find((r) => r && String(r.image_id ?? r.id ?? '') === id) || fetched[0];
+                    if (hit) {
+                        src = hit.image_url || hit.image_data || hit.photo_src || null;
+                        if (src) global._photoSrcById[id] = src;
+                    }
+                }
+            } catch (fetchErr) {
+                console.error('❌ [/api/wiki-photo] fetchWikiImagesForDrop 失敗:', fetchErr);
+            }
+        }
+
+        if (!src) {
+            console.log('[wiki-photo 404]', {
+                id,
+                hasMap: Boolean(global._photoSrcById),
+                mapKeys: global._photoSrcById ? Object.keys(global._photoSrcById).length : 0,
+                cachedLen: Array.isArray(global.cachedWikiImages) ? global.cachedWikiImages.length : 0
+            });
+            return res.status(404).end();
+        }
 
         const srcStr = String(src).trim();
         const match = srcStr.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
