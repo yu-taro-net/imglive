@@ -164,9 +164,25 @@ app.get('/api/wiki-photo/:id', (req, res) => {
     const id = String(req.params.id || '').trim();
     if (!id) return res.status(400).end();
 
-    const src = (typeof global !== 'undefined' && global._photoSrcById)
+    let src = (typeof global !== 'undefined' && global._photoSrcById)
         ? global._photoSrcById[id]
         : null;
+
+    if (!src) {
+        const list = (typeof global !== 'undefined' && Array.isArray(global.cachedWikiImages))
+            ? global.cachedWikiImages
+            : ((typeof cachedWikiImages !== 'undefined' && Array.isArray(cachedWikiImages)) ? cachedWikiImages : []);
+        const found = list.find(r => r && String(r.image_id ?? r.id ?? '') === id);
+        if (found) {
+            src = (typeof resolveWikiPhotoSrc === 'function')
+                ? resolveWikiPhotoSrc(found)
+                : (found.image_url || found.image_data || found.photo_src || null);
+            if (src && typeof global !== 'undefined') {
+                if (!global._photoSrcById) global._photoSrcById = Object.create(null);
+                global._photoSrcById[id] = src;
+            }
+        }
+    }
 
     if (!src) return res.status(404).end();
 
