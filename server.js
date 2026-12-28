@@ -8465,23 +8465,16 @@ function spawnDropItems(enemy, chId) {
                     global._photoSrcById[String(resolvedId)] = src;
                 }
 
-                const srcStr = String(src);
-                const isDataUrl = srcStr.startsWith('data:');
-
-                console.log('[SPAWN_PHOTO_DROP_ITEM]', {
-                    id: resolvedId,
-                    isDataUrl,
-                    srcLength: srcStr.length,
-                });
-
+                // 地面のドロップはカメラマーク（📷）専用として軽量化（重い photo_src は持たせない）
                 newItem.isPhoto = true;
                 newItem.category = 'photo';
+                newItem.iconType = 'camera';
                 newItem.sourceTable = 'wiki_images';
                 newItem.wiki_image_id = resolvedId;
                 newItem.photo_id = resolvedId;
                 newItem.image_id = resolvedId;
-                newItem.name = pickedPhoto.title || pickedPhoto.file_name || pickedPhoto.name || '拾った写真';
-                newItem.photo_src = src;
+                newItem.name = '📷';
+                newItem.photoTitle = pickedPhoto.title || pickedPhoto.file_name || pickedPhoto.name || '拾った写真';
             }
 
             droppedItems[chId].push(newItem);
