@@ -159,6 +159,39 @@ const LOG = {
 // ポート番号の設定（環境変数 PORT があればそれを使い、なければ 3000番を使用）
 //const PORT = process.env.PORT || 3000;
 
+// 📷 wiki_images 写真ドロップ用：IDからバイナリ画像を返すルート
+app.get('/api/wiki-photo/:id', (req, res) => {
+    const id = String(req.params.id || '').trim();
+    if (!id) return res.status(400).end();
+
+    const src = (typeof global !== 'undefined' && global._photoSrcById)
+        ? global._photoSrcById[id]
+        : null;
+
+    if (!src) return res.status(404).end();
+
+    const srcStr = String(src).trim();
+    const match = srcStr.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+    const base64Body = match
+        ? match[2]
+        : ((/^[A-Za-z0-9+/=\s]+$/.test(srcStr) && srcStr.length > 100) ? srcStr.replace(/\s+/g, '') : null);
+    const mimeType = match ? match[1] : 'image/png';
+
+    if (base64Body) {
+        try {
+            const buffer = Buffer.from(base64Body, 'base64');
+            res.set('Content-Type', mimeType);
+            res.set('Cache-Control', 'public, max-age=86400');
+            return res.send(buffer);
+        } catch (err) {
+            console.error('❌ [/api/wiki-photo] Base64変換エラー:', err);
+            return res.status(500).end();
+        }
+    }
+
+    return res.redirect(srcStr);
+});
+
 // 「public」フォルダ内のファイルを自動で公開する設定
 // これにより、index.html や view.js がブラウザから読み込めるようになります
 app.use(express.static(path.join(__dirname, 'public')));
