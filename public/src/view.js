@@ -14624,6 +14624,51 @@ function getOrCreateBakedPhotoDrop(item, circleSize, photoImg) {
     return entry;
 }
 
+function requestWikiPhotoCatalogOnce() {
+    if (window._wikiPhotoCatalogRequested) return;
+    if (typeof socket === 'undefined' || !socket || typeof socket.emit !== 'function') return;
+
+    window._wikiPhotoCatalogRequested = true;
+    if (!window.photoSrcMapById) window.photoSrcMapById = Object.create(null);
+
+    const handlePhotoData = (payload) => {
+        const list = Array.isArray(payload?.photos) ? payload.photos : [];
+        for (const p of list) {
+            if (!p || typeof p !== 'object') continue;
+            const src = (typeof p.photo_src === 'string' && p.photo_src.trim())
+                ? p.photo_src.trim()
+                : ((typeof p.image_url === 'string' && p.image_url.trim())
+                    ? p.image_url.trim()
+                    : ((typeof p.image_data === 'string' && p.image_data.trim()) ? p.image_data.trim() : ''));
+            if (!src) continue;
+
+            const keys = [p.image_id, p.photo_id, p.id].filter(v => v !== null && v !== undefined && v !== '');
+            for (const k of keys) {
+                window.photoSrcMapById[String(k)] = src;
+            }
+        }
+    };
+
+    if (typeof socket.once === 'function') {
+        socket.once('receive_photo_data', handlePhotoData);
+    } else if (typeof socket.on === 'function') {
+        socket.on('receive_photo_data', handlePhotoData);
+    }
+
+    socket.emit('request_photo_data');
+}
+
+function resolveDropPhotoSrc(item, idKey) {
+    const direct = item?.photo_src || item?.image_url || item?.image_data || item?.photo_url || '';
+    if (typeof direct === 'string' && direct.trim()) {
+        return direct.trim();
+    }
+    if (window.photoSrcMapById && window.photoSrcMapById[idKey]) {
+        return window.photoSrcMapById[idKey];
+    }
+    return '';
+}
+
 function drawPhotoDropItem(ctx, item, drawSize, pulse, offset, frame) {
     const circleSize = drawSize;
     const imageId = item.image_id ?? item.wiki_image_id ?? item.photo_id ?? null;
@@ -14633,18 +14678,22 @@ function drawPhotoDropItem(ctx, item, drawSize, pulse, offset, frame) {
         const idKey = String(imageId);
         if (!window.photoDropImageCache) window.photoDropImageCache = Object.create(null);
 
-        if (!window.photoDropImageCache[idKey]) {
+        requestWikiPhotoCatalogOnce();
+        const src = resolveDropPhotoSrc(item, idKey);
+
+        if (!window.photoDropImageCache[idKey] && src) {
             const pImg = new Image();
+            pImg.crossOrigin = 'anonymous';
             pImg.onload = () => {
                 pImg._photoReady = true;
             };
             pImg.onerror = () => {
                 pImg._photoError = true;
             };
-            pImg.src = `/api/wiki-photo/${encodeURIComponent(idKey)}`;
+            pImg.src = src;
             window.photoDropImageCache[idKey] = pImg;
         }
-        photoImg = window.photoDropImageCache[idKey];
+        photoImg = window.photoDropImageCache[idKey] || null;
     }
 
     const baked = getOrCreateBakedPhotoDrop(item, circleSize, photoImg);

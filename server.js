@@ -160,6 +160,7 @@ const LOG = {
 //const PORT = process.env.PORT || 3000;
 
 // 📷 wiki_images 写真ドロップ用：IDからバイナリ画像を返すルート
+/*
 app.get('/api/wiki-photo/:id', async (req, res) => {
     try {
         const id = String(req.params.id || '').trim();
@@ -223,6 +224,7 @@ app.get('/api/wiki-photo/:id', async (req, res) => {
         return res.status(500).end();
     }
 });
+*/
 
 // 「public」フォルダ内のファイルを自動で公開する設定
 // これにより、index.html や view.js がブラウザから読み込めるようになります
