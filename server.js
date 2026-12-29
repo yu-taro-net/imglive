@@ -9922,51 +9922,8 @@ function selectPickupTarget(player, socket, candidates, now) {
 }
 
 function handlePhotoPickup(removedItem, player, socket, chId) {
-    if (!removedItem) return;
-
-    const resolvedPhotoId =
-        removedItem.photo_id ??
-        removedItem.wiki_image_id ??
-        removedItem.image_id ??
-        null;
-    const idKey = resolvedPhotoId != null && resolvedPhotoId !== '' ? String(resolvedPhotoId) : '';
-
-    let resolvedPhotoSrc = removedItem.photo_src || removedItem.photoSrc || '';
-    let photoName = removedItem.photoTitle || removedItem.name || '拾った写真';
-
-    // 1. サーバー側の ID マップ（global._photoSrcById）から元の写真ソースを復元
-    if (!resolvedPhotoSrc && idKey && typeof global !== 'undefined' && global._photoSrcById && global._photoSrcById[idKey]) {
-        resolvedPhotoSrc = global._photoSrcById[idKey];
-    }
-
-    // 2. キャッシュ配列（global.cachedWikiImages / cachedWikiImages）から ID 一致で復元
-    if (!resolvedPhotoSrc && idKey) {
-        const rawWikiList = (typeof global !== 'undefined' && Array.isArray(global.cachedWikiImages) && global.cachedWikiImages.length > 0)
-            ? global.cachedWikiImages
-            : ((typeof cachedWikiImages !== 'undefined' && Array.isArray(cachedWikiImages)) ? cachedWikiImages : []);
-
-        const matchedPhoto = rawWikiList.find(p => {
-            if (!p || typeof p !== 'object') return false;
-            const pId = p.image_id ?? p.wiki_image_id ?? p.photo_id ?? p.id ?? null;
-            return pId != null && String(pId) === idKey;
-        });
-
-        if (matchedPhoto) {
-            const candidateSrc = (typeof resolveWikiPhotoSrc === 'function')
-                ? resolveWikiPhotoSrc(matchedPhoto)
-                : (matchedPhoto.photo_src || matchedPhoto.image_url || matchedPhoto.image_data || '');
-            if (candidateSrc) {
-                resolvedPhotoSrc = candidateSrc;
-                if (typeof global !== 'undefined' && global._photoSrcById) {
-                    global._photoSrcById[idKey] = candidateSrc;
-                }
-            }
-            if (!removedItem.photoTitle && (matchedPhoto.title || matchedPhoto.file_name || matchedPhoto.name)) {
-                photoName = matchedPhoto.title || matchedPhoto.file_name || matchedPhoto.name;
-            }
-        }
-    }
-
+    const resolvedPhotoSrc = removedItem.photo_src || removedItem.photoSrc || '';
+    const photoName = removedItem.name || '拾った写真';
     const pickedCount = Math.max(1, Number(removedItem.count || removedItem.quantity || removedItem.amount || 1));
 
     if (typeof lastPickedItems !== 'undefined') {
@@ -9975,9 +9932,7 @@ function handlePhotoPickup(removedItem, player, socket, chId) {
             type: removedItem.type,
             isPhoto: true,
             category: 'photo',
-            photo_id: resolvedPhotoId,
-            wiki_image_id: removedItem.wiki_image_id ?? resolvedPhotoId,
-            image_id: removedItem.image_id ?? resolvedPhotoId,
+            photo_id: removedItem.photo_id || null,
             photo_src: resolvedPhotoSrc,
             photoSrc: resolvedPhotoSrc,
             name: photoName,
@@ -9992,9 +9947,7 @@ function handlePhotoPickup(removedItem, player, socket, chId) {
 
     socket.emit('play_item_sound');
     socket.emit('pickup_photo', {
-        photo_id: resolvedPhotoId,
-        wiki_image_id: removedItem.wiki_image_id ?? resolvedPhotoId,
-        image_id: removedItem.image_id ?? resolvedPhotoId,
+        photo_id: removedItem.photo_id || null,
         photo_name: photoName,
         photo_src: resolvedPhotoSrc
     });
