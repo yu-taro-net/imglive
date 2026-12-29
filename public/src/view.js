@@ -287,8 +287,8 @@ socket.on('init_item_images', (data) => {
         
         itemImages[key] = img;
         
-        img.onload = () => console.log(`🖼️ アイテム画像読み込み成功: ${key} -> ${img.src}`);
-        img.onerror = () => console.error(`❌ アイテム画像読み込み失敗: ${img.src}`);
+        //img.onload = () => console.log(`🖼️ アイテム画像読み込み成功: ${key} -> ${img.src}`);
+        //img.onerror = () => console.error(`❌ アイテム画像読み込み失敗: ${img.src}`);
     }
 });
 
@@ -393,6 +393,7 @@ socket.on('init_item_config', (data) => {
     ITEM_CONFIG = data;
 	
 	// 🔍 ここを追加：ちゃんとアイテムごとの画像がブラウザ側で準備されるかチェック
+	/*
     console.log("🔍 受信した ITEM_CONFIG の中身:", ITEM_CONFIG);
     if (typeof sprites !== 'undefined' && sprites.items) {
         Object.keys(ITEM_CONFIG).forEach(key => {
@@ -405,7 +406,8 @@ socket.on('init_item_config', (data) => {
             }
         });
     }
-
+	*/
+	
     // 🌟 画像の読み込みも忘れずに実行！
     if (typeof loadItemImages === 'function') {
         loadItemImages();
@@ -2712,27 +2714,20 @@ function handleServerEvents(data) {
             }
         }
 
-        // 📷 写真ドロップ情報の引き継ぎ（ドロップ中の写真と一致させるためそのまま引き継ぐ）
-        const resolvedPhotoId = picked.photo_id ?? picked.wiki_image_id ?? picked.image_id ?? null;
-        const idKey = resolvedPhotoId != null ? String(resolvedPhotoId) : '';
-        const mapSrc = (idKey && window.photoSrcMapById && window.photoSrcMapById[idKey])
-            ? window.photoSrcMapById[idKey]
-            : '';
-
+        // 📷 写真ドロップ情報の引き継ぎ
         const isPhoto = Boolean(
             picked.isPhoto ||
             picked.type === 'photo_drop' ||
             picked.category === 'photo' ||
             picked.photo_src ||
-            picked.photoSrc ||
-            mapSrc
+            picked.photoSrc
         );
-
         const resolvedPhotoSrc = isPhoto
             ? (
                 picked.photo_src ||
                 picked.photoSrc ||
-                mapSrc ||
+                window._lastPickedPhotoSrc ||
+                (window._lastCollectedPhoto && window._lastCollectedPhoto.src) ||
                 ''
             )
             : '';
@@ -2757,9 +2752,6 @@ function handleServerEvents(data) {
             // 🌟 写真ドロップの識別情報・画像ソースを引き継ぐ
             isPhoto: isPhoto,
             category: picked.category || (isPhoto ? 'photo' : undefined),
-            photo_id: picked.photo_id ?? resolvedPhotoId,
-            wiki_image_id: picked.wiki_image_id ?? resolvedPhotoId,
-            image_id: picked.image_id ?? resolvedPhotoId,
             photo_src: resolvedPhotoSrc
         };
 
@@ -12421,13 +12413,6 @@ function drawPickupEffects(hero, others) {
             const targetPhotoId = eff.photo_id ?? eff.wiki_image_id ?? eff.image_id ?? null;
 
             if (!rawPhotoSrc && targetPhotoId != null) {
-                const idKey = String(targetPhotoId);
-                if (window.photoSrcMapById && window.photoSrcMapById[idKey]) {
-                    rawPhotoSrc = window.photoSrcMapById[idKey];
-                }
-            }
-
-            if (!rawPhotoSrc && targetPhotoId != null) {
                 const poolList = Array.isArray(window.clientPhotoPool) && window.clientPhotoPool.length > 0
                     ? window.clientPhotoPool
                     : ((typeof currentPhotoItems !== 'undefined' && Array.isArray(currentPhotoItems)) ? currentPhotoItems : []);
@@ -14676,19 +14661,21 @@ function requestWikiPhotoCatalogOnce() {
 }
 
 function resolveDropPhotoSrc(item, idKey) {
+    if (idKey && window.photoSrcMapById && typeof window.photoSrcMapById[idKey] === 'string') {
+        const mapped = window.photoSrcMapById[idKey].trim();
+        if (mapped) {
+            return mapped;
+        }
+    }
     const direct = item?.photo_src || item?.image_url || item?.image_data || item?.photo_url || '';
     if (typeof direct === 'string' && direct.trim()) {
         return direct.trim();
-    }
-    if (window.photoSrcMapById && window.photoSrcMapById[idKey]) {
-        return window.photoSrcMapById[idKey];
     }
     return '';
 }
 
 function drawPhotoDropItem(ctx, item, drawSize, pulse, offset, frame) {
     const circleSize = drawSize;
-    const radius = circleSize / 2;
     const imageId = item.image_id ?? item.wiki_image_id ?? item.photo_id ?? null;
     let photoImg = null;
 
@@ -14699,9 +14686,11 @@ function drawPhotoDropItem(ctx, item, drawSize, pulse, offset, frame) {
         requestWikiPhotoCatalogOnce();
         const src = resolveDropPhotoSrc(item, idKey);
 
-        if (!window.photoDropImageCache[idKey] && src) {
+        const existingImg = window.photoDropImageCache[idKey];
+        if (src && (!existingImg || existingImg._boundSrc !== src)) {
             const pImg = new Image();
             pImg.crossOrigin = 'anonymous';
+            pImg._boundSrc = src;
             pImg.onload = () => {
                 pImg._photoReady = true;
             };
@@ -14715,86 +14704,12 @@ function drawPhotoDropItem(ctx, item, drawSize, pulse, offset, frame) {
     }
 
     const baked = getOrCreateBakedPhotoDrop(item, circleSize, photoImg);
-    const pulseNum = Number(pulse) || 0;
-    const scale = 1 + pulseNum * 0.04;
+    const scale = 1 + (Number(pulse) || 0) * 0.04;
     const drawW = baked.canvas.width * scale;
     const drawH = baked.canvas.height * scale;
 
     ctx.save();
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
-
-    // 1. 焼き込み済みドロップ本体を描画
     ctx.drawImage(baked.canvas, -drawW / 2, -drawH / 2, drawW, drawH);
-
-    // 2. 4x4 スプライトシート（Select_FX_5_Sheet_Blue.png）枠拡大版を重ねてアニメーション
-    const blueSheetSrc = '//imglive.net/item_assets/Select_FX_5_Sheet_Blue.png';
-    if (!window.itemImageCache) window.itemImageCache = {};
-    if (!window.itemImageCache[blueSheetSrc]) {
-        const sheetImg = new Image();
-        sheetImg.crossOrigin = 'anonymous';
-        sheetImg.src = blueSheetSrc;
-        window.itemImageCache[blueSheetSrc] = sheetImg;
-    }
-    const blueSheetImg = window.itemImageCache[blueSheetSrc];
-
-    if (
-        blueSheetImg &&
-        blueSheetImg.complete &&
-        typeof blueSheetImg.naturalWidth === 'number' &&
-        blueSheetImg.naturalWidth > 0 &&
-        typeof blueSheetImg.naturalHeight === 'number' &&
-        blueSheetImg.naturalHeight > 0
-    ) {
-        const cols = 4;
-        const rows = 4;
-        const totalFrames = cols * rows;
-        item._photoEffectTick = (item._photoEffectTick || 0) + 1;
-
-        const phaseOffset = Math.abs(Math.floor(Number(offset) || 0));
-        const animFrame = (Math.floor(item._photoEffectTick / 2) + phaseOffset) % totalFrames;
-
-        const col = animFrame % cols;
-        const row = Math.floor(animFrame / cols);
-        const cellW = blueSheetImg.naturalWidth / cols;
-        const cellH = blueSheetImg.naturalHeight / rows;
-        const effectSize = circleSize * 2.1;
-
-        ctx.save();
-        ctx.rotate(-(item.angle || 0));
-        ctx.globalCompositeOperation = 'lighter';
-        ctx.globalAlpha = 0.78;
-        ctx.drawImage(
-            blueSheetImg,
-            col * cellW,
-            row * cellH,
-            cellW,
-            cellH,
-            -effectSize / 2,
-            -effectSize / 2,
-            effectSize,
-            effectSize
-        );
-        ctx.restore();
-    }
-
-    // 3. 左上のきらめきアクセント
-    const sparkleAlpha = 0.45 + 0.55 * Math.sin((frame || 0) * 0.14 + (Number(offset) || 0));
-    const sx = -radius * 0.62;
-    const sy = -radius * 0.62;
-    const sr = 3.0 + pulseNum * 0.8;
-    ctx.save();
-    ctx.globalAlpha = sparkleAlpha;
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.moveTo(sx, sy - sr);
-    ctx.quadraticCurveTo(sx, sy, sx + sr, sy);
-    ctx.quadraticCurveTo(sx, sy, sx, sy + sr);
-    ctx.quadraticCurveTo(sx, sy, sx - sr, sy);
-    ctx.quadraticCurveTo(sx, sy, sx, sy - sr);
-    ctx.fill();
-    ctx.restore();
-
     ctx.restore();
 }
 

@@ -13671,6 +13671,7 @@ function preloadWikiImagesOnceOnLogin(force = false) {
 socket.on('login_data', (data) => {
 
 	// 🔍 一時調査用：socket.emit の回数とイベント名を確認
+	/*
     (function () {
         const targetSocket = (typeof socket !== 'undefined' && socket) ? socket : null;
         if (!targetSocket || targetSocket._debugWrapped) return;
@@ -13687,6 +13688,7 @@ socket.on('login_data', (data) => {
             return origEmit(eventName, ...args);
         };
     })();
+	*/
 	
     if (window._autoLoginTimeoutTimer) {
         clearTimeout(window._autoLoginTimeoutTimer);

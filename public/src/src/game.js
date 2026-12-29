@@ -5159,14 +5159,7 @@ socket.on('state', (data) => {
         console.log("📥 チャンネル切り替え検知：基準値を同期しました");
     } else {
         if (currentTotalCount > window.lastCount) {
-            console.log("🌟 AAA：アイテムドロップ検知！");
-            const prevIds = new Set((Array.isArray(items) ? items : []).map(it => it && it.id));
-            const newlyDropped = allItemsFromServer.filter(it => it && !it.isPickedUp && !prevIds.has(it.id));
-            const candidateList = newlyDropped.length > 0 ? newlyDropped : allItemsFromServer;
-            const sampleDrop = candidateList.find(
-                it => it && (it.isPhoto || it.type === 'photo' || it.image_id || it.wiki_image_id || it.photo_id || it.image_url || it.image_data)
-            ) || candidateList[candidateList.length - 1];
-            console.log('[DROP_ITEM_SAMPLE]', sampleDrop ? { keys: Object.keys(sampleDrop), sample: sampleDrop } : null);
+            console.log("🌟 AAA：アイテムドロップ検知！"); 
             if (typeof playDropSound === 'function') playDropSound(); 
         }
         window.lastCount = currentTotalCount;

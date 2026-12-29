@@ -160,7 +160,6 @@ const LOG = {
 //const PORT = process.env.PORT || 3000;
 
 // 📷 wiki_images 写真ドロップ用：IDからバイナリ画像を返すルート
-/*
 app.get('/api/wiki-photo/:id', async (req, res) => {
     try {
         const id = String(req.params.id || '').trim();
@@ -224,7 +223,6 @@ app.get('/api/wiki-photo/:id', async (req, res) => {
         return res.status(500).end();
     }
 });
-*/
 
 // 「public」フォルダ内のファイルを自動で公開する設定
 // これにより、index.html や view.js がブラウザから読み込めるようになります
@@ -5699,6 +5697,59 @@ socket.on('increase_fame', async (data) => {
     }
 });
 
+socket.on('request_photo_data', async () => {
+    try {
+        console.log('📡 [DEBUG] クライアントから写真データの要求を受信しました');
+
+        let rows = [];
+        if (typeof global !== 'undefined' && Array.isArray(global.cachedWikiImages) && global.cachedWikiImages.length > 0) {
+            rows = global.cachedWikiImages;
+        } else if (typeof cachedWikiImages !== 'undefined' && Array.isArray(cachedWikiImages) && cachedWikiImages.length > 0) {
+            rows = cachedWikiImages;
+        } else if (typeof pool !== 'undefined' && pool && typeof pool.query === 'function') {
+            const [dbRows] = await pool.query(
+                `SELECT id, image_id, title, image_url, image_data, thumb_data
+                 FROM wiki_images
+                 ORDER BY id ASC`
+            );
+            rows = Array.isArray(dbRows) ? dbRows : [];
+        }
+
+        const photos = rows
+            .filter(r => r && typeof r === 'object')
+            .map(r => {
+                const src =
+                    (typeof r.image_url === 'string' && r.image_url.trim()) ? r.image_url.trim() :
+                    (typeof r.image_data === 'string' && r.image_data.trim()) ? r.image_data.trim() :
+                    (typeof r.thumb_data === 'string' && r.thumb_data.trim()) ? r.thumb_data.trim() :
+                    '';
+
+                return {
+                    id: r.id,
+                    image_id: r.image_id,
+                    photo_id: r.image_id,
+                    title: r.title || '',
+                    image_url: r.image_url || '',
+                    image_data: r.image_data || '',
+                    photo_src: src
+                };
+            })
+            .filter(p => p.photo_src);
+
+        console.log(`📡 [DEBUG] wiki_images から写真データを ${photos.length} 件構築しました！`);
+        console.log('🖼️ [PHOTO_CATALOG_LIST]', photos.map(p => ({
+            id: p.id,
+            image_id: p.image_id,
+            srcHead: p.photo_src.slice(0, 50)
+        })));
+
+        socket.emit('receive_photo_data', { photos });
+    } catch (err) {
+        console.error('❌ [request_photo_data] エラー:', err);
+        socket.emit('receive_photo_data', { photos: [] });
+    }
+});
+
 // ============================================================
 // :::CONSUME::: 🧪 消費アイテムの使用処理（DBカタログ連動型）
 // ============================================================
@@ -8528,6 +8579,11 @@ function spawnDropItems(enemy, chId) {
                 }
 
                 const resolvedId = pickedPhoto.image_id ?? pickedPhoto.id ?? null;
+                console.log('🎲 [PHOTO_DROP_ROLL]', {
+                    count: validWikiPhotos.length,
+                    resolvedId,
+                    title: pickedPhoto.title || pickedPhoto.file_name || pickedPhoto.name
+                });
                 if (typeof global !== 'undefined' && global._photoSrcById && resolvedId != null) {
                     global._photoSrcById[String(resolvedId)] = src;
                 }
