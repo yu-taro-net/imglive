@@ -9983,8 +9983,29 @@ function selectPickupTarget(player, socket, candidates, now) {
 }
 
 function handlePhotoPickup(removedItem, player, socket, chId) {
-    const resolvedPhotoSrc = removedItem.photo_src || removedItem.photoSrc || '';
-    const photoName = removedItem.name || '拾った写真';
+    const resolvedPhotoId =
+        removedItem.photo_id ??
+        removedItem.image_id ??
+        removedItem.wiki_image_id ??
+        null;
+
+    const idKey = (resolvedPhotoId !== null && resolvedPhotoId !== undefined && String(resolvedPhotoId).trim() !== '')
+        ? String(resolvedPhotoId).trim()
+        : '';
+
+    const mappedSrc = (idKey && typeof global !== 'undefined' && global._photoSrcById && typeof global._photoSrcById[idKey] === 'string')
+        ? global._photoSrcById[idKey].trim()
+        : '';
+
+    const resolvedPhotoSrc =
+        removedItem.photo_src ||
+        removedItem.photoSrc ||
+        removedItem.image_url ||
+        removedItem.image_data ||
+        mappedSrc ||
+        '';
+
+    const photoName = removedItem.photoTitle || removedItem.name || '拾った写真';
     const pickedCount = Math.max(1, Number(removedItem.count || removedItem.quantity || removedItem.amount || 1));
 
     if (typeof lastPickedItems !== 'undefined') {
@@ -9993,7 +10014,9 @@ function handlePhotoPickup(removedItem, player, socket, chId) {
             type: removedItem.type,
             isPhoto: true,
             category: 'photo',
-            photo_id: removedItem.photo_id || null,
+            photo_id: resolvedPhotoId,
+            image_id: resolvedPhotoId,
+            wiki_image_id: resolvedPhotoId,
             photo_src: resolvedPhotoSrc,
             photoSrc: resolvedPhotoSrc,
             name: photoName,
@@ -10008,7 +10031,9 @@ function handlePhotoPickup(removedItem, player, socket, chId) {
 
     socket.emit('play_item_sound');
     socket.emit('pickup_photo', {
-        photo_id: removedItem.photo_id || null,
+        photo_id: resolvedPhotoId,
+        image_id: resolvedPhotoId,
+        wiki_image_id: resolvedPhotoId,
         photo_name: photoName,
         photo_src: resolvedPhotoSrc
     });

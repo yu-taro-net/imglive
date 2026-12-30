@@ -14410,6 +14410,49 @@ function requestPhotosFromServer() {
   }
 }
 
+// 1. 吸い込み中の写真を入れておく専用の箱（リスト）
+window._photoSuctionEffects = window._photoSuctionEffects || [];
+
+// 2. 拾った瞬間に1個追加する関数
+function addPhotoSuction(item, photoSrc) {
+  if (!photoSrc) return;
+
+  const idKey = String(item?.image_id ?? item?.wiki_image_id ?? item?.photo_id ?? item?.id ?? '').trim();
+  const normalizedSrc = typeof normalizePhotoSrc === 'function' ? normalizePhotoSrc(photoSrc) : String(photoSrc).trim();
+
+  console.log('🎯 [SUCTION_SRC]', {
+    idKey,
+    itemPhotoSrcTail: String(item?.photo_src || '').slice(-16),
+    argSrcTail: normalizedSrc.slice(-16)
+  });
+
+  // 拾った瞬間の normalizedSrc 専用に Image を作る（古い idKey キャッシュの誤爆を防ぐ）
+  const img = new Image();
+  if (!normalizedSrc.startsWith('data:') && normalizedSrc.startsWith('http')) {
+    try {
+      const urlObj = new URL(normalizedSrc);
+      if (urlObj.origin === window.location.origin) {
+        img.crossOrigin = 'anonymous';
+      }
+    } catch (_) {}
+  }
+  img._boundSrc = normalizedSrc;
+  img.onload = () => { img._photoReady = true; };
+  img.onerror = () => { img._photoError = true; };
+  img.src = normalizedSrc;
+
+  window._photoSuctionEffects.push({
+    img,
+    startX: typeof item?.x === 'number' ? item.x : null,
+    startY: typeof item?.y === 'number' ? item.y : null,
+    elapsed: 0,
+    duration: 0.4,
+    size: Number(item?.size) || 44
+  });
+
+  console.log('🌀 [SUCTION_ADD] 追加しました。現在の個数:', window._photoSuctionEffects.length);
+}
+
 // 📷 写真ドロップを拾ったときのコレクション追加処理
 function collectDroppedPhoto(item) {
   if (!item) return false;
@@ -14421,8 +14464,25 @@ function collectDroppedPhoto(item) {
 
   if (!isPhoto) return false;
 
-  let src = (item.photo_src || item.photoSrc || '').trim();
+  const idKey = String(item.photo_id ?? item.image_id ?? item.wiki_image_id ?? '').trim();
+  let src = String(item.photo_src || item.photoSrc || '').trim();
 
+  // 1. まずは ID から photoSrcMapById を探す
+  if (!src && idKey && window.photoSrcMapById && typeof window.photoSrcMapById[idKey] === 'string') {
+    src = window.photoSrcMapById[idKey].trim();
+  }
+
+  // 2. それでも無ければ clientPhotoPool から同じ ID の写真を探す
+  if (!src && idKey && Array.isArray(window.clientPhotoPool)) {
+    const matched = window.clientPhotoPool.find(
+      p => p && String(p.photo_id ?? p.image_id ?? p.id ?? '').trim() === idKey && typeof p.photo_src === 'string' && p.photo_src.trim() !== ''
+    );
+    if (matched) {
+      src = matched.photo_src.trim();
+    }
+  }
+
+  // 3. それでも無い場合だけ pool から補完
   if (!src && Array.isArray(window.clientPhotoPool) && window.clientPhotoPool.length > 0) {
     const validPool = window.clientPhotoPool.filter(
       p => p && typeof p.photo_src === 'string' && p.photo_src.trim() !== ''
@@ -14451,12 +14511,16 @@ function collectDroppedPhoto(item) {
   }
   window._lastCollectedPhoto = { src: normalizedSrc, time: now };
 
-  const added = addPickedPhoto(normalizedSrc, {
-    photo_id: item.photo_id || null,
+  const added = addPhotoToCollection ? addPhotoToCollection(normalizedSrc, {
+    photo_id: idKey || item.photo_id || null,
     name: item.name || '拾った写真'
-  });
+  }) : (typeof addPickedPhoto === 'function' ? addPickedPhoto(normalizedSrc, {
+    photo_id: idKey || item.photo_id || null,
+    name: item.name || '拾った写真'
+  }) : false);
 
   if (added) {
+    addPhotoSuction(item, normalizedSrc);
     console.log('✅ [PICKUP_PHOTO] 拾った写真に追加しました:', normalizedSrc.slice(0, 80));
   }
   return added;

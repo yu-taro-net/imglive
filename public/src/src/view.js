@@ -14513,6 +14513,10 @@ function drawItems(items, frame) {
 
         ctx.restore();
     }
+	
+	if (typeof drawPhotoSuctions === 'function') {
+        drawPhotoSuctions(ctx, ctx.canvas.width * 0.5, ctx.canvas.height * 0.5);
+    }
 }
 
 // ============================================================
@@ -14672,6 +14676,47 @@ function resolveDropPhotoSrc(item, idKey) {
         return direct.trim();
     }
     return '';
+}
+
+function drawPhotoSuctions(ctx, targetX, targetY, dt = 1 / 60) {
+  const list = window._photoSuctionEffects;
+  if (!ctx || !Array.isArray(list) || list.length === 0) return;
+
+  for (let i = list.length - 1; i >= 0; i--) {
+    const fx = list[i];
+    fx.elapsed += Math.min(Math.max(dt, 0.001), 0.1);
+
+    const t = Math.min(fx.elapsed / fx.duration, 1);
+    const ease = t * t;
+
+    const sx = typeof fx.startX === 'number' ? fx.startX : targetX;
+    const sy = typeof fx.startY === 'number' ? fx.startY : targetY - 24;
+
+    const x = sx + (targetX - sx) * ease;
+    const y = sy + (targetY - sy) * ease;
+    const scale = 1 - 0.7 * ease;
+    const radius = Math.max(6, (fx.size * 0.5) * scale);
+    const alpha = 1 - 0.85 * ease;
+
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, alpha);
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.clip();
+
+    if (fx.img && !fx.img._photoError && fx.img.complete && fx.img.naturalWidth > 0) {
+      const d = radius * 2;
+      const cover = Math.max(d / fx.img.naturalWidth, d / fx.img.naturalHeight);
+      const dw = fx.img.naturalWidth * cover;
+      const dh = fx.img.naturalHeight * cover;
+      ctx.drawImage(fx.img, x - dw / 2, y - dh / 2, dw, dh);
+    }
+    ctx.restore();
+
+    if (t >= 1) {
+      list.splice(i, 1);
+    }
+  }
 }
 
 function drawPhotoDropItem(ctx, item, drawSize, pulse, offset, frame) {

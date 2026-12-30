@@ -1099,6 +1099,17 @@ let currentPhotoItems = [];
 if (typeof socket !== 'undefined' && socket && !socket._photoHandlersBound) {
     socket._photoHandlersBound = true;
 
+    const findPhotoByTargetId = (list, targetId) => {
+        if (!Array.isArray(list) || !targetId) return null;
+        const key = String(targetId).trim();
+        if (!key) return null;
+        return list.find(p => {
+            if (!p || typeof p.photo_src !== 'string' || p.photo_src.trim() === '') return false;
+            const candidates = [p.photo_id, p.image_id, p.wiki_image_id, p.id];
+            return candidates.some(c => c !== undefined && c !== null && String(c).trim() === key);
+        }) || null;
+    };
+
     socket.on('receive_photo_data', (data) => {
         console.log("📥 写真データを受信しました:", data);
         const rawPhotos = (data && Array.isArray(data.photos)) ? data.photos : [];
@@ -1110,17 +1121,36 @@ if (typeof socket !== 'undefined' && socket && !socket._photoHandlersBound) {
         window.clientPhotoPool = validPhotos;
         window._photoPoolRequested = false;
 
+        if (!window.photoSrcMapById) window.photoSrcMapById = Object.create(null);
+        validPhotos.forEach((p) => {
+            const ids = [p.photo_id, p.image_id, p.wiki_image_id, p.id];
+            ids.forEach((idVal) => {
+                if (idVal !== undefined && idVal !== null && String(idVal).trim() !== '') {
+                    window.photoSrcMapById[String(idVal).trim()] = p.photo_src.trim();
+                }
+            });
+        });
+
         console.log('受信した写真件数（有効）:', validPhotos.length);
 
         if (validPhotos.length > 0 && window._pendingPhotoPickup) {
+            const pendingTargetId = window._pendingPhotoTargetId || null;
+            const pendingName = window._pendingPhotoName || '拾った写真';
             window._pendingPhotoPickup = false;
-            const picked = validPhotos[Math.floor(Math.random() * validPhotos.length)];
-            if (typeof collectDroppedPhoto === 'function') {
+            window._pendingPhotoTargetId = null;
+            window._pendingPhotoName = null;
+
+            const matched = findPhotoByTargetId(validPhotos, pendingTargetId);
+            const picked = matched || (pendingTargetId ? null : validPhotos[0]);
+            if (picked && typeof collectDroppedPhoto === 'function') {
+                const resolvedPhotoId = picked.photo_id ?? picked.image_id ?? picked.wiki_image_id ?? picked.id ?? pendingTargetId ?? null;
                 collectDroppedPhoto({
                     type: 'photo_drop',
                     isPhoto: true,
-                    photo_id: picked.photo_id || null,
-                    name: picked.photo_name || picked.name || '拾った写真',
+                    photo_id: resolvedPhotoId,
+                    image_id: resolvedPhotoId,
+                    wiki_image_id: resolvedPhotoId,
+                    name: picked.photo_name || picked.name || pendingName,
                     photo_src: picked.photo_src
                 });
             }
@@ -1132,9 +1162,14 @@ if (typeof socket !== 'undefined' && socket && !socket._photoHandlersBound) {
     });
 
     socket.on('pickup_photo', (data) => {
+        const targetId = (data && (data.photo_id ?? data.image_id ?? data.wiki_image_id))
+            ? String(data.photo_id ?? data.image_id ?? data.wiki_image_id).trim()
+            : '';
         const hasSrc = Boolean(data && typeof data.photo_src === 'string' && data.photo_src.trim() !== '');
         if (!hasSrc && (!Array.isArray(window.clientPhotoPool) || window.clientPhotoPool.length === 0)) {
             window._pendingPhotoPickup = true;
+            window._pendingPhotoTargetId = targetId || null;
+            window._pendingPhotoName = (data && data.photo_name) ? data.photo_name : '拾った写真';
             if (typeof requestPhotosFromServer === 'function') {
                 requestPhotosFromServer();
             } else if (!window._photoPoolRequested && typeof socket !== 'undefined' && socket) {
@@ -1144,13 +1179,19 @@ if (typeof socket !== 'undefined' && socket && !socket._photoHandlersBound) {
             return;
         }
 
+        const matchedFromPool = (!hasSrc && targetId)
+            ? findPhotoByTargetId(window.clientPhotoPool, targetId)
+            : null;
+
         if (typeof collectDroppedPhoto === 'function') {
             collectDroppedPhoto({
                 type: 'photo_drop',
                 isPhoto: true,
-                photo_id: data && data.photo_id ? data.photo_id : null,
-                name: data && data.photo_name ? data.photo_name : '拾った写真',
-                photo_src: hasSrc ? data.photo_src : ''
+                photo_id: targetId || (matchedFromPool ? (matchedFromPool.photo_id ?? matchedFromPool.image_id ?? matchedFromPool.id ?? null) : null),
+                image_id: targetId || null,
+                wiki_image_id: targetId || null,
+                name: (data && data.photo_name) ? data.photo_name : (matchedFromPool?.photo_name || matchedFromPool?.name || '拾った写真'),
+                photo_src: hasSrc ? data.photo_src : (matchedFromPool ? matchedFromPool.photo_src : '')
             });
         }
     });
