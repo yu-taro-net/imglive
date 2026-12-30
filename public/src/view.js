@@ -14513,6 +14513,10 @@ function drawItems(items, frame) {
 
         ctx.restore();
     }
+	
+	if (typeof drawPhotoSuctions === 'function') {
+        drawPhotoSuctions(ctx, ctx.canvas.width * 0.5, ctx.canvas.height * 0.5);
+    }
 }
 
 // ============================================================
@@ -14633,8 +14637,23 @@ function requestWikiPhotoCatalogOnce() {
     window._wikiPhotoCatalogRequested = true;
     if (!window.photoSrcMapById) window.photoSrcMapById = Object.create(null);
 
+    const invalidateGroundPhotoCache = () => {
+        if (window._photoBakedCache && typeof window._photoBakedCache === 'object') {
+            Object.keys(window._photoBakedCache).forEach((k) => {
+                delete window._photoBakedCache[k];
+            });
+        }
+        if (window.photoDropImageCache && typeof window.photoDropImageCache === 'object') {
+            Object.keys(window.photoDropImageCache).forEach((k) => {
+                delete window.photoDropImageCache[k];
+            });
+        }
+    };
+
     const handlePhotoData = (payload) => {
         const list = Array.isArray(payload?.photos) ? payload.photos : [];
+        let updatedAny = false;
+
         for (const p of list) {
             if (!p || typeof p !== 'object') continue;
             const src = (typeof p.photo_src === 'string' && p.photo_src.trim())
@@ -14647,14 +14666,19 @@ function requestWikiPhotoCatalogOnce() {
             const keys = [p.image_id, p.photo_id, p.id].filter(v => v !== null && v !== undefined && v !== '');
             for (const k of keys) {
                 window.photoSrcMapById[String(k)] = src;
+                updatedAny = true;
             }
+        }
+
+        if (updatedAny) {
+            invalidateGroundPhotoCache();
         }
     };
 
-    if (typeof socket.once === 'function') {
-        socket.once('receive_photo_data', handlePhotoData);
-    } else if (typeof socket.on === 'function') {
+    if (typeof socket.on === 'function') {
         socket.on('receive_photo_data', handlePhotoData);
+    } else if (typeof socket.once === 'function') {
+        socket.once('receive_photo_data', handlePhotoData);
     }
 
     socket.emit('request_photo_data');
@@ -14667,43 +14691,129 @@ function resolveDropPhotoSrc(item, idKey) {
             return mapped;
         }
     }
-    const direct = item?.photo_src || item?.image_url || item?.image_data || item?.photo_url || '';
+    const direct = item?.photo_src || item?.photoSrc || item?.image_url || item?.image_data || item?.photo_url || '';
     if (typeof direct === 'string' && direct.trim()) {
         return direct.trim();
+    }
+    // ID未確定（1匹目など）やキー不一致時のフォールバック：カタログに画像があれば1件使う
+    if (window.photoSrcMapById && typeof window.photoSrcMapById === 'object') {
+        const values = Object.values(window.photoSrcMapById).filter(v => typeof v === 'string' && v.trim());
+        if (values.length > 0) {
+            const seed = Number(item?.id) || 0;
+            return values[Math.abs(Math.floor(seed)) % values.length].trim();
+        }
+    }
+    if (Array.isArray(window.clientPhotoPool) && window.clientPhotoPool.length > 0) {
+        const p = window.clientPhotoPool.find(entry => entry && (entry.photo_src || entry.image_url || entry.image_data));
+        if (p) {
+            return String(p.photo_src || p.image_url || p.image_data).trim();
+        }
     }
     return '';
 }
 
+
+function drawPhotoSuctions(ctx, targetX, targetY, dt = 1 / 60) {
+  const list = window._photoSuctionEffects;
+  if (!ctx || !Array.isArray(list) || list.length === 0) return;
+
+  for (let i = list.length - 1; i >= 0; i--) {
+    const fx = list[i];
+    fx.elapsed += Math.min(Math.max(dt, 0.001), 0.1);
+
+    const t = Math.min(fx.elapsed / fx.duration, 1);
+    const ease = t * t;
+
+    const sx = typeof fx.startX === 'number' ? fx.startX : targetX;
+    const sy = typeof fx.startY === 'number' ? fx.startY : targetY - 24;
+
+    const x = sx + (targetX - sx) * ease;
+    const y = sy + (targetY - sy) * ease;
+    const scale = 1 - 0.7 * ease;
+    const radius = Math.max(6, (fx.size * 0.5) * scale);
+    const alpha = 1 - 0.85 * ease;
+
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, alpha);
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.clip();
+
+    if (fx.img && !fx.img._photoError && fx.img.complete && fx.img.naturalWidth > 0) {
+      const d = radius * 2;
+      const cover = Math.max(d / fx.img.naturalWidth, d / fx.img.naturalHeight);
+      const dw = fx.img.naturalWidth * cover;
+      const dh = fx.img.naturalHeight * cover;
+      ctx.drawImage(fx.img, x - dw / 2, y - dh / 2, dw, dh);
+    }
+    ctx.restore();
+
+    if (t >= 1) {
+      list.splice(i, 1);
+    }
+  }
+}
+
 function drawPhotoDropItem(ctx, item, drawSize, pulse, offset, frame) {
     const circleSize = drawSize;
-    const imageId = item.image_id ?? item.wiki_image_id ?? item.photo_id ?? null;
-    let photoImg = null;
+    const rawId = item.image_id ?? item.wiki_image_id ?? item.photo_id ?? null;
+    const idKey = (rawId !== null && rawId !== undefined && rawId !== '') ? String(rawId) : '';
 
-    if (imageId !== null && imageId !== undefined && imageId !== '') {
-        const idKey = String(imageId);
-        if (!window.photoDropImageCache) window.photoDropImageCache = Object.create(null);
-
+    if (!window.photoDropImageCache) window.photoDropImageCache = Object.create(null);
+    if (idKey) {
         requestWikiPhotoCatalogOnce();
-        const src = resolveDropPhotoSrc(item, idKey);
+    }
 
-        const existingImg = window.photoDropImageCache[idKey];
+    const src = resolveDropPhotoSrc(item, idKey);
+    const cacheKey = idKey || (src ? `src_${src.slice(0, 48)}` : '');
+
+    let photoImg = null;
+    if (cacheKey) {
+        const existingImg = window.photoDropImageCache[cacheKey];
         if (src && (!existingImg || existingImg._boundSrc !== src)) {
             const pImg = new Image();
             pImg.crossOrigin = 'anonymous';
             pImg._boundSrc = src;
+            pImg._photoIdKey = cacheKey;
             pImg.onload = () => {
                 pImg._photoReady = true;
+                if (window._photoBakedCache && typeof window._photoBakedCache === 'object') {
+                    Object.keys(window._photoBakedCache).forEach((k) => {
+                        if (k.startsWith(`${cacheKey}_`) || (item && item.id != null && k.startsWith(`${String(item.id)}_`))) {
+                            delete window._photoBakedCache[k];
+                        }
+                    });
+                }
             };
             pImg.onerror = () => {
                 pImg._photoError = true;
             };
             pImg.src = src;
-            window.photoDropImageCache[idKey] = pImg;
+            window.photoDropImageCache[cacheKey] = pImg;
         }
-        photoImg = window.photoDropImageCache[idKey] || null;
+        photoImg = window.photoDropImageCache[cacheKey] || null;
     }
 
-    const baked = getOrCreateBakedPhotoDrop(item, circleSize, photoImg);
+    const isPhotoReady = Boolean(
+        photoImg &&
+        !photoImg._photoError &&
+        photoImg.complete &&
+        typeof photoImg.naturalWidth === 'number' &&
+        photoImg.naturalWidth > 0 &&
+        typeof photoImg.naturalHeight === 'number' &&
+        photoImg.naturalHeight > 0
+    );
+
+    if (isPhotoReady && !photoImg._bakedClearedOnce && window._photoBakedCache) {
+        photoImg._bakedClearedOnce = true;
+        Object.keys(window._photoBakedCache).forEach((k) => {
+            if ((cacheKey && k.startsWith(`${cacheKey}_`)) || (item && item.id != null && k.startsWith(`${String(item.id)}_`))) {
+                delete window._photoBakedCache[k];
+            }
+        });
+    }
+
+    const baked = getOrCreateBakedPhotoDrop(item, circleSize, isPhotoReady ? photoImg : null);
     const scale = 1 + (Number(pulse) || 0) * 0.04;
     const drawW = baked.canvas.width * scale;
     const drawH = baked.canvas.height * scale;

@@ -8323,7 +8323,7 @@ function hashCode(str) {
     return Math.abs(hash);
 }
 
-function spawnDropItems(enemy, chId) {
+async function spawnDropItems(enemy, chId) {
 
 	// 停止 2026-9-24
 	//console.log(`[Debug] 撃破されたモンスター: ${enemy.type}, オーラ: ${enemy.auraType}`);
@@ -8378,35 +8378,42 @@ function spawnDropItems(enemy, chId) {
         const originY = enemy.y + enemyHeight / 2;
         const fixedSpawnY = originY - 12;
 
-        // 🌟 wiki_images 専用：現在メモリにあるキャッシュのみを同期参照
-        const rawWikiList = (typeof global !== 'undefined' && Array.isArray(global.cachedWikiImages) && global.cachedWikiImages.length > 0)
-            ? global.cachedWikiImages
-            : ((typeof cachedWikiImages !== 'undefined' && Array.isArray(cachedWikiImages)) ? cachedWikiImages : []);
+        // 🌟 wiki_images 専用：キャッシュ参照（1匹目などで空の場合は取得完了を待ってから抽選）
+        const getValidWikiPhotosFromCache = () => {
+            const rawList = (typeof global !== 'undefined' && Array.isArray(global.cachedWikiImages) && global.cachedWikiImages.length > 0)
+                ? global.cachedWikiImages
+                : ((typeof cachedWikiImages !== 'undefined' && Array.isArray(cachedWikiImages)) ? cachedWikiImages : []);
+            return Array.isArray(rawList)
+                ? rawList.filter(r => r && typeof r === 'object' && (r.image_url || r.image_data || r.photo_src))
+                : [];
+        };
 
-        const validWikiPhotos = Array.isArray(rawWikiList)
-            ? rawWikiList.filter(r => r && typeof r === 'object' && (r.image_url || r.image_data || r.photo_src))
-            : [];
+        let validWikiPhotos = getValidWikiPhotosFromCache();
 
         if (validWikiPhotos.length === 0 && typeof fetchWikiImagesForDrop === 'function') {
+            const rawWikiListLen = (typeof global !== 'undefined' && Array.isArray(global.cachedWikiImages))
+                ? global.cachedWikiImages.length
+                : ((typeof cachedWikiImages !== 'undefined' && Array.isArray(cachedWikiImages)) ? cachedWikiImages.length : 0);
             console.log('[SPAWN_DROP_CACHE_EMPTY_FETCH]', {
                 chId,
                 enemyType: enemy?.type,
-                rawWikiListLen: rawWikiList.length,
+                rawWikiListLen,
             });
             const resolvedPool =
                 (typeof pool !== 'undefined' && pool)
                     ? pool
                     : ((typeof global !== 'undefined' && global.pool) ? global.pool : null);
 
-            fetchWikiImagesForDrop(resolvedPool).catch(err => {
+            try {
+                await fetchWikiImagesForDrop(resolvedPool);
+                validWikiPhotos = getValidWikiPhotosFromCache();
+            } catch (err) {
                 console.error('❌ [PHOTO_DROP_WIKI_PREFETCH_ERROR]:', err);
-            });
+            }
         }
 
-        // ★ wiki_images に有効な画像があるときのみ、他のアイテムと同時に追加
-        if (validWikiPhotos.length > 0) {
-            itemsToDrop.push('photo_drop');
-        }
+        // ★ 1匹目から写真ドロップが出るよう、キャッシュ有無に関わらず追加（キャッシュ未取得時は後続で補完）
+        itemsToDrop.push('photo_drop');
 
         // 🌟 モンスターカードも「他のアイテムと同じ並び」に入れるため itemsToDrop へ合流
         const rawMonsterType = enemy.type || enemy.monsterKey || enemy.name || 'monster1';
@@ -8567,24 +8574,22 @@ function spawnDropItems(enemy, chId) {
             } else if (type === 'gold_heart') {
                 newItem.goldValue = enemy.money * 3;
             } else if (type === 'photo_drop') {
-                const pickedPhoto = validWikiPhotos[Math.floor(Math.random() * validWikiPhotos.length)];
+                const pickedPhoto = validWikiPhotos.length > 0
+                    ? validWikiPhotos[Math.floor(Math.random() * validWikiPhotos.length)]
+                    : null;
                 const src = pickedPhoto
                     ? ((typeof resolveWikiPhotoSrc === 'function')
                         ? resolveWikiPhotoSrc(pickedPhoto)
                         : String(pickedPhoto.image_url || pickedPhoto.image_data || pickedPhoto.photo_src || ''))
                     : '';
 
-                if (!pickedPhoto || !src) {
-                    return;
-                }
-
-                const resolvedId = pickedPhoto.image_id ?? pickedPhoto.id ?? null;
+                const resolvedId = pickedPhoto ? (pickedPhoto.image_id ?? pickedPhoto.id ?? null) : null;
                 console.log('🎲 [PHOTO_DROP_ROLL]', {
                     count: validWikiPhotos.length,
                     resolvedId,
-                    title: pickedPhoto.title || pickedPhoto.file_name || pickedPhoto.name
+                    title: pickedPhoto ? (pickedPhoto.title || pickedPhoto.file_name || pickedPhoto.name) : '(キャッシュ未取得)'
                 });
-                if (typeof global !== 'undefined' && global._photoSrcById && resolvedId != null) {
+                if (typeof global !== 'undefined' && global._photoSrcById && resolvedId != null && src) {
                     global._photoSrcById[String(resolvedId)] = src;
                 }
 
@@ -8597,7 +8602,7 @@ function spawnDropItems(enemy, chId) {
                 newItem.photo_id = resolvedId;
                 newItem.image_id = resolvedId;
                 newItem.name = '📷';
-                newItem.photoTitle = pickedPhoto.title || pickedPhoto.file_name || pickedPhoto.name || '拾った写真';
+                newItem.photoTitle = pickedPhoto ? (pickedPhoto.title || pickedPhoto.file_name || pickedPhoto.name || '拾った写真') : '拾った写真';
             }
 
             droppedItems[chId].push(newItem);
@@ -11844,5 +11849,22 @@ const ENEMY_PLAN = [
 // ==========================================
 // 🛠️ 各更新処理の定義（関数化）
 // ==========================================
+
+// サーバー起動時に wiki_images キャッシュを事前読み込み（1匹目のドロップ遅延防止）
+if (typeof fetchWikiImagesForDrop === 'function') {
+    const resolvedPool = (typeof pool !== 'undefined' && pool)
+        ? pool
+        : ((typeof global !== 'undefined' && global.pool) ? global.pool : null);
+
+    if (resolvedPool) {
+        fetchWikiImagesForDrop(resolvedPool)
+            .then(() => {
+                console.log('✅ [PHOTO_DROP_PREFETCH] wiki_images キャッシュを事前読み込みしました');
+            })
+            .catch(err => {
+                console.error('❌ [PHOTO_DROP_PREFETCH_ERROR]:', err);
+            });
+    }
+}
 
 // server.js の末尾など
