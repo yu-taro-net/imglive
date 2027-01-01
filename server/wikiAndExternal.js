@@ -1808,6 +1808,55 @@ socket.on('wiki:search', async (payload = {}, ack) => {
     }
 });
 
+// ============================================================
+// 🖼️ Socket版 wiki_images ランダム1件取得
+// ============================================================
+socket.on('wiki:random-image', async (payload = {}, ack) => {
+    const reqId = payload && payload.reqId != null ? payload.reqId : null;
+    const reply = (data) => {
+        if (typeof ack === 'function') {
+            ack(data);
+        } else {
+            socket.emit('wiki:random-image:result', data);
+        }
+    };
+
+    try {
+        const [rows] = await pool.query(
+            `SELECT id, image_data
+             FROM wiki_images
+             WHERE image_data IS NOT NULL AND image_data != ''
+             ORDER BY RAND()
+             LIMIT 1`
+        );
+
+        if (!rows || rows.length === 0) {
+            return reply({
+                ok: false,
+                reqId,
+                code: 404,
+                error: 'No wiki image found'
+            });
+        }
+
+        reply({
+            ok: true,
+            reqId,
+            id: rows[0].id,
+            image_data: rows[0].image_data
+        });
+    } catch (err) {
+        console.error('[wiki:random-image] 取得エラー:', err);
+        reply({
+            ok: false,
+            reqId,
+            code: 500,
+            error: 'Failed to fetch random wiki image'
+        });
+    }
+});
+
+
     }
 }
 

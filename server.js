@@ -254,6 +254,7 @@ app.get('/api/random-wiki-image', async (req, res) => {
 // ============================================================
 // 🔎 wiki_pages ＋ wiki_columns ＋ wiki_series ＋ wiki_apps 同時検索API
 // ============================================================
+/*
 app.get('/api/wiki-search', async (req, res) => {
     try {
         const rawQ = String(req.query.q || '').trim();
@@ -486,6 +487,7 @@ app.get('/api/wiki-search', async (req, res) => {
         res.status(500).json({ error: 'Wiki search failed' });
     }
 });
+*/
 
 // 「public」フォルダ内のファイルを自動で公開する設定
 // これにより、index.html や view.js がブラウザから読み込めるようになります

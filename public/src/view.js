@@ -25380,75 +25380,149 @@ function drawCurrentChannel() {
   })();
 
   (function applyRandomWikiImageBadge() {
-    const badgeEl = document.getElementById('topbar-char-badge');
-    const wikiImg = document.getElementById('topbar-wiki-img');
-    if (!badgeEl || !wikiImg) return;
+  const badgeEl = document.getElementById('topbar-char-badge');
+  const wikiImg = document.getElementById('topbar-wiki-img');
+  if (!badgeEl || !wikiImg) return;
 
-    const fallbackToLeaf = () => {
-      wikiImg.style.display = 'none';
-      badgeEl.textContent = '🍃';
-    };
+  const fallbackToLeaf = () => {
+    wikiImg.style.display = 'none';
+    badgeEl.textContent = '🍃';
+  };
 
-    // image_data の形式を判定して img.src に使える文字列へ変換
-    const normalizeImageData = (raw) => {
-      if (!raw) return null;
+  // image_data の形式を判定して img.src に使える文字列へ変換
+  const normalizeImageData = (raw) => {
+    if (!raw) return null;
 
-      // Buffer / Uint8Array 形式で返ってきた場合の対応
-      if (typeof raw === 'object' && Array.isArray(raw.data)) {
-        const bytes = new Uint8Array(raw.data);
-        let binary = '';
-        for (let i = 0; i < bytes.length; i++) {
-          binary += String.fromCharCode(bytes[i]);
+    // Buffer / Uint8Array 形式で返ってきた場合の対応
+    if (typeof raw === 'object' && Array.isArray(raw.data)) {
+      const bytes = new Uint8Array(raw.data);
+      let binary = '';
+      for (let i = 0; i < bytes.length; i++) {
+        binary += String.fromCharCode(bytes[i]);
+      }
+      return `data:image/png;base64,${btoa(binary)}`;
+    }
+
+    const str = String(raw).trim();
+    if (!str) return null;
+
+    // すでに data: URL または http(s): / 相対パスになっている場合
+    if (
+      str.startsWith('data:image/') ||
+      str.startsWith('http://') ||
+      str.startsWith('https://') ||
+      str.startsWith('/') ||
+      str.startsWith('./')
+    ) {
+      return str;
+    }
+
+    // プレフィックス無しの Base64 文字列だった場合
+    const cleanBase64 = str.replace(/\s+/g, '');
+    const mime = cleanBase64.startsWith('/9j/')
+      ? 'image/jpeg'
+      : cleanBase64.startsWith('R0lGOD')
+        ? 'image/gif'
+        : cleanBase64.startsWith('UklGR')
+          ? 'image/webp'
+          : 'image/png';
+
+    return `data:${mime};base64,${cleanBase64}`;
+  };
+
+  const getActiveSocket = () => {
+    if (window.socket && typeof window.socket.emit === 'function') return window.socket;
+    if (typeof socket !== 'undefined' && socket && typeof socket.emit === 'function') return socket;
+    return null;
+  };
+
+  const requestRandomWikiImageViaSocket = (sock, reqId = Date.now()) =>
+    new Promise((resolve, reject) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        if (typeof sock.off === 'function') {
+          sock.off('wiki:random-image:result', onResultEvent);
         }
-        return `data:image/png;base64,${btoa(binary)}`;
-      }
+        reject(new Error('Socket random image timeout'));
+      }, 8000);
 
-      const str = String(raw).trim();
-      if (!str) return null;
-
-      // すでに data: URL または http(s): / 相対パスになっている場合
-      if (
-        str.startsWith('data:image/') ||
-        str.startsWith('http://') ||
-        str.startsWith('https://') ||
-        str.startsWith('/') ||
-        str.startsWith('./')
-      ) {
-        return str;
-      }
-
-      // プレフィックス無しの Base64 文字列だった場合
-      const cleanBase64 = str.replace(/\s+/g, '');
-      const mime = cleanBase64.startsWith('/9j/')
-        ? 'image/jpeg'
-        : cleanBase64.startsWith('R0lGOD')
-          ? 'image/gif'
-          : cleanBase64.startsWith('UklGR')
-            ? 'image/webp'
-            : 'image/png';
-
-      return `data:${mime};base64,${cleanBase64}`;
-    };
-
-    fetch('/api/random-wiki-image', { cache: 'no-store' })
-      .then((res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.json();
-      })
-      .then((data) => {
-        const src = normalizeImageData(data && data.image_data);
-        if (!src) {
-          fallbackToLeaf();
+      function finishResolve(data) {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (typeof sock.off === 'function') {
+          sock.off('wiki:random-image:result', onResultEvent);
+        }
+        if (!data || data.ok === false) {
+          reject(new Error(data?.error || 'Failed to fetch random wiki image'));
           return;
         }
+        resolve(data);
+      }
 
-        wikiImg.onload = () => {
-          wikiImg.style.display = 'block';
-        };
-        wikiImg.onerror = fallbackToLeaf;
-        wikiImg.src = src;
-      })
-      .catch(() => {
-        fallbackToLeaf();
+      function onResultEvent(data) {
+        if (data && data.reqId != null && data.reqId !== reqId) return;
+        finishResolve(data);
+      }
+
+      if (typeof sock.once === 'function') {
+        sock.once('wiki:random-image:result', onResultEvent);
+      }
+
+      sock.emit('wiki:random-image', { reqId }, (ackData) => {
+        if (ackData) {
+          finishResolve(ackData);
+        }
       });
-  })();
+    });
+
+  const applyDataToBadge = (data) => {
+    const src = normalizeImageData(data && data.image_data);
+    if (!src) {
+      fallbackToLeaf();
+      return;
+    }
+
+    wikiImg.onload = () => {
+      wikiImg.style.display = 'block';
+    };
+    wikiImg.onerror = fallbackToLeaf;
+    wikiImg.src = src;
+  };
+
+  const runFetch = () => {
+    const sock = getActiveSocket();
+    if (!sock) {
+      fallbackToLeaf();
+      return;
+    }
+
+    if (sock.connected) {
+      requestRandomWikiImageViaSocket(sock)
+        .then(applyDataToBadge)
+        .catch(fallbackToLeaf);
+      return;
+    }
+
+    if (typeof sock.once === 'function') {
+      let connected = false;
+      const waitTimer = setTimeout(() => {
+        if (!connected) fallbackToLeaf();
+      }, 5000);
+
+      sock.once('connect', () => {
+        connected = true;
+        clearTimeout(waitTimer);
+        requestRandomWikiImageViaSocket(sock)
+          .then(applyDataToBadge)
+          .catch(fallbackToLeaf);
+      });
+    } else {
+      fallbackToLeaf();
+    }
+  };
+
+  runFetch();
+})();
