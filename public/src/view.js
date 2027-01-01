@@ -25002,8 +25002,7 @@ function drawCurrentChannel() {
     return String(str)
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
+      .replace(/>/g, '&gt;');
   }
 
   const rightPanel = resultsBox.closest('.ac-panel');
@@ -25223,13 +25222,72 @@ function drawCurrentChannel() {
     }).join('');
   }
 
+  function getActiveSocket() {
+    if (window.socket && typeof window.socket.emit === 'function') return window.socket;
+    if (typeof socket !== 'undefined' && socket && typeof socket.emit === 'function') return socket;
+    return null;
+  }
+
+  function requestWikiSearchViaSocket(keyword, scope, reqId) {
+    return new Promise((resolve, reject) => {
+      const sock = getActiveSocket();
+      if (!sock) {
+        reject(new Error('Socket instance not found'));
+        return;
+      }
+      if (sock.connected === false) {
+        reject(new Error('Socket disconnected'));
+        return;
+      }
+
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        if (typeof sock.off === 'function') {
+          sock.off('wiki:search:result', onResultEvent);
+        }
+        reject(new Error('Socket search timeout'));
+      }, 8000);
+
+      function finishResolve(data) {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (typeof sock.off === 'function') {
+          sock.off('wiki:search:result', onResultEvent);
+        }
+        if (!data || data.ok === false) {
+          reject(new Error(data?.error || 'Wiki search failed'));
+          return;
+        }
+        resolve(data);
+      }
+
+      function onResultEvent(data) {
+        if (data && data.reqId != null && data.reqId !== reqId) return;
+        finishResolve(data);
+      }
+
+      if (typeof sock.once === 'function') {
+        sock.once('wiki:search:result', onResultEvent);
+      }
+
+      sock.emit('wiki:search', { q: keyword, scope, reqId }, (ackData) => {
+        if (ackData) {
+          finishResolve(ackData);
+        }
+      });
+    });
+  }
+
   async function openAndRenderSearch() {
     const keyword = searchInput.value.trim();
     const currentSeq = ++searchSeq;
     setSearchMode(true);
 
     if (metaLabel) {
-      metaLabel.textContent = `条件: ${currentScope} / キーワード: ${keyword || '（未入力）'} / 検索中...`;
+      metaLabel.textContent = `条件: ${currentScope} / キーワード: ${keyword || '（未入力）'} / Socket検索中...`;
     }
 
     resultsList.innerHTML = `
@@ -25239,17 +25297,7 @@ function drawCurrentChannel() {
     `;
 
     try {
-      const params = new URLSearchParams();
-      if (keyword) params.set('q', keyword);
-      if (currentScope) params.set('scope', currentScope);
-
-      const res = await fetch(`/api/wiki-search?${params.toString()}`, {
-        cache: 'no-store'
-      });
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
-      }
-      const data = await res.json();
+      const data = await requestWikiSearchViaSocket(keyword, currentScope, currentSeq);
       if (currentSeq !== searchSeq) return;
 
       const items = Array.isArray(data.results)
@@ -25281,11 +25329,11 @@ function drawCurrentChannel() {
     } catch (err) {
       if (currentSeq !== searchSeq) return;
       if (metaLabel) {
-        metaLabel.textContent = `条件: ${currentScope} / キーワード: ${keyword || '（未入力）'} / エラー`;
+        metaLabel.textContent = `条件: ${currentScope} / キーワード: ${keyword || '（未入力）'} / Socketエラー`;
       }
       resultsList.innerHTML = `
         <div style="background: #fef2f2; border: 1px solid #fecaca; border-radius: 8px; padding: 10px 12px; font-size: 11px; color: #991b1b;">
-          検索中にエラーが発生しました。APIエンドポイント（/api/wiki-search）を確認してください。
+          Socket検索中にエラーが発生しました（${escapeHtml(err?.message || '通信エラー')}）。Socket接続とサーバー側の「wiki:search」ハンドラを確認してください。
         </div>
       `;
     }

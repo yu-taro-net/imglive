@@ -1629,6 +1629,184 @@ function registerWikiAndExternal(socket, ctx) {
             }
         }
     });
+	
+	// ============================================================
+// 🔎 Socket版 Wiki 同時検索（wiki_pages / wiki_columns / wiki_series / wiki_apps）
+// ============================================================
+socket.on('wiki:search', async (payload = {}, ack) => {
+    const reply = (data) => {
+        if (typeof ack === 'function') {
+            ack(data);
+        } else {
+            socket.emit('wiki:search:result', data);
+        }
+    };
+
+    try {
+        const rawQ = String(payload.q || '').trim();
+        const scope = String(payload.scope || 'all').trim();
+        const reqId = payload.reqId ?? null;
+
+        const searchPages = scope === 'all' || scope === 'title' || scope === 'reading' || scope === 'page';
+        const searchColumns = scope === 'all' || scope === 'title' || scope === 'reading' || scope === 'column';
+        const searchSeries = scope === 'all' || scope === 'title' || scope === 'reading' || scope === 'series';
+        const searchApps = scope === 'all' || scope === 'title' || scope === 'app';
+
+        const errors = [];
+
+        async function runSafeQuery(label, sql, params, mapFn) {
+            try {
+                const [rows] = await pool.query(sql, params);
+                return Array.isArray(rows) ? rows.map(mapFn) : [];
+            } catch (err) {
+                console.error(`[wiki:search][${label}] SQLエラー:`, err.code || '', err.sqlMessage || err.message || err);
+                errors.push({
+                    target: label,
+                    code: err.code || 'QUERY_ERROR',
+                    message: err.sqlMessage || err.message || 'Query failed'
+                });
+                return [];
+            }
+        }
+
+        // 1. wiki_pages
+        const pageTask = (() => {
+            if (!searchPages) return Promise.resolve([]);
+            const where = ['is_public = 1'];
+            const params = [];
+            if (rawQ) {
+                const likeVal = `%${rawQ}%`;
+                if (scope === 'title') {
+                    where.push('(title LIKE ? OR reading LIKE ?)');
+                    params.push(likeVal, likeVal);
+                } else if (scope === 'reading') {
+                    where.push('reading LIKE ?');
+                    params.push(likeVal);
+                } else {
+                    where.push('(title LIKE ? OR reading LIKE ? OR subtitle LIKE ? OR logo_text LIKE ? OR label_text LIKE ? OR page_id LIKE ?)');
+                    params.push(likeVal, likeVal, likeVal, likeVal, likeVal, likeVal);
+                }
+            }
+            const sql = `
+                SELECT id, page_id, title, reading, subtitle, logo_text, label_text, rank_code, total_pt, favorite_count, created_at, updated_at
+                FROM wiki_pages
+                WHERE ${where.join(' AND ')}
+                ORDER BY id ASC
+                LIMIT 30
+            `;
+            return runSafeQuery('wiki_pages', sql, params, (r) => ({ ...r, resultType: 'page' }));
+        })();
+
+        // 2. wiki_columns
+        const columnTask = (() => {
+            if (!searchColumns) return Promise.resolve([]);
+            const where = ['is_public = 1'];
+            const params = [];
+            if (rawQ) {
+                const likeVal = `%${rawQ}%`;
+                if (scope === 'title') {
+                    where.push('(title LIKE ? OR reading LIKE ?)');
+                    params.push(likeVal, likeVal);
+                } else if (scope === 'reading') {
+                    where.push('reading LIKE ?');
+                    params.push(likeVal);
+                } else {
+                    where.push('(title LIKE ? OR reading LIKE ? OR category LIKE ? OR body LIKE ? OR column_id LIKE ?)');
+                    params.push(likeVal, likeVal, likeVal, likeVal, likeVal);
+                }
+            }
+            const sql = `
+                SELECT id, column_id, title, reading, category, body, author_id, total_pt, created_at, updated_at
+                FROM wiki_columns
+                WHERE ${where.join(' AND ')}
+                ORDER BY id ASC
+                LIMIT 30
+            `;
+            return runSafeQuery('wiki_columns', sql, params, (r) => ({ ...r, resultType: 'column' }));
+        })();
+
+        // 3. wiki_series
+        const seriesTask = (() => {
+            if (!searchSeries) return Promise.resolve([]);
+            const where = ['is_public = 1'];
+            const params = [];
+            if (rawQ) {
+                const likeVal = `%${rawQ}%`;
+                if (scope === 'title') {
+                    where.push('(title LIKE ? OR reading LIKE ?)');
+                    params.push(likeVal, likeVal);
+                } else if (scope === 'reading') {
+                    where.push('reading LIKE ?');
+                    params.push(likeVal);
+                } else {
+                    where.push('(title LIKE ? OR reading LIKE ? OR category LIKE ? OR description LIKE ? OR series_id LIKE ?)');
+                    params.push(likeVal, likeVal, likeVal, likeVal, likeVal);
+                }
+            }
+            const sql = `
+                SELECT id, series_id, title, reading, category, description, author_id, total_pt, created_at, updated_at
+                FROM wiki_series
+                WHERE ${where.join(' AND ')}
+                ORDER BY id ASC
+                LIMIT 30
+            `;
+            return runSafeQuery('wiki_series', sql, params, (r) => ({ ...r, resultType: 'series' }));
+        })();
+
+        // 4. wiki_apps
+        const appTask = (() => {
+            if (!searchApps) return Promise.resolve([]);
+            const where = ['is_public = 1'];
+            const params = [];
+            if (rawQ) {
+                const likeVal = `%${rawQ}%`;
+                if (scope === 'title') {
+                    where.push('title LIKE ?');
+                    params.push(likeVal);
+                } else {
+                    where.push('(title LIKE ? OR category LIKE ? OR summary LIKE ? OR app_id LIKE ?)');
+                    params.push(likeVal, likeVal, likeVal, likeVal);
+                }
+            }
+            const sql = `
+                SELECT id, app_id, title, category, summary, app_url, author_id, created_at, updated_at
+                FROM wiki_apps
+                WHERE ${where.join(' AND ')}
+                ORDER BY id ASC
+                LIMIT 30
+            `;
+            return runSafeQuery('wiki_apps', sql, params, (r) => ({ ...r, resultType: 'app' }));
+        })();
+
+        const [pages, columns, series, apps] = await Promise.all([pageTask, columnTask, seriesTask, appTask]);
+        const combined = [...pages, ...columns, ...series, ...apps];
+
+        reply({
+            ok: true,
+            reqId,
+            query: rawQ,
+            scope,
+            count: combined.length,
+            pageCount: pages.length,
+            columnCount: columns.length,
+            seriesCount: series.length,
+            appCount: apps.length,
+            pages,
+            columns,
+            series,
+            apps,
+            results: combined,
+            partialErrors: errors
+        });
+    } catch (err) {
+        console.error('[wiki:search] 予期せぬエラー:', err);
+        reply({
+            ok: false,
+            reqId: payload?.reqId ?? null,
+            error: 'Wiki socket search failed'
+        });
+    }
+});
 
     }
 }
