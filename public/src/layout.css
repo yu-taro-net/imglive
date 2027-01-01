@@ -4608,181 +4608,105 @@ canvas.is-pointer {
   color: #9c4221;
 }
 
-/* ============================================================
-   🍃 トップバー リーフバッジ＆ステータスバッジ（視認性・立体感アップ）
-   ============================================================ */
-#login-overlay .ac-topbar .ac-leaf-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  flex-shrink: 0;
-  border-radius: 10px;
-  font-size: 16px;
-  line-height: 1;
-  background: linear-gradient(145deg, #f2fbf0 0%, #c8ecc2 100%);
-  border: 2px solid #2f7d33;
-  box-shadow:
-    0 2px 0 #1f5922,
-    0 4px 8px rgba(31, 89, 34, 0.18),
-    inset 0 1px 0 rgba(255, 255, 255, 0.9);
-  transition: transform 0.15s ease, box-shadow 0.15s ease;
-}
-
-#login-overlay .ac-topbar .ac-leaf-badge:hover {
-  transform: translateY(-1px) rotate(-4deg);
-  box-shadow:
-    0 3px 0 #1f5922,
-    0 6px 10px rgba(31, 89, 34, 0.22),
-    inset 0 1px 0 rgba(255, 255, 255, 0.95);
-}
-
-#login-overlay .ac-topbar .ac-status-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 11px;
-  border-radius: 999px;
-  background: linear-gradient(180deg, #f4fdf2 0%, #dcfce7 100%);
-  border: 1.5px solid #4ade80;
-  color: #166534;
-  font-size: 10px;
-  font-weight: 900;
-  letter-spacing: 0.06em;
-  box-shadow: 0 2px 0 rgba(22, 101, 52, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.85);
-}
-
-#login-overlay .ac-topbar .ac-status-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #16a34a;
-  box-shadow: 0 0 0 2px rgba(22, 163, 74, 0.22);
-}
-
-/* ============================================================
-   📰 ログイン画面 タブ切り替え（ログイン / 今日の新聞）
-   ============================================================ */
-#login-overlay .ac-mode-tabs {
+#login-overlay .ac-tab-panels {
   display: flex;
-  gap: 6px;
-  margin-bottom: 8px;
-  padding: 4px;
-  background: rgba(124, 88, 54, 0.12);
-  border: 1.5px solid rgba(124, 88, 54, 0.28);
-  border-radius: 12px;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
-#login-overlay .ac-mode-tab-btn {
-  flex: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 7px 12px;
-  border-radius: 9px;
-  border: 1.5px solid transparent;
-  background: transparent;
-  color: #5c4028;
-  font-size: 12px;
-  font-weight: 900;
-  letter-spacing: 0.04em;
-  cursor: pointer;
-  transition: all 0.15s ease;
+#login-overlay .ac-tab-panels > .ac-tab-panel {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  box-sizing: border-box;
 }
 
-#login-overlay .ac-mode-tab-btn:hover:not(.is-active) {
-  background: rgba(255, 250, 240, 0.65);
-  color: #3b2613;
-}
-
-#login-overlay .ac-mode-tab-btn.is-active {
-  background: linear-gradient(180deg, #fffdf9 0%, #fff2d6 100%);
-  border-color: #7c5836;
-  color: #236327;
-  box-shadow: 0 2px 0 rgba(124, 88, 54, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.9);
-}
-
-#login-overlay .ac-tab-panel[hidden] {
+#login-overlay .ac-tab-panels > .ac-tab-panel[hidden] {
   display: none !important;
 }
 
-/* 新聞パネル（温かみのある紙面風） */
-#login-overlay .ac-newspaper-sheet {
-  background: linear-gradient(180deg, #fffdf8 0%, #fbf3e2 100%);
-  border: 2px solid #7c5836;
-  border-radius: 14px;
-  padding: 14px 16px;
-  color: #3b2613;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9);
-}
-
-#login-overlay .ac-paper-masthead {
+#login-overlay #login-tab-panel-login:not([hidden]) {
   display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+#login-overlay #login-tab-panel-login:not([hidden]) > .login-grid {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+#login-overlay #login-tab-panel-news:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+#login-overlay #login-tab-panel-news:not([hidden]) > .ac-panel {
+  flex: 1 1 auto;
+  height: 100%;
+  min-height: 0;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
   justify-content: space-between;
-  align-items: baseline;
-  gap: 10px;
-  padding-bottom: 8px;
-  margin-bottom: 10px;
-  border-bottom: 2.5px double #7c5836;
-  flex-wrap: wrap;
 }
 
-#login-overlay .ac-paper-title {
-  margin: 0;
-  font-size: 18px;
-  font-weight: 900;
-  letter-spacing: 0.08em;
-  color: #2b1a0c;
+#login-overlay #login-tab-panel-news:not([hidden]) .ac-newspaper-sheet {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
 }
 
-#login-overlay .ac-paper-meta {
-  font-size: 10px;
-  font-weight: 800;
-  font-family: monospace;
-  color: #7c5836;
+/* ============================================================
+   📰 ログイン画面 タブ切り替え（ログイン / 今日の新聞）装飾復元
+   ============================================================ */
+#login-overlay .ac-mode-tabs {
+  display: flex !important;
+  gap: 6px !important;
+  margin-bottom: 8px !important;
+  padding: 4px !important;
+  background: rgba(124, 88, 54, 0.12) !important;
+  border: 1.5px solid rgba(124, 88, 54, 0.28) !important;
+  border-radius: 12px !important;
+  box-sizing: border-box !important;
 }
 
-#login-overlay .ac-paper-grid {
-  display: grid;
-  grid-template-columns: 1.35fr 1fr;
-  gap: 10px;
+#login-overlay .ac-mode-tab-btn {
+  flex: 1 1 0% !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 6px !important;
+  padding: 7px 12px !important;
+  border-radius: 9px !important;
+  border: 1.5px solid transparent !important;
+  background: transparent !important;
+  color: #5c4028 !important;
+  font-size: 12px !important;
+  font-weight: 900 !important;
+  line-height: 1.2 !important;
+  letter-spacing: 0.04em !important;
+  cursor: pointer !important;
+  box-shadow: none !important;
+  transition: all 0.15s ease !important;
+  box-sizing: border-box !important;
 }
 
-@media (max-width: 760px) {
-  #login-overlay .ac-paper-grid {
-    grid-template-columns: 1fr;
-  }
+#login-overlay .ac-mode-tab-btn:hover:not(.is-active):not([aria-selected="true"]) {
+  background: rgba(255, 250, 240, 0.65) !important;
+  color: #3b2613 !important;
 }
 
-#login-overlay .ac-paper-card {
-  background: rgba(255, 255, 255, 0.72);
-  border: 1.5px solid rgba(124, 88, 54, 0.3);
-  border-radius: 10px;
-  padding: 10px 12px;
-}
-
-#login-overlay .ac-paper-headline {
-  margin: 0 0 6px 0;
-  font-size: 14px;
-  font-weight: 900;
-  color: #236327;
-  line-height: 1.4;
-}
-
-#login-overlay .ac-paper-body {
-  margin: 0;
-  font-size: 11.5px;
-  line-height: 1.65;
-  color: #4a3520;
-}
-
-#login-overlay .ac-paper-list {
-  margin: 0;
-  padding-left: 16px;
-  font-size: 11px;
-  line-height: 1.7;
-  color: #4a3520;
-  font-weight: 700;
+#login-overlay .ac-mode-tab-btn.is-active,
+#login-overlay .ac-mode-tab-btn[aria-selected="true"] {
+  background: linear-gradient(180deg, #fffdf9 0%, #fff2d6 100%) !important;
+  border-color: #7c5836 !important;
+  color: #236327 !important;
+  box-shadow:
+    0 2px 0 rgba(124, 88, 54, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9) !important;
 }

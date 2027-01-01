@@ -224,6 +224,269 @@ app.get('/api/wiki-photo/:id', async (req, res) => {
     }
 });
 
+// ============================================================
+// 🖼️ wiki_images からランダムに1件取得するAPI
+// ============================================================
+app.get('/api/random-wiki-image', async (req, res) => {
+    try {
+        const [rows] = await pool.query(
+            `SELECT id, image_data
+             FROM wiki_images
+             WHERE image_data IS NOT NULL AND image_data != ''
+             ORDER BY RAND()
+             LIMIT 1`
+        );
+
+        if (!rows || rows.length === 0) {
+            return res.status(404).json({ error: 'No wiki image found' });
+        }
+
+        res.json({
+            id: rows[0].id,
+            image_data: rows[0].image_data
+        });
+    } catch (err) {
+        console.error('[random-wiki-image] 取得エラー:', err);
+        res.status(500).json({ error: 'Failed to fetch random wiki image' });
+    }
+});
+
+// ============================================================
+// 🔎 wiki_pages ＋ wiki_columns ＋ wiki_series ＋ wiki_apps 同時検索API
+// ============================================================
+app.get('/api/wiki-search', async (req, res) => {
+    try {
+        const rawQ = String(req.query.q || '').trim();
+        const scope = String(req.query.scope || 'all').trim();
+
+        const searchPages = scope === 'all' || scope === 'title' || scope === 'reading' || scope === 'page';
+        const searchColumns = scope === 'all' || scope === 'title' || scope === 'reading' || scope === 'column';
+        const searchSeries = scope === 'all' || scope === 'title' || scope === 'reading' || scope === 'series';
+        const searchApps = scope === 'all' || scope === 'title' || scope === 'app';
+
+        const tasks = [];
+
+        // 1. wiki_pages
+        if (searchPages) {
+            const pageWhere = ['is_public = 1', "status = 'published'"];
+            const pageParams = [];
+
+            if (rawQ) {
+                const likeVal = `%${rawQ}%`;
+                if (scope === 'title') {
+                    pageWhere.push('(title LIKE ? OR reading LIKE ?)');
+                    pageParams.push(likeVal, likeVal);
+                } else if (scope === 'reading') {
+                    pageWhere.push('reading LIKE ?');
+                    pageParams.push(likeVal);
+                } else {
+                    pageWhere.push(
+                        '(title LIKE ? OR reading LIKE ? OR subtitle LIKE ? OR logo_text LIKE ? OR label_text LIKE ? OR page_id LIKE ?)'
+                    );
+                    pageParams.push(likeVal, likeVal, likeVal, likeVal, likeVal, likeVal);
+                }
+            }
+
+            const pageSql = `
+                SELECT
+                    id,
+                    page_id,
+                    title,
+                    reading,
+                    subtitle,
+                    logo_text,
+                    label_text,
+                    rank_code,
+                    total_pt,
+                    favorite_count,
+                    created_at,
+                    updated_at
+                FROM wiki_pages
+                WHERE ${pageWhere.join(' AND ')}
+                ORDER BY id ASC
+                LIMIT 30
+            `;
+            tasks.push(
+                pool.query(pageSql, pageParams).then(([rows]) =>
+                    rows.map((r) => ({
+                        ...r,
+                        resultType: 'page'
+                    }))
+                )
+            );
+        } else {
+            tasks.push(Promise.resolve([]));
+        }
+
+        // 2. wiki_columns
+        if (searchColumns) {
+            const colWhere = ['is_public = 1', "status = 'published'"];
+            const colParams = [];
+
+            if (rawQ) {
+                const likeVal = `%${rawQ}%`;
+                if (scope === 'title') {
+                    colWhere.push('(title LIKE ? OR reading LIKE ?)');
+                    colParams.push(likeVal, likeVal);
+                } else if (scope === 'reading') {
+                    colWhere.push('reading LIKE ?');
+                    colParams.push(likeVal);
+                } else {
+                    colWhere.push(
+                        '(title LIKE ? OR reading LIKE ? OR category LIKE ? OR body LIKE ? OR column_id LIKE ?)'
+                    );
+                    colParams.push(likeVal, likeVal, likeVal, likeVal, likeVal);
+                }
+            }
+
+            const colSql = `
+                SELECT
+                    id,
+                    column_id,
+                    title,
+                    reading,
+                    category,
+                    body,
+                    author_id,
+                    total_pt,
+                    created_at,
+                    updated_at
+                FROM wiki_columns
+                WHERE ${colWhere.join(' AND ')}
+                ORDER BY id ASC
+                LIMIT 30
+            `;
+            tasks.push(
+                pool.query(colSql, colParams).then(([rows]) =>
+                    rows.map((r) => ({
+                        ...r,
+                        resultType: 'column'
+                    }))
+                )
+            );
+        } else {
+            tasks.push(Promise.resolve([]));
+        }
+
+        // 3. wiki_series
+        if (searchSeries) {
+            const serWhere = ['is_public = 1', "status = 'published'"];
+            const serParams = [];
+
+            if (rawQ) {
+                const likeVal = `%${rawQ}%`;
+                if (scope === 'title') {
+                    serWhere.push('(title LIKE ? OR reading LIKE ?)');
+                    serParams.push(likeVal, likeVal);
+                } else if (scope === 'reading') {
+                    serWhere.push('reading LIKE ?');
+                    serParams.push(likeVal);
+                } else {
+                    serWhere.push(
+                        '(title LIKE ? OR reading LIKE ? OR category LIKE ? OR description LIKE ? OR series_id LIKE ?)'
+                    );
+                    serParams.push(likeVal, likeVal, likeVal, likeVal, likeVal);
+                }
+            }
+
+            const serSql = `
+                SELECT
+                    id,
+                    series_id,
+                    title,
+                    reading,
+                    category,
+                    description,
+                    author_id,
+                    total_pt,
+                    created_at,
+                    updated_at
+                FROM wiki_series
+                WHERE ${serWhere.join(' AND ')}
+                ORDER BY id ASC
+                LIMIT 30
+            `;
+            tasks.push(
+                pool.query(serSql, serParams).then(([rows]) =>
+                    rows.map((r) => ({
+                        ...r,
+                        resultType: 'series'
+                    }))
+                )
+            );
+        } else {
+            tasks.push(Promise.resolve([]));
+        }
+
+        // 4. wiki_apps
+        if (searchApps) {
+            const appWhere = ['is_public = 1', "status = 'published'"];
+            const appParams = [];
+
+            if (rawQ) {
+                const likeVal = `%${rawQ}%`;
+                if (scope === 'title') {
+                    appWhere.push('title LIKE ?');
+                    appParams.push(likeVal);
+                } else {
+                    appWhere.push(
+                        '(title LIKE ? OR category LIKE ? OR summary LIKE ? OR app_id LIKE ?)'
+                    );
+                    appParams.push(likeVal, likeVal, likeVal, likeVal);
+                }
+            }
+
+            const appSql = `
+                SELECT
+                    id,
+                    app_id,
+                    title,
+                    category,
+                    summary,
+                    app_url,
+                    author_id,
+                    created_at,
+                    updated_at
+                FROM wiki_apps
+                WHERE ${appWhere.join(' AND ')}
+                ORDER BY id ASC
+                LIMIT 30
+            `;
+            tasks.push(
+                pool.query(appSql, appParams).then(([rows]) =>
+                    rows.map((r) => ({
+                        ...r,
+                        resultType: 'app'
+                    }))
+                )
+            );
+        } else {
+            tasks.push(Promise.resolve([]));
+        }
+
+        const [pages, columns, series, apps] = await Promise.all(tasks);
+        const combined = [...pages, ...columns, ...series, ...apps];
+
+        res.json({
+            query: rawQ,
+            scope,
+            count: combined.length,
+            pageCount: pages.length,
+            columnCount: columns.length,
+            seriesCount: series.length,
+            appCount: apps.length,
+            pages,
+            columns,
+            series,
+            apps,
+            results: combined
+        });
+    } catch (err) {
+        console.error('[wiki-search] 検索エラー:', err);
+        res.status(500).json({ error: 'Wiki search failed' });
+    }
+});
+
 // 「public」フォルダ内のファイルを自動で公開する設定
 // これにより、index.html や view.js がブラウザから読み込めるようになります
 app.use(express.static(path.join(__dirname, 'public')));
@@ -4526,8 +4789,9 @@ socket.on('enhance_equip', async (payload) => {
             updatedItem
         } = payload;
 
-        const ENHANCE_SCROLL_IDS = ['2000001', '2100001', '2000002', '2100002'];
+        const ENHANCE_SCROLL_IDS = ['2000001', '2100001', '2000002', '2100002', '3000001'];
         const rawScrollId = payload.scrollItemId ?? payload.scrollId ?? null;
+        const isStarScroll = Boolean(payload.isStarScroll) || String(rawScrollId) === '3000001';
         const targetScrollIds = rawScrollId && ENHANCE_SCROLL_IDS.includes(String(rawScrollId))
             ? [String(rawScrollId)]
             : ENHANCE_SCROLL_IDS;
@@ -4612,6 +4876,10 @@ socket.on('enhance_equip', async (payload) => {
         const matchesExpectedSlotItem = (it) => {
             if (!it || typeof it !== 'object') return false;
             const t = String(it.type || it.category || it.name || '').toLowerCase();
+            if (isStarScroll) {
+                return Boolean(it.equipment_id || it.equipmentId) ||
+                    ['sword', 'weapon', 'shield', 'offhand', 'cape', 'mantle', 'ring', 'helmet', 'armor', 'gloves', 'shoes', 'equip'].some(k => t.includes(k));
+            }
             if (expectsShield) {
                 return t.includes('shield');
             }
@@ -4685,9 +4953,16 @@ socket.on('enhance_equip', async (payload) => {
             const nextFailCount = Number(updatedItem.failCount || 0);
 
             const [[currentRow]] = await pool.query(
-                'SELECT totalUpgrade, totalALLStats FROM equipment_instances WHERE id = ?',
+                'SELECT star, totalUpgrade, totalALLStats FROM equipment_instances WHERE id = ?',
                 [parsedEquipId]
             );
+
+            const nextStar = (updatedItem.star !== undefined && updatedItem.star !== null)
+                ? Number(updatedItem.star)
+                : ((payload.star !== undefined && payload.star !== null)
+                    ? Number(payload.star)
+                    : Number(currentRow?.star ?? 0));
+
             const nextTotalUpgrade =
                 updatedItem.totalUpgrade !== undefined
                     ? Number(updatedItem.totalUpgrade)
@@ -4707,6 +4982,7 @@ socket.on('enhance_equip', async (payload) => {
                  SET atk = ?,
                      str = ?,
                      def = ?,
+                     star = ?,
                      successCount = ?,
                      failCount = ?,
                      totalUpgrade = ?,
@@ -4716,6 +4992,7 @@ socket.on('enhance_equip', async (payload) => {
                     nextAtk,
                     nextStr,
                     nextDef,
+                    nextStar,
                     nextSuccessCount,
                     nextFailCount,
                     nextTotalUpgrade,
@@ -4723,7 +5000,7 @@ socket.on('enhance_equip', async (payload) => {
                     parsedEquipId
                 ]
             );
-            console.log(`[enhance_equip] equipment_instances id=${parsedEquipId} 更新 rows=${updRes?.affectedRows ?? '?'}`);
+            console.log(`[enhance_equip] equipment_instances id=${parsedEquipId} 更新 star=${nextStar} rows=${updRes?.affectedRows ?? '?'}`);
         } else {
             console.warn('[enhance_equip] equipInstanceId を特定できませんでした:', { payload, equipInstanceId });
         }
@@ -4757,6 +5034,11 @@ socket.on('enhance_equip', async (payload) => {
                         item.atk = Number(updatedItem.atk || 0);
                         item.str = Number(updatedItem.str || 0);
                         item.def = Number(updatedItem.def || 0);
+                        if (updatedItem.star !== undefined && updatedItem.star !== null) {
+                            item.star = Number(updatedItem.star);
+                        } else if (payload.star !== undefined && payload.star !== null) {
+                            item.star = Number(payload.star);
+                        }
                         item.successCount = Number(updatedItem.successCount || 0);
                         item.failCount = Number(updatedItem.failCount || 0);
                         if (updatedItem.totalUpgrade !== undefined) {
@@ -7555,7 +7837,7 @@ const DROP_DATABASE = {
 };
 
 const DROP_CHANCE_TABLES = {
-  "Drop_Monster1": { "drop_rate": 100, "paper": 50, "paper2": 50, "paper3": 50, "sword_r5_07": 50, "ring_sakura": 50, "ring_emerald": 50, "shield": 80,　"sword": 80, "exp": 80, "scroll30_shield": 80, "scroll30_sword": 80, "avatar_x11_y15": 50, "proof_monster1": 80, "scroll60_shield": 50, "normal_gold": 70, "avatar": 10, "pouch": 10 }, // 50%でドロップ、そのうち20%で金塊
+  "Drop_Monster1": { "drop_rate": 100, "scroll_star": 50, "paper": 50, "paper2": 50, "paper3": 50, "sword_r5_07": 50, "ring_sakura": 50, "ring_emerald": 50, "shield": 80,　"sword": 80, "exp": 80, "scroll30_shield": 80, "scroll30_sword": 80, "avatar_x11_y15": 50, "proof_monster1": 80, "scroll60_shield": 50, "normal_gold": 70, "avatar": 10, "pouch": 10 }, // 50%でドロップ、そのうち20%で金塊
   //"Drop_Monster1": { "drop_rate": 100, "proof_monster1": 80}, // 50%でドロップ、そのうち20%で金塊
   "Drop_Monster2": { "drop_rate": 100, "normal_gold": 70, "shield": 100,　"sword": 100, "avatar_x11_y15": 80, "avatar_x07_y12": 80 },
   "Drop_Monster3": { "drop_rate": 100, "normal_gold": 50 },
@@ -10878,6 +11160,7 @@ async function loadUserInventory(userId) {
             e.name, e.display_name, e.image_name, e.atk, e.matk, e.def, 
             e.str, e.dex, e.\`int\`, e.luk, e.maxHp, e.maxMp,
             e.lv,
+            e.star, e.maxStar,
             e.totalUpgrade, e.successCount, e.failCount,
             e.totalFirstStats, e.totalALLStats
         FROM user_inventory i
@@ -10997,6 +11280,8 @@ async function loadUserInventory(userId) {
 
                 item.lv = resolvedLv;
                 item.reqLv = resolvedLv;
+                item.star = Number(row.star ?? 0);
+                item.maxStar = Number(row.maxStar ?? 0);
                 item.totalUpgrade = row.totalUpgrade ?? 7;
                 item.successCount = row.successCount ?? 0;
                 item.failCount = row.failCount ?? 0;

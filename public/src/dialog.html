@@ -1682,22 +1682,24 @@
   <div class="login-shell ac-shell" style="max-height: 96vh; overflow-y: auto; display: flex; flex-direction: column;">
 
     <!-- トップバー -->
-    <div class="ac-topbar" style="padding: 8px 14px; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center;">
-      <div>
-        <div style="display: flex; align-items: center; gap: 9px;">
-          <span class="ac-leaf-badge" aria-hidden="true">🍃</span>
-          <h2 class="ac-title" style="font-size: 18px; margin: 0;">IMG PROJECT</h2>
-        </div>
-        <p id="form-mode-desc" class="ac-subtitle" style="margin: 2px 0 0 0;">WELCOME TO THE VILLAGE GATE</p>
-      </div>
-
-      <div class="ac-status-pill">
-        <span class="ac-status-dot"></span>
-        SERVER ONLINE
-      </div>
+<div class="ac-topbar" style="padding: 8px 14px; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center;">
+  <div>
+    <div style="display: flex; align-items: center; gap: 11px;">
+      <span id="topbar-char-badge" class="ac-leaf-badge" aria-hidden="true" style="width: 44px !important; height: 44px !important; min-width: 44px !important; border-radius: 10px !important; padding: 5px !important; box-sizing: border-box !important; display: inline-flex !important; align-items: center !important; justify-content: center !important; overflow: hidden !important;">
+        <img id="topbar-wiki-img" alt="" style="width: 100% !important; height: 100% !important; max-width: 100% !important; max-height: 100% !important; object-fit: contain; display: none;">
+      </span>
+      <h2 id="topbar-domain-title" class="ac-title" style="font-size: 18px; margin: 0;">IMG PROJECT</h2>
     </div>
+    <p id="form-mode-desc" class="ac-subtitle" style="margin: 2px 0 0 0;">WELCOME TO THE VILLAGE GATE</p>
+  </div>
 
-    <!-- タブバー：ログイン / 今日の新聞 -->
+  <div class="ac-status-pill">
+    <span class="ac-status-dot"></span>
+    SERVER ONLINE
+  </div>
+</div>
+
+	<!-- タブバー：ログイン / 今日の新聞 / ランキング -->
     <div class="ac-mode-tabs" role="tablist" aria-label="ログイン画面表示切替">
       <button
         type="button"
@@ -1721,6 +1723,17 @@
       >
         <span>📰 今日の新聞</span>
       </button>
+      <button
+        type="button"
+        id="tab-btn-ranking"
+        class="ac-mode-tab-btn"
+        role="tab"
+        aria-selected="false"
+        aria-controls="login-tab-panel-ranking"
+        onclick="switchLoginOverlayTab('ranking')"
+      >
+        <span>🏆 ランキング</span>
+      </button>
     </div>
 
     <!-- タブ1：ログイン -->
@@ -1729,16 +1742,16 @@
       <div class="login-grid ac-grid" style="gap: 10px; align-items: stretch;">
 
         <!-- 左カラム：認証＆チャンネル ＋（上へ移動＆拡張した）NETWORK FEED ＋ ログイン操作 -->
-        <div class="ac-panel" style="display: flex; flex-direction: column; justify-content: space-between; gap: 8px; padding: 12px;">
+        <div class="ac-panel" style="display: flex; flex-direction: column; justify-content: space-between; gap: 8px; padding: 12px; background: linear-gradient(180deg, #faf2e1 0%, #f1e2c4 100%); border: 2px solid rgba(124, 88, 54, 0.35); border-radius: 14px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85);">
           <div>
             <div style="display: flex; flex-direction: column; gap: 7px; margin-bottom: 8px;">
               <div>
                 <label class="ac-label" style="margin-bottom: 2px;">IDENTIFIER / NAME</label>
-                <input type="text" id="user-name-input" class="login-input login-field ac-field" placeholder="プレイヤー名" maxlength="10" style="padding: 6px 10px;">
+                <input type="text" id="user-name-input" class="login-input login-field ac-field" placeholder="プレイヤー名" maxlength="10" style="padding: 6px 10px; background: #fffdf9;">
               </div>
               <div>
                 <label class="ac-label" style="margin-bottom: 2px;">PASSWORD</label>
-                <input type="password" id="user-pass-input" class="login-input login-field ac-field" placeholder="••••••••" autocomplete="new-password" style="padding: 6px 10px;">
+                <input type="password" id="user-pass-input" class="login-input login-field ac-field" placeholder="••••••••" autocomplete="new-password" style="padding: 6px 10px; background: #fffdf9;">
               </div>
             </div>
 
@@ -1754,13 +1767,13 @@
             </div>
 
             <!-- 🌟 チャンネル直下に移動し、見える件数を増やした NETWORK FEED -->
-            <div style="background: rgba(255, 253, 247, 0.75); border: 1.5px solid rgba(124, 88, 54, 0.25); border-radius: 10px; padding: 7px 8px; margin-bottom: 8px;">
+            <div style="background: rgba(255, 253, 249, 0.9); border: 1.5px solid rgba(124, 88, 54, 0.28); border-radius: 10px; padding: 7px 8px; margin-bottom: 8px;">
               <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
                 <span class="ac-label" style="margin-bottom: 0; font-size: 10px;">NETWORK FEED</span>
                 <span style="font-size: 9px; font-weight: 800; color: #2d6a30; background: #dcfce7; border: 1.5px solid #86efac; padding: 1px 7px; border-radius: 999px; font-family: monospace;">LATEST 8</span>
               </div>
 
-              <div id="login-activity-log" class="feed-ticker ac-feed" style="max-height: 150px; overflow-y: auto; padding: 5px 7px; font-size: 10px; line-height: 1.35; display: flex; flex-direction: column; gap: 3px;">
+              <div id="login-activity-log" class="feed-ticker ac-feed" style="max-height: 150px; overflow-y: auto; padding: 5px 7px; font-size: 10px; line-height: 1.35; display: flex; flex-direction: column; gap: 3px; background: #fffaf0;">
                 <div style="color: #c92a2a; display: flex; align-items: center; gap: 6px;">
                   <span style="font-size: 9px; opacity: 0.75; font-family: monospace;">[18:40]</span> PlayerB がログアウトしました
                 </div>
@@ -1798,8 +1811,8 @@
         </div>
 
         <!-- 右カラム：WIKIメイン検索 ＋ 5大情報ゲート ＋ 何しに来た？統合メニュー -->
-        <div class="ac-panel" style="display: flex; flex-direction: column; justify-content: space-between; gap: 8px; padding: 12px;">
-          <div>
+        <div class="ac-panel" style="display: flex; flex-direction: column; justify-content: space-between; gap: 8px; padding: 12px; height: 100%; box-sizing: border-box;">
+          <div style="display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0;">
             <!-- 🌟 WIKI キモの検索エリア（主役級に強調 ＋ フォーム・ボタン高さ44px統一） -->
             <section id="ac-wiki-hero-search" aria-label="Wiki検索" style="background: linear-gradient(135deg, #e8f7e4 0%, #d2f0cb 100%); border: 3px solid #2f7d33; border-radius: 14px; padding: 10px 12px; margin-bottom: 8px; box-shadow: 0 4px 0 rgba(31, 89, 34, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.85);">
               <div style="display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 7px; flex-wrap: wrap;">
@@ -1846,6 +1859,34 @@
                 <a href="//imgsearch.net/" target="_blank" rel="noopener" style="font-weight: 800; color: #1b521e; text-decoration: underline;">詳細検索ページへ →</a>
               </div>
             </section>
+			
+			<!-- 🔍 WIKI検索結果エリア（最初は非表示・ボタンクリックで表示） -->
+<div
+  id="wiki-hero-search-results"
+  aria-live="polite"
+  style="display: none; flex: 1 1 auto; flex-direction: column; min-height: 0; margin-top: 6px; margin-bottom: 4px; background: #fffdf8; border: 2px solid #2f7d33; border-radius: 12px; padding: 10px 12px; box-shadow: 0 3px 0 rgba(31, 89, 34, 0.18); box-sizing: border-box;"
+>
+  <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; padding-bottom: 6px; border-bottom: 1.5px dashed rgba(47, 125, 51, 0.3); flex-shrink: 0;">
+    <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+      <span style="font-size: 11px; font-weight: 900; color: #236327;">📄 WIKI 検索結果</span>
+      <span id="wiki-search-meta" style="font-size: 10px; font-weight: 700; color: #5c4934; font-family: monospace;"></span>
+    </div>
+    <button
+      type="button"
+      id="wiki-search-close-btn"
+      style="font-size: 10px; font-weight: 800; padding: 3px 10px; border-radius: 999px; border: 1px solid rgba(124, 88, 54, 0.35); background: #faf2e1; color: #5c4028; cursor: pointer;"
+    >
+      元のメニューに戻る ×
+    </button>
+  </div>
+
+  <div
+    id="wiki-search-results-list"
+    style="flex: 1 1 auto; min-height: 120px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; font-size: 11.5px; color: #3b2613; padding-right: 2px;"
+  >
+    <!-- ここに検索結果が入ります -->
+  </div>
+</div>
 
             <!-- 5大情報ゲート（アプリ・ゲーム・本・動画・音楽） -->
             <div class="ac-gate-section" style="margin-bottom: 8px; padding: 7px 9px;">
@@ -2063,6 +2104,27 @@
         </div>
 
         <div style="padding-top: 8px; margin-top: 8px; border-top: 2px dashed rgba(124, 88, 54, 0.25); display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+          <button type="button" class="ac-mode-tab-btn is-active" style="flex: 0 0 auto; padding: 6px 14px; font-size: 11px;" onclick="switchLoginOverlayTab('login')">
+            ← ログイン画面に戻る
+          </button>
+          <span style="font-size: 11px; font-weight: 800; letter-spacing: 1.5px; font-family: monospace; color: #7c5836;">© imgdata</span>
+        </div>
+      </div>
+    </div>
+	
+	<!-- タブ3：ランキング -->
+    <div id="login-tab-panel-ranking" class="ac-tab-panel" role="tabpanel" aria-labelledby="tab-btn-ranking" hidden>
+      <div class="ac-panel" style="padding: 12px; display: flex; flex-direction: column; gap: 10px;">
+        <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
+          <h3 style="font-size: 13px; font-weight: 900; color: #5c4028; margin: 0;">🏆 ランキング</h3>
+          <span style="font-size: 10px; font-weight: 700; color: #7c5836; font-family: monospace;">RANKING</span>
+        </div>
+
+        <div id="login-ranking-content" style="background: #fffdf9; border: 1.5px solid rgba(124, 88, 54, 0.25); border-radius: 10px; padding: 12px; font-size: 11.5px; color: #3b2613;">
+          ランキングエリア（準備中）
+        </div>
+
+        <div style="padding-top: 8px; border-top: 2px dashed rgba(124, 88, 54, 0.25); display: flex; justify-content: space-between; align-items: center; gap: 8px;">
           <button type="button" class="ac-mode-tab-btn is-active" style="flex: 0 0 auto; padding: 6px 14px; font-size: 11px;" onclick="switchLoginOverlayTab('login')">
             ← ログイン画面に戻る
           </button>

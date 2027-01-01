@@ -9624,38 +9624,103 @@ function drawItemTooltip(ctx, slot, mouseX, mouseY, hero) {
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
 
-    const catalogId = slot.item_id || slot.itemId || slot.id;
-    const catalogEntry =
-        (catalogId && typeof ITEM_CATALOG !== 'undefined' && ITEM_CATALOG[catalogId]) ||
-        (slot.type && typeof ITEM_CONFIG !== 'undefined' && ITEM_CONFIG[slot.type]) ||
-        null;
+    const candidateIds = [
+        slot.item_id,
+        slot.itemId,
+        slot.catalog_id,
+        slot.template_id,
+        slot.base_item_id,
+        slot.id
+    ].filter(v => v !== undefined && v !== null && String(v) !== '');
 
-    const slotTypeStr = String(slot.type || slot.name || slot.imageName || slot.image_name || catalogEntry?.name || '').toLowerCase();
+    let catalogEntry = null;
+    if (typeof ITEM_CATALOG !== 'undefined' && ITEM_CATALOG) {
+        for (const idKey of candidateIds) {
+            if (ITEM_CATALOG[idKey]) {
+                catalogEntry = ITEM_CATALOG[idKey];
+                break;
+            }
+            if (ITEM_CATALOG[String(idKey)]) {
+                catalogEntry = ITEM_CATALOG[String(idKey)];
+                break;
+            }
+        }
+    }
+    if (!catalogEntry && slot.type && typeof ITEM_CONFIG !== 'undefined' && ITEM_CONFIG) {
+        catalogEntry = ITEM_CONFIG[slot.type] || ITEM_CONFIG[String(slot.type)] || null;
+    }
+
+    const catalogId = candidateIds[0] ?? null;
+
+    const rawCategoryHints = [
+        slot.category,
+        slot.subCategory,
+        slot.equipType,
+        slot.slotType,
+        slot.item_type,
+        slot.type,
+        catalogEntry?.category,
+        catalogEntry?.subCategory,
+        catalogEntry?.equipType,
+        catalogEntry?.slotType,
+        catalogEntry?.item_type,
+        catalogEntry?.type,
+        slot.image_name,
+        slot.imageName,
+        catalogEntry?.image_name,
+        catalogEntry?.imageName,
+        slot.name,
+        catalogEntry?.name
+    ]
+        .filter(v => v !== undefined && v !== null && String(v).trim() !== '')
+        .map(v => String(v).trim().toLowerCase());
+
+    const slotTypeStr = String(
+        slot.type || slot.item_type || slot.name || slot.imageName || slot.image_name || catalogEntry?.name || ''
+    ).toLowerCase();
     const slotCatStr = String(slot.category || slot.item_type || catalogEntry?.category || '').toLowerCase();
 
-    // 🌟 片手剣判定（sword / sword_r5_07 などの sword_ プレフィックス / category === 'sword'）
-    const isOneHandSword = (
-        slot.type === 'sword' ||
-        slotCatStr === 'sword' ||
-        slotTypeStr === 'sword' ||
-        slotTypeStr.startsWith('sword_')
+    const matchesHint = (exactList, prefixList = []) => {
+        return rawCategoryHints.some(h =>
+            exactList.includes(h) || prefixList.some(p => h.startsWith(p))
+        );
+    };
+
+    // 🌟 片手剣判定（sword / sword_r5_07 などの sword_ プレフィックス / category === 'sword' / weapon1）
+    const isOneHandSword = matchesHint(
+        ['sword', 'onehand_sword', 'one_hand_sword', 'weapon1', 'weapon'],
+        ['sword_', 'onehand_sword_']
     );
 
-    const isRingItem = (
-        slotTypeStr === 'ring' ||
-        slotTypeStr.startsWith('ring_') ||
-        slotCatStr === 'ring'
+    // 🌟 盾判定（shield / shield_xxx などの shield_ プレフィックス / category === 'shield' / shield1）
+    const isShieldItem = matchesHint(
+        ['shield', 'shield1'],
+        ['shield_']
     );
 
-    // 装備判定の拡張（片手剣・指輪・防具類を装備扱いにする）
+    // 🌟 指輪判定
+    const isRingItem = matchesHint(
+        ['ring'],
+        ['ring_']
+    );
+
+    // 🌟 マント判定
+    const isCapeItem = matchesHint(
+        ['cape', 'mantle'],
+        ['cape_', 'mantle_']
+    );
+
+    // 装備判定の拡張（片手剣・盾・マント・指輪・防具類・図鑑の装備表記を装備扱いにする）
     const isEquipment = (
         isOneHandSword ||
-        slot.type === 'shield' ||
-        slot.type === 'cape' ||
+        isShieldItem ||
+        isCapeItem ||
         isRingItem ||
+        ['equip', 'equipment', 'weapon', 'weapon1', 'armor', 'armor1', 'sword', 'shield', 'cape', 'ring', 'helmet', 'gloves', 'shoes'].includes(slotTypeStr) ||
+        ['equip', 'equipment', 'weapon', 'weapon1', 'armor', 'armor1', 'sword', 'shield', 'cape', 'ring', 'helmet', 'gloves', 'shoes'].includes(slotCatStr) ||
         ['sword', 'shield', 'cape', 'ring', 'helmet', 'armor', 'gloves', 'shoes'].includes(slot.item_type) ||
         ['sword', 'shield', 'cape', 'ring', 'helmet', 'armor', 'gloves', 'shoes'].includes(slot.category) ||
-        String(catalogEntry?.mainCategory || '').toUpperCase() === 'EQUIP'
+        String(slot.mainCategory || catalogEntry?.mainCategory || '').toUpperCase() === 'EQUIP'
     );
 
     // --- 🌟 動的ステータス計算ロジック ---
@@ -9677,9 +9742,10 @@ function drawItemTooltip(ctx, slot, mouseX, mouseY, hero) {
     });
 
     if (isEquipment) {
-        if (totalFirstStats === undefined && catalogEntry) {
+        if (totalFirstStats === undefined) {
+            const baseSource = catalogEntry || slot;
             totalFirstStats = statKeys.reduce((acc, key) => {
-                let val = (Number(catalogEntry[key]) || 0);
+                let val = (Number(baseSource[key]) || 0);
                 if (key === 'maxHp' || key === 'maxMp') val = Math.floor(val / 10);
                 return acc + val;
             }, 0);
@@ -9692,27 +9758,76 @@ function drawItemTooltip(ctx, slot, mouseX, mouseY, hero) {
         }, 0);
     }
 
-    // --- ランク・名称解決 ---
+    // --- ランク・名称解決（DBの equipment_instances.star / maxStar を反映） ---
     let reqLevel = (slot.lv !== undefined && slot.lv !== null)
         ? parseInt(slot.lv, 10)
         : ((catalogEntry && catalogEntry.lv !== undefined && catalogEntry.lv !== null) ? parseInt(catalogEntry.lv, 10) : 7);
-    let starCount = (slot.star !== undefined) ? parseInt(slot.star, 10) : 0;
+
+    const rawStar = (slot.star !== undefined && slot.star !== null && slot.star !== '')
+        ? slot.star
+        : ((catalogEntry && catalogEntry.star !== undefined && catalogEntry.star !== null && catalogEntry.star !== '')
+            ? catalogEntry.star
+            : 0);
+    const parsedStar = parseInt(rawStar, 10);
+    let starCount = (!isNaN(parsedStar) && parsedStar > 0) ? parsedStar : 0;
+
+    const rawMaxStar = (slot.maxStar !== undefined && slot.maxStar !== null && slot.maxStar !== '')
+        ? slot.maxStar
+        : ((slot.max_star !== undefined && slot.max_star !== null && slot.max_star !== '')
+            ? slot.max_star
+            : ((catalogEntry && catalogEntry.maxStar !== undefined && catalogEntry.maxStar !== null && catalogEntry.maxStar !== '')
+                ? catalogEntry.maxStar
+                : ((catalogEntry && catalogEntry.max_star !== undefined && catalogEntry.max_star !== null && catalogEntry.max_star !== '')
+                    ? catalogEntry.max_star
+                    : 7)));
+    const parsedMaxStar = parseInt(rawMaxStar, 10);
+    let maxStarCount = (!isNaN(parsedMaxStar) && parsedMaxStar > 0) ? parsedMaxStar : 7;
+    if (starCount > maxStarCount) {
+        maxStarCount = starCount;
+    }
+    const emptyStarCount = Math.max(0, maxStarCount - starCount);
+
     let successCount = (slot.successCount !== undefined) ? parseInt(slot.successCount, 10) : 0;
 
     // 分類名の解決
     let categoryName = "装備";
     if (isEquipment) {
         const catMap = {
-            "weapon1": "武器", "shield1": "盾", "armor1": "防具",
-            "cape": "マント", "ring": "指輪", "helmet": "兜", "gloves": "手袋", "shoes": "靴"
+            "weapon": "片手剣", "weapon1": "片手剣",
+            "shield": "盾", "shield1": "盾",
+            "armor": "防具", "armor1": "防具",
+            "cape": "マント", "mantle": "マント",
+            "ring": "指輪",
+            "helmet": "兜", "hat": "兜",
+            "gloves": "手袋", "glove": "手袋",
+            "shoes": "靴", "shoe": "靴", "boots": "靴"
         };
+
+        let mappedFromHint = null;
+        for (const h of rawCategoryHints) {
+            if (catMap[h]) {
+                mappedFromHint = catMap[h];
+                break;
+            }
+            const prefixEntry = Object.entries(catMap).find(([k]) => h.startsWith(`${k}_`));
+            if (prefixEntry) {
+                mappedFromHint = prefixEntry[1];
+                break;
+            }
+        }
+
+        const explicitCatName = (typeof slot.categoryName === 'string' && slot.categoryName.trim() !== '' && slot.categoryName.trim() !== '装備')
+            ? slot.categoryName.trim()
+            : null;
+
         categoryName =
             (isOneHandSword ? "片手剣" : null) ||
-            catMap[slot.category] ||
-            catMap[slot.item_type] ||
-            catMap[catalogEntry?.category] ||
-            slot.categoryName ||
-            (isRingItem ? "指輪" : (slot.type === 'cape' ? "マント" : "装備"));
+            (isShieldItem ? "盾" : null) ||
+            (isRingItem ? "指輪" : null) ||
+            (isCapeItem ? "マント" : null) ||
+            mappedFromHint ||
+            explicitCatName ||
+            "装備";
     } else {
         const itemCat = (typeof itemCategories !== 'undefined') ? itemCategories[slot.type] : slot.category;
         if (itemCat === 'ETC') categoryName = "ETC";
@@ -9720,17 +9835,28 @@ function drawItemTooltip(ctx, slot, mouseX, mouseY, hero) {
         else categoryName = "アイテム";
     }
 
-    let baseItemName = slot.displayName || slot.display_name;
     const genericNames = ['盾', '剣', 'マント', '指輪', 'sword', 'shield', 'cape', 'ring', 'アイテム'];
+    const isUsableName = (val) => typeof val === 'string' && val.trim() !== '' && !genericNames.includes(val.trim());
 
-    if (!baseItemName || genericNames.includes(baseItemName)) {
-        if (catalogEntry) {
-            baseItemName = catalogEntry.display_name || catalogEntry.displayName || catalogEntry.name;
-        } else if (slot.type === 'cape') {
+    const rawNameCandidates = [
+        slot.displayName,
+        slot.display_name,
+        slot.item_name,
+        slot.name,
+        catalogEntry?.display_name,
+        catalogEntry?.displayName,
+        catalogEntry?.item_name,
+        catalogEntry?.name
+    ];
+
+    let baseItemName = rawNameCandidates.find(isUsableName) || null;
+
+    if (!baseItemName) {
+        if (isCapeItem) {
             baseItemName = "イデタチのマント";
         } else if (isOneHandSword) {
             baseItemName = "マニアックソード";
-        } else if (slot.type === 'shield') {
+        } else if (isShieldItem) {
             baseItemName = "トリシールド";
         } else {
             baseItemName = slot.name || "アイテム";
@@ -9807,7 +9933,7 @@ function drawItemTooltip(ctx, slot, mouseX, mouseY, hero) {
     let currentHeight = padding;
 
     if (isEquipment) {
-        if (starCount > 0) currentHeight += 18;
+        if (maxStarCount > 0) currentHeight += 20;
         currentHeight += iconSize;
         currentHeight += 14;
         currentHeight += 24;
@@ -9869,14 +9995,37 @@ function drawItemTooltip(ctx, slot, mouseX, mouseY, hero) {
     let cursorY = popupY + padding;
     let centerX = popupX + boxWidth / 2;
 
-    // 🌟 スター描画
-    if (isEquipment && starCount > 0) {
-        ctx.font = '13px sans-serif';
-        ctx.fillStyle = '#facc15';
-        ctx.textAlign = 'center';
+    // 🌟 スター描画（光っている★ ＋ 光っていない☆ を並べる）
+    if (isEquipment && maxStarCount > 0) {
+        const litStars = "★".repeat(starCount);
+        const dimStars = "☆".repeat(emptyStarCount);
+
+        ctx.save();
+        ctx.font = '14px sans-serif';
+        ctx.textAlign = 'left';
         ctx.textBaseline = 'top';
-        ctx.fillText("★".repeat(starCount), centerX, cursorY);
-        cursorY += 18;
+
+        const litWidth = litStars ? ctx.measureText(litStars).width : 0;
+        const dimWidth = dimStars ? ctx.measureText(dimStars).width : 0;
+        const totalStarWidth = litWidth + dimWidth;
+        let starX = centerX - (totalStarWidth / 2);
+
+        if (litStars) {
+            ctx.fillStyle = '#facc15';
+            ctx.shadowBlur = 8;
+            ctx.shadowColor = 'rgba(250, 204, 21, 0.75)';
+            ctx.fillText(litStars, starX, cursorY);
+            starX += litWidth;
+        }
+
+        if (dimStars) {
+            ctx.shadowBlur = 0;
+            ctx.fillStyle = 'rgba(148, 163, 184, 0.38)';
+            ctx.fillText(dimStars, starX, cursorY);
+        }
+
+        ctx.restore();
+        cursorY += 20;
     }
 
     // --- アイコンスロット ---
@@ -14685,33 +14834,68 @@ function requestWikiPhotoCatalogOnce() {
 }
 
 function resolveDropPhotoSrc(item, idKey) {
-    if (idKey && window.photoSrcMapById && typeof window.photoSrcMapById[idKey] === 'string') {
-        const mapped = window.photoSrcMapById[idKey].trim();
+    const normalizedIdKey = (idKey !== undefined && idKey !== null) ? String(idKey).trim() : '';
+
+    // 1. まずは ID から photoSrcMapById を探す
+    if (normalizedIdKey && window.photoSrcMapById && typeof window.photoSrcMapById[normalizedIdKey] === 'string') {
+        const mapped = window.photoSrcMapById[normalizedIdKey].trim();
         if (mapped) {
+            if (item) item._fixedPhotoSrc = mapped;
             return mapped;
         }
     }
+
+    // 2. アイテム自身に直接持っている画像ソースを確認
     const direct = item?.photo_src || item?.photoSrc || item?.image_url || item?.image_data || item?.photo_url || '';
     if (typeof direct === 'string' && direct.trim()) {
-        return direct.trim();
+        const trimmedDirect = direct.trim();
+        if (item) item._fixedPhotoSrc = trimmedDirect;
+        return trimmedDirect;
     }
-    // ID未確定（1匹目など）やキー不一致時のフォールバック：カタログに画像があれば1件使う
-    if (window.photoSrcMapById && typeof window.photoSrcMapById === 'object') {
-        const values = Object.values(window.photoSrcMapById).filter(v => typeof v === 'string' && v.trim());
-        if (values.length > 0) {
-            const seed = Number(item?.id) || 0;
-            return values[Math.abs(Math.floor(seed)) % values.length].trim();
+
+    // 3. clientPhotoPool から idKey に一致する写真を探す
+    if (normalizedIdKey && Array.isArray(window.clientPhotoPool) && window.clientPhotoPool.length > 0) {
+        const matched = window.clientPhotoPool.find(
+            entry => entry && String(entry.photo_id ?? entry.image_id ?? entry.wiki_image_id ?? entry.id ?? '').trim() === normalizedIdKey
+        );
+        if (matched) {
+            const matchedSrc = matched.photo_src || matched.photoSrc || matched.image_url || matched.image_data || '';
+            if (typeof matchedSrc === 'string' && matchedSrc.trim()) {
+                const trimmedMatched = matchedSrc.trim();
+                if (item) item._fixedPhotoSrc = trimmedMatched;
+                return trimmedMatched;
+            }
         }
     }
-    if (Array.isArray(window.clientPhotoPool) && window.clientPhotoPool.length > 0) {
-        const p = window.clientPhotoPool.find(entry => entry && (entry.photo_src || entry.image_url || entry.image_data));
-        if (p) {
-            return String(p.photo_src || p.image_url || p.image_data).trim();
+
+    // 4. すでにアイテムごとに確定済みのソースがあればそれを返す（パラパラ切り替わり防止）
+    if (item && typeof item._fixedPhotoSrc === 'string' && item._fixedPhotoSrc.trim()) {
+        return item._fixedPhotoSrc.trim();
+    }
+
+    // 5. idKey が未指定のときだけフォールバックで1件選ぶ（idKey があるのに未解決のときは一瞬の誤表示を防ぐため空文字を返す）
+    if (!normalizedIdKey) {
+        if (window.photoSrcMapById && typeof window.photoSrcMapById === 'object') {
+            const values = Object.values(window.photoSrcMapById).filter(v => typeof v === 'string' && v.trim());
+            if (values.length > 0) {
+                const seed = Number(item?.id) || Math.floor(Math.random() * 100000);
+                const picked = values[Math.abs(Math.floor(seed)) % values.length].trim();
+                if (item) item._fixedPhotoSrc = picked;
+                return picked;
+            }
+        }
+        if (Array.isArray(window.clientPhotoPool) && window.clientPhotoPool.length > 0) {
+            const p = window.clientPhotoPool.find(entry => entry && (entry.photo_src || entry.image_url || entry.image_data));
+            if (p) {
+                const picked = String(p.photo_src || p.image_url || p.image_data).trim();
+                if (item) item._fixedPhotoSrc = picked;
+                return picked;
+            }
         }
     }
+
     return '';
 }
-
 
 function drawPhotoSuctions(ctx, targetX, targetY, dt = 1 / 60) {
   const list = window._photoSuctionEffects;
@@ -14760,11 +14944,11 @@ function drawPhotoDropItem(ctx, item, drawSize, pulse, offset, frame) {
     const idKey = (rawId !== null && rawId !== undefined && rawId !== '') ? String(rawId) : '';
 
     if (!window.photoDropImageCache) window.photoDropImageCache = Object.create(null);
-    if (idKey) {
+    if (idKey && typeof requestWikiPhotoCatalogOnce === 'function') {
         requestWikiPhotoCatalogOnce();
     }
 
-    const src = resolveDropPhotoSrc(item, idKey);
+    const src = typeof resolveDropPhotoSrc === 'function' ? resolveDropPhotoSrc(item, idKey) : '';
     const cacheKey = idKey || (src ? `src_${src.slice(0, 48)}` : '');
 
     let photoImg = null;
@@ -14811,6 +14995,57 @@ function drawPhotoDropItem(ctx, item, drawSize, pulse, offset, frame) {
                 delete window._photoBakedCache[k];
             }
         });
+    }
+
+    // 🌟 4x4 スプライトシート（Select_FX_5_Sheet_Blue.png）枠拡大版
+    const blueSheetSrc = '//imglive.net/item_assets/Select_FX_5_Sheet_Blue.png';
+    if (!window.itemImageCache) window.itemImageCache = {};
+    if (!window.itemImageCache[blueSheetSrc]) {
+        const sheetImg = new Image();
+        sheetImg.crossOrigin = "anonymous";
+        sheetImg.src = blueSheetSrc;
+        window.itemImageCache[blueSheetSrc] = sheetImg;
+    }
+    const blueSheetImg = window.itemImageCache[blueSheetSrc];
+
+    if (
+        blueSheetImg &&
+        blueSheetImg.complete &&
+        typeof blueSheetImg.naturalWidth === 'number' &&
+        blueSheetImg.naturalWidth > 0 &&
+        typeof blueSheetImg.naturalHeight === 'number' &&
+        blueSheetImg.naturalHeight > 0
+    ) {
+        const cols = 4;
+        const rows = 4;
+        const totalFrames = cols * rows;
+        item._photoEffectTick = (item._photoEffectTick || 0) + 1;
+
+        const phaseOffset = Math.abs(Math.floor(Number(offset) || 0));
+        const animFrame = (Math.floor(item._photoEffectTick / 2) + phaseOffset) % totalFrames;
+
+        const col = animFrame % cols;
+        const row = Math.floor(animFrame / cols);
+        const cellW = blueSheetImg.naturalWidth / cols;
+        const cellH = blueSheetImg.naturalHeight / rows;
+        const effectSize = circleSize * 2.1;
+
+        ctx.save();
+        ctx.rotate(-(item.angle || 0));
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = 0.78;
+        ctx.drawImage(
+            blueSheetImg,
+            col * cellW,
+            row * cellH,
+            cellW,
+            cellH,
+            -effectSize / 2,
+            -effectSize / 2,
+            effectSize,
+            effectSize
+        );
+        ctx.restore();
     }
 
     const baked = getOrCreateBakedPhotoDrop(item, circleSize, isPhotoReady ? photoImg : null);
@@ -23498,6 +23733,14 @@ function handleEquipSlotDropTest(equipSlotType, targetIndex) {
             successRate: 0.60,
             destroyRate: 0.00,
             statBonus: { atk: 2, str: 1, def: 0 }
+        },
+        3000001: {
+            targetCategory: 'all_equip',
+            isStarScroll: true,
+            successRate: 0.60,
+            destroyRate: 0.00,
+            starBonus: 1,
+            statBonus: { atk: 0, str: 0, def: 0 }
         }
     };
 
@@ -23530,27 +23773,50 @@ function handleEquipSlotDropTest(equipSlotType, targetIndex) {
         }
     };
 
-    // 1. ドロップ先スロットと強化書の対象部位チェック
+    const isStarScroll = Boolean(scrollSpec.isStarScroll);
     const slotStr = String(equipSlotType || '').toLowerCase();
     const isShieldTarget = scrollSpec.targetCategory === 'shield';
     const isSwordSlot = ['weapon', 'sword', 'onehandsword', 'mainhand', 'equip_weapon', 'equip_sword'].includes(slotStr);
     const isShieldSlot = ['shield', 'offhand', 'subhand', 'equip_shield', 'equip_offhand'].includes(slotStr);
+    const isAnyEquipSlot = isSwordSlot || isShieldSlot || ['cape', 'ring', 'helmet', 'armor', 'gloves', 'shoes', 'equip', 'equipment', 'accessory'].includes(slotStr);
 
-    if (isShieldTarget && !isShieldSlot) {
-        logChat('この書は盾にのみ使用できます。');
-        resetGrabState();
-        return true;
-    }
-    if (!isShieldTarget && !isSwordSlot) {
-        logChat('この書は片手剣にのみ使用できます。');
-        resetGrabState();
-        return true;
+    // 1. ドロップ先スロットと強化書の対象部位チェック
+    if (isStarScroll) {
+        if (!isAnyEquipSlot) {
+            logChat('スターの書は装備スロットにのみ使用できます。');
+            resetGrabState();
+            return true;
+        }
+    } else {
+        if (isShieldTarget && !isShieldSlot) {
+            logChat('この書は盾にのみ使用できます。');
+            resetGrabState();
+            return true;
+        }
+        if (!isShieldTarget && !isSwordSlot) {
+            logChat('この書は片手剣にのみ使用できます。');
+            resetGrabState();
+            return true;
+        }
     }
 
     const matchesCategoryItem = (obj) => {
         if (!obj || typeof obj !== 'object') return false;
-        const t = String(obj.type || obj.category || obj.itemType || obj.name || '').toLowerCase();
+        const t = String(obj.type || obj.category || obj.itemType || obj.item_type || obj.name || '').toLowerCase();
         const slot = String(obj.slotType || obj.equipSlot || obj.slot || '').toLowerCase();
+
+        if (isStarScroll) {
+            const equipTokens = ['sword', 'weapon', 'shield', 'offhand', 'cape', 'mantle', 'ring', 'helmet', 'hat', 'armor', 'gloves', 'glove', 'shoes', 'shoe', 'boots', 'equip'];
+            const matchesSlot = isShieldSlot
+                ? (t.includes('shield') || slot.includes('shield') || slot.includes('offhand'))
+                : isSwordSlot
+                    ? (!t.includes('shield') && !slot.includes('shield') && !slot.includes('offhand'))
+                    : true;
+            return matchesSlot && (
+                Boolean(obj.equipment_id || obj.equipmentId) ||
+                equipTokens.some(tok => t.includes(tok) || slot.includes(tok))
+            );
+        }
 
         if (isShieldTarget) {
             return t === 'shield' || t.includes('shield') || slot.includes('shield') || slot.includes('offhand');
@@ -23561,14 +23827,20 @@ function handleEquipSlotDropTest(equipSlotType, targetIndex) {
         return t === 'sword' || t === 'weapon' || t.includes('sword') || t.includes('weapon') || slot.includes('weapon') || slot.includes('sword') || slot.includes('mainhand');
     };
 
-    // 2. 対象装備の実体を厳密に特定（片手剣なら片手剣のみ、盾なら盾のみ）
+    // 2. 対象装備の実体を厳密に特定
     let targetEquipObj = null;
     let targetEquipInvIndex = -1;
     let resolvedEquipKey = null;
 
-    const slotKeysByCategory = isShieldTarget
-        ? ['shield', 'offHand', 'subHand']
-        : ['weapon', 'sword', 'oneHandSword', 'mainHand'];
+    const slotKeysByCategory = isStarScroll
+        ? (isShieldSlot
+            ? ['shield', 'offHand', 'subHand']
+            : (isSwordSlot
+                ? ['weapon', 'sword', 'oneHandSword', 'mainHand']
+                : [equipSlotType, 'weapon', 'sword', 'shield', 'cape', 'ring', 'helmet', 'armor', 'gloves', 'shoes'].filter(Boolean)))
+        : (isShieldTarget
+            ? ['shield', 'offHand', 'subHand']
+            : ['weapon', 'sword', 'oneHandSword', 'mainHand']);
 
     if (typeof hero !== 'undefined' && hero) {
         // まず hero.equipment 側から該当カテゴリのスロットを探す
@@ -23585,7 +23857,7 @@ function handleEquipSlotDropTest(equipSlotType, targetIndex) {
 
         // 次に hero.inventory 側から該当カテゴリかつ装備中のアイテムを探す
         if (Array.isArray(hero.inventory)) {
-            targetEquipInvIndex = hero.inventory.findIndex((inv, idx) => {
+            targetEquipInvIndex = hero.inventory.findIndex((inv) => {
                 if (!inv || typeof inv !== 'object') return false;
                 if (!inv.isEquipped && !inv.equipped) return false;
                 if (!matchesCategoryItem(inv)) return false;
@@ -23613,6 +23885,7 @@ function handleEquipSlotDropTest(equipSlotType, targetIndex) {
                         atk: targetEquipObj.atk ?? invObj.atk,
                         str: targetEquipObj.str ?? invObj.str,
                         def: targetEquipObj.def ?? invObj.def,
+                        star: targetEquipObj.star ?? invObj.star,
                         successCount: targetEquipObj.successCount ?? invObj.successCount,
                         failCount: targetEquipObj.failCount ?? invObj.failCount
                     });
@@ -23626,7 +23899,11 @@ function handleEquipSlotDropTest(equipSlotType, targetIndex) {
     }
 
     if (!targetEquipObj || typeof targetEquipObj !== 'object' || !matchesCategoryItem(targetEquipObj)) {
-        logChat(isShieldTarget ? '強化対象の盾が装備されていません。' : '強化対象の片手剣が装備されていません。');
+        if (isStarScroll) {
+            logChat('スターの書を貼る装備が装備されていません。');
+        } else {
+            logChat(isShieldTarget ? '強化対象の盾が装備されていません。' : '強化対象の片手剣が装備されていません。');
+        }
         resetGrabState();
         return true;
     }
@@ -23635,13 +23912,14 @@ function handleEquipSlotDropTest(equipSlotType, targetIndex) {
     const usedUpgradeCount = Number(targetEquipObj.successCount || 0) + Number(targetEquipObj.failCount || 0);
     const remainUpgrade = Math.max(0, totalUpgradeMax - usedUpgradeCount);
 
-    if (remainUpgrade <= 0) {
+    // スター書はアップグレード可能回数を消費しないため、通常強化書のみ残り回数チェック
+    if (!isStarScroll && remainUpgrade <= 0) {
         resetGrabState();
         return true;
     }
 
     // 3. 強化書のスペック定義
-    const defaultLabel = isShieldTarget ? '盾' : '片手剣';
+    const defaultLabel = isShieldTarget ? '盾' : (isSwordSlot ? '片手剣' : '装備');
     const equipName = targetEquipObj.displayName || targetEquipObj.name || targetEquipObj.type || defaultLabel;
     const equipInstanceId = targetEquipObj.instanceId || null;
     const resolvedEquipId =
@@ -23674,12 +23952,17 @@ function handleEquipSlotDropTest(equipSlotType, targetIndex) {
     const bonusAtk = Number(scrollSpec.statBonus.atk || 0);
     const bonusStr = Number(scrollSpec.statBonus.str || 0);
     const bonusDef = Number(scrollSpec.statBonus.def || 0);
+    const bonusStar = Number(scrollSpec.starBonus || 0);
 
     if (isSuccess) {
-        targetEquipObj.atk = Number(targetEquipObj.atk || 0) + bonusAtk;
-        targetEquipObj.str = Number(targetEquipObj.str || 0) + bonusStr;
-        targetEquipObj.def = Number(targetEquipObj.def || 0) + bonusDef;
-        targetEquipObj.successCount = Number(targetEquipObj.successCount || 0) + 1;
+        if (isStarScroll) {
+            targetEquipObj.star = Number(targetEquipObj.star || 0) + bonusStar;
+        } else {
+            targetEquipObj.atk = Number(targetEquipObj.atk || 0) + bonusAtk;
+            targetEquipObj.str = Number(targetEquipObj.str || 0) + bonusStr;
+            targetEquipObj.def = Number(targetEquipObj.def || 0) + bonusDef;
+            targetEquipObj.successCount = Number(targetEquipObj.successCount || 0) + 1;
+        }
 
         if (targetEquipInvIndex !== -1 && Array.isArray(hero.inventory)) {
             hero.inventory[targetEquipInvIndex] = targetEquipObj;
@@ -23700,17 +23983,24 @@ function handleEquipSlotDropTest(equipSlotType, targetIndex) {
             playEffect(soundBuffers.enhanceSuccess, 0.5);
         }
 
-        const bonusParts = [];
-        if (bonusAtk > 0) bonusParts.push(`物理攻撃力+${bonusAtk}`);
-        if (bonusStr > 0) bonusParts.push(`STR+${bonusStr}`);
-        if (bonusDef > 0) bonusParts.push(`物理防御力+${bonusDef}`);
-        const bonusText = bonusParts.length > 0 ? `（${bonusParts.join(', ')}）` : '';
+        if (isStarScroll) {
+            logChat(`★ スターが宿り、${equipName} のスターが +${bonusStar} されました！（現在 ★${targetEquipObj.star}）`);
+        } else {
+            const bonusParts = [];
+            if (bonusAtk > 0) bonusParts.push(`物理攻撃力+${bonusAtk}`);
+            if (bonusStr > 0) bonusParts.push(`STR+${bonusStr}`);
+            if (bonusDef > 0) bonusParts.push(`物理防御力+${bonusDef}`);
+            const bonusText = bonusParts.length > 0 ? `（${bonusParts.join(', ')}）` : '';
 
-        logChat(`✨ 書が光り輝き、神秘的な力が ${equipName} に伝わりました。${bonusText}`);
+            logChat(`✨ 書が光り輝き、神秘的な力が ${equipName} に伝わりました。${bonusText}`);
+        }
     } else {
-        targetEquipObj.failCount = Number(targetEquipObj.failCount || 0) + 1;
-        const effectiveDestroyRate = Number(scrollSpec.destroyRate || 0);
-        isDestroyed = effectiveDestroyRate > 0 && (Math.random() < effectiveDestroyRate);
+        // スター書は失敗しても破壊されず、アップグレード可能回数（failCount）も消費しない
+        if (!isStarScroll) {
+            targetEquipObj.failCount = Number(targetEquipObj.failCount || 0) + 1;
+            const effectiveDestroyRate = Number(scrollSpec.destroyRate || 0);
+            isDestroyed = effectiveDestroyRate > 0 && (Math.random() < effectiveDestroyRate);
+        }
 
         if (targetEquipInvIndex !== -1 && Array.isArray(hero.inventory)) {
             hero.inventory[targetEquipInvIndex] = targetEquipObj;
@@ -23733,6 +24023,8 @@ function handleEquipSlotDropTest(equipSlotType, targetIndex) {
                 hero.equipment[resolvedEquipKey] = null;
             }
             logChat(`💥 呪いにより ${equipName} は跡形もなく破壊されました…。`);
+        } else if (isStarScroll) {
+            logChat(`💨 スターは宿りませんでしたが、${equipName} は無事でした（アップグレード回数は減りません）。`);
         } else {
             logChat(`💨 書が光り輝きましたが、${equipName} には何の変化も起きませんでした。`);
         }
@@ -23748,15 +24040,18 @@ function handleEquipSlotDropTest(equipSlotType, targetIndex) {
             remainingScrollCount,
             equipmentId: resolvedEquipId,
             instanceId: equipInstanceId,
-            equipSlotType: resolvedEquipKey || (isShieldTarget ? 'shield' : 'weapon'),
+            equipSlotType: resolvedEquipKey || equipSlotType || (isShieldTarget ? 'shield' : 'weapon'),
             targetIndex: targetEquipInvIndex !== -1 ? targetEquipInvIndex : targetIndex,
             scrollSlotIndex: grabbedSlotIdx,
             equipInvIndex: targetEquipInvIndex,
+            isStarScroll,
             isSuccess,
             isDestroyed,
+            star: Number(targetEquipObj.star || 0),
             statBonus: isSuccess ? scrollSpec.statBonus : null,
             updatedItem: isDestroyed ? null : Object.assign({}, targetEquipObj, {
                 equipment_id: resolvedEquipId,
+                star: Number(targetEquipObj.star || 0),
                 slot_index: targetEquipInvIndex !== -1 ? targetEquipInvIndex : targetEquipObj.slot_index
             })
         });
@@ -24513,3 +24808,599 @@ function drawCurrentChannel() {
     }
 }
 */
+
+(function () {
+  const overlay = document.getElementById('login-overlay');
+  const shell = overlay ? overlay.querySelector('.login-shell.ac-shell') : null;
+  const loginPanel = document.getElementById('login-tab-panel-login');
+  const newsPanel = document.getElementById('login-tab-panel-news');
+  const rankingPanel = document.getElementById('login-tab-panel-ranking');
+  const loginBtn = document.getElementById('tab-btn-login');
+  const newsBtn = document.getElementById('tab-btn-news');
+  const rankingBtn = document.getElementById('tab-btn-ranking');
+  if (!overlay || !shell || !loginPanel) return;
+
+  const secondaryPanels = [newsPanel, rankingPanel].filter(Boolean);
+  const secondaryBtns = [newsBtn, rankingBtn].filter(Boolean);
+
+  let lockedHeight = 0;
+  let isApplying = false;
+
+  function isPanelVisible(panel) {
+    if (!panel) return false;
+    if (panel.hasAttribute('hidden')) return false;
+    const style = window.getComputedStyle(panel);
+    return style.display !== 'none' && style.visibility !== 'hidden';
+  }
+
+  function isSecondaryTabActive() {
+    if (secondaryBtns.some((btn) => btn.getAttribute('aria-selected') === 'true' || btn.classList.contains('is-active'))) {
+      return true;
+    }
+    return secondaryPanels.some((panel) => isPanelVisible(panel));
+  }
+
+  function isOverlayVisible() {
+    const style = window.getComputedStyle(overlay);
+    return style.display !== 'none' && style.visibility !== 'hidden';
+  }
+
+  function captureLoginHeight() {
+    if (!isOverlayVisible() || isSecondaryTabActive()) return lockedHeight;
+
+    // 固定解除した状態で実際のログインタブ外枠高さを計測
+    shell.style.removeProperty('height');
+    shell.style.removeProperty('min-height');
+    shell.style.setProperty('max-height', '96vh', 'important');
+
+    const rect = shell.getBoundingClientRect();
+    const maxCap = Math.floor(window.innerHeight * 0.96);
+    const measured = Math.min(Math.round(rect.height), maxCap);
+
+    if (measured > 200) {
+      lockedHeight = measured;
+      shell.dataset.loginLockedHeight = String(measured);
+    }
+    return lockedHeight;
+  }
+
+  function enforceHeight() {
+    if (isApplying) return;
+    isApplying = true;
+    try {
+      if (!isOverlayVisible()) return;
+
+      if (isSecondaryTabActive()) {
+        const h = lockedHeight || Number(shell.dataset.loginLockedHeight) || captureLoginHeight();
+        if (h > 200) {
+          const px = `${h}px`;
+          if (shell.style.getPropertyValue('height') !== px) {
+            shell.style.setProperty('height', px, 'important');
+          }
+          if (shell.style.getPropertyValue('min-height') !== px) {
+            shell.style.setProperty('min-height', px, 'important');
+          }
+          if (shell.style.getPropertyValue('max-height') !== px) {
+            shell.style.setProperty('max-height', px, 'important');
+          }
+        }
+      } else {
+        shell.style.removeProperty('height');
+        shell.style.removeProperty('min-height');
+        shell.style.setProperty('max-height', '96vh', 'important');
+        captureLoginHeight();
+      }
+    } finally {
+      isApplying = false;
+    }
+  }
+
+  function runSync() {
+    if (!isSecondaryTabActive()) {
+      captureLoginHeight();
+    }
+    enforceHeight();
+    requestAnimationFrame(() => {
+      if (!isSecondaryTabActive()) captureLoginHeight();
+      enforceHeight();
+    });
+  }
+
+  if (typeof window.switchLoginOverlayTab === 'function' && !window.switchLoginOverlayTab._heightGuardWrapped) {
+    const origSwitch = window.switchLoginOverlayTab;
+    window.switchLoginOverlayTab = function (tabName) {
+      if (tabName === 'login' && !isSecondaryTabActive()) {
+        captureLoginHeight();
+      }
+      const res = origSwitch.apply(this, arguments);
+      runSync();
+      setTimeout(runSync, 30);
+      setTimeout(runSync, 120);
+      return res;
+    };
+    window.switchLoginOverlayTab._heightGuardWrapped = true;
+  }
+
+  const attrObserver = new MutationObserver(() => {
+    runSync();
+  });
+  attrObserver.observe(overlay, { attributes: true, attributeFilter: ['style', 'class'] });
+  attrObserver.observe(loginPanel, { attributes: true, attributeFilter: ['hidden', 'style', 'class'] });
+  secondaryPanels.forEach((panel) => {
+    attrObserver.observe(panel, { attributes: true, attributeFilter: ['hidden', 'style', 'class'] });
+  });
+  if (loginBtn) attrObserver.observe(loginBtn, { attributes: true, attributeFilter: ['aria-selected', 'class'] });
+  secondaryBtns.forEach((btn) => {
+    attrObserver.observe(btn, { attributes: true, attributeFilter: ['aria-selected', 'class'] });
+  });
+
+  if (typeof ResizeObserver !== 'undefined') {
+    const ro = new ResizeObserver(() => {
+      if (isApplying) return;
+      if (!isSecondaryTabActive()) {
+        captureLoginHeight();
+      } else {
+        const h = lockedHeight || Number(shell.dataset.loginLockedHeight);
+        if (h > 200 && Math.round(shell.getBoundingClientRect().height) !== h) {
+          enforceHeight();
+        }
+      }
+    });
+    ro.observe(shell);
+  }
+
+  window.addEventListener('resize', () => {
+    lockedHeight = 0;
+    delete shell.dataset.loginLockedHeight;
+    runSync();
+  });
+
+  document.addEventListener('click', (e) => {
+    if (e.target && e.target.closest('#tab-btn-login, #tab-btn-news, #tab-btn-ranking, [onclick*="switchLoginOverlayTab"]')) {
+      runSync();
+      setTimeout(runSync, 50);
+    }
+  });
+
+  runSync();
+})();
+
+(function () {
+  const searchBtn = document.getElementById('wiki-hero-search-btn');
+  const searchInput = document.getElementById('wiki-hero-search-input');
+  const resultsBox = document.getElementById('wiki-hero-search-results');
+  const resultsList = document.getElementById('wiki-search-results-list');
+  const metaLabel = document.getElementById('wiki-search-meta');
+  const closeBtn = document.getElementById('wiki-search-close-btn');
+  const scopeContainer = document.getElementById('ac-wiki-search-scope');
+
+  // 非表示にするエリア（情報ゲート / 何しに来た？）
+  const gateSection = document.querySelector('#login-tab-panel-login .ac-gate-section');
+  const purposeBox = document.querySelector('#login-tab-panel-login .purpose-box.ac-purpose-box');
+
+  if (!searchBtn || !searchInput || !resultsBox || !resultsList) return;
+
+  let currentScope = 'all';
+  let searchSeq = 0;
+
+  if (scopeContainer) {
+    scopeContainer.addEventListener('click', (e) => {
+      const btn = e.target.closest('.ac-wiki-scope-btn');
+      if (!btn) return;
+      currentScope = btn.dataset.scope || 'all';
+      scopeContainer.querySelectorAll('.ac-wiki-scope-btn').forEach((el) => {
+        const active = el === btn;
+        el.classList.toggle('is-active', active);
+        el.style.background = active ? '#236327' : '#ffffff';
+        el.style.color = active ? '#ffffff' : '#235327';
+        el.style.borderColor = active ? '#236327' : '#68a36c';
+      });
+    });
+  }
+
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  const rightPanel = resultsBox.closest('.ac-panel');
+  let savedRightPanelHeight = 0;
+
+  function setSearchMode(isSearching) {
+    if (isSearching) {
+      // 情報ゲート等を隠す「前」に現在の右カラムの高さを記憶して固定
+      if (rightPanel && resultsBox.style.display === 'none') {
+        const rect = rightPanel.getBoundingClientRect();
+        if (rect.height > 100) {
+          savedRightPanelHeight = Math.round(rect.height);
+          rightPanel.style.minHeight = `${savedRightPanelHeight}px`;
+        }
+      }
+      resultsBox.style.display = 'flex';
+      if (gateSection) gateSection.style.display = 'none';
+      if (purposeBox) purposeBox.style.display = 'none';
+    } else {
+      // 元のメニューに戻る時に高さ固定を解除
+      resultsBox.style.display = 'none';
+      if (gateSection) gateSection.style.display = '';
+      if (purposeBox) purposeBox.style.display = '';
+      if (rightPanel) {
+        rightPanel.style.minHeight = '';
+      }
+      savedRightPanelHeight = 0;
+    }
+  }
+
+  function buildExcerpt(text, keyword) {
+    if (!text) return '';
+    const plain = String(text).replace(/\s+/g, ' ').trim();
+    if (!plain) return '';
+    if (!keyword) {
+      return plain.length > 60 ? `${plain.slice(0, 60)}…` : plain;
+    }
+    const lowerPlain = plain.toLowerCase();
+    const lowerKw = keyword.toLowerCase();
+    const idx = lowerPlain.indexOf(lowerKw);
+    if (idx === -1) {
+      return plain.length > 60 ? `${plain.slice(0, 60)}…` : plain;
+    }
+    const start = Math.max(0, idx - 16);
+    const end = Math.min(plain.length, idx + keyword.length + 34);
+    const prefix = start > 0 ? '…' : '';
+    const suffix = end < plain.length ? '…' : '';
+    return `${prefix}${plain.slice(start, end)}${suffix}`;
+  }
+
+  function renderCombinedResults(keyword, items) {
+    if (!Array.isArray(items) || items.length === 0) {
+      const trimmedKeyword = (keyword || '').trim();
+      const createHref = trimmedKeyword
+        ? `/wiki/new?title=${encodeURIComponent(trimmedKeyword)}`
+        : '/wiki/new';
+      const createLabel = trimmedKeyword
+        ? `「${escapeHtml(trimmedKeyword)}」のページを作成`
+        : '新しいページを作成';
+
+      resultsList.innerHTML = `
+        <div style="background: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 8px; padding: 10px 12px; color: #475569;">
+          <div style="font-size: 11px; margin-bottom: 6px;">
+            ${trimmedKeyword
+              ? `「${escapeHtml(trimmedKeyword)}」に一致するページ・コラム・シリーズ・アプリは見つかりませんでした。`
+              : '一致するページ・コラム・シリーズ・アプリは見つかりませんでした。'}
+          </div>
+          <a href="${escapeHtml(createHref)}"
+             data-create-title="${escapeHtml(trimmedKeyword)}"
+             style="display: inline-block; font-size: 10.5px; font-weight: 700; color: #236327; text-decoration: none; padding: 4px 8px; background: #ffffff; border: 1px solid #b7dfb0; border-radius: 6px;">
+            + ${createLabel}
+          </a>
+        </div>
+      `;
+      return;
+    }
+
+    resultsList.innerHTML = items.map((item) => {
+      const resultType = item.resultType || 'page';
+      const readingText = item.reading ? `（${item.reading}）` : '';
+
+      if (resultType === 'app') {
+        const titleText = item.title || '無題アプリ';
+        const appHref = item.app_url
+          ? item.app_url
+          : (item.app_id ? `/app/${encodeURIComponent(item.app_id)}` : '#');
+        const isExternal = /^https?:\/\//i.test(appHref);
+        const summaryExcerpt = buildExcerpt(item.summary, keyword);
+        const subInfo = item.category
+          ? `カテゴリ: ${item.category}${summaryExcerpt ? ` / ${summaryExcerpt}` : ''}`
+          : summaryExcerpt;
+
+        return `
+          <a href="${escapeHtml(appHref)}"
+             ${isExternal ? 'target="_blank" rel="noopener noreferrer"' : ''}
+             data-result-type="app"
+             data-app-id="${escapeHtml(item.app_id || '')}"
+             style="display: block; text-decoration: none; background: #f0fdfa; border: 1px solid #99f6e4; border-radius: 8px; padding: 9px 12px; margin-bottom: 6px; color: inherit;">
+            <div style="display: flex; justify-content: space-between; align-items: baseline; gap: 8px;">
+              <div style="font-weight: 900; color: #0f766e; font-size: 12.5px;">
+                <span style="display: inline-block; font-size: 9.5px; font-weight: 800; background: #ccfbf1; color: #115e59; padding: 1px 6px; border-radius: 4px; margin-right: 5px; vertical-align: middle;">アプリ</span>
+                ${escapeHtml(titleText)}
+              </div>
+              ${item.category ? `
+                <span style="font-size: 10px; color: #0f766e; white-space: nowrap;">
+                  ${escapeHtml(item.category)}
+                </span>
+              ` : ''}
+            </div>
+            ${subInfo ? `
+              <div style="font-size: 10.5px; color: #334155; margin-top: 3px;">
+                ${escapeHtml(subInfo)}
+              </div>
+            ` : ''}
+            <div style="font-size: 10px; color: #6b7280; margin-top: 3px;">
+              ID: ${escapeHtml(item.app_id || '')}
+            </div>
+          </a>
+        `;
+      }
+
+      if (resultType === 'series') {
+        const titleText = item.title || '無題シリーズ';
+        const serHref = item.series_id ? `/series/${encodeURIComponent(item.series_id)}` : '#';
+        const descExcerpt = buildExcerpt(item.description, keyword);
+        const subInfo = item.category ? `カテゴリ: ${item.category}${descExcerpt ? ` / ${descExcerpt}` : ''}` : descExcerpt;
+
+        return `
+          <a href="${escapeHtml(serHref)}"
+             data-result-type="series"
+             data-series-id="${escapeHtml(item.series_id || '')}"
+             style="display: block; text-decoration: none; background: #fdf7ff; border: 1px solid #e9d5ff; border-radius: 8px; padding: 9px 12px; margin-bottom: 6px; color: inherit;">
+            <div style="display: flex; justify-content: space-between; align-items: baseline; gap: 8px;">
+              <div style="font-weight: 900; color: #6b21a8; font-size: 12.5px;">
+                <span style="display: inline-block; font-size: 9.5px; font-weight: 800; background: #f3e8ff; color: #6b21a8; padding: 1px 6px; border-radius: 4px; margin-right: 5px; vertical-align: middle;">シリーズ</span>
+                ${escapeHtml(titleText)}
+                ${readingText ? `<span style="font-weight: 600; color: #8648c4; font-size: 11px;">${escapeHtml(readingText)}</span>` : ''}
+              </div>
+              <span style="font-size: 10px; color: #64748b; white-space: nowrap;">
+                PT: ${Number(item.total_pt || 0)}
+              </span>
+            </div>
+            ${subInfo ? `
+              <div style="font-size: 10.5px; color: #4a3520; margin-top: 3px;">
+                ${escapeHtml(subInfo)}
+              </div>
+            ` : ''}
+            <div style="font-size: 10px; color: #6b7280; margin-top: 3px;">
+              ID: ${escapeHtml(item.series_id || '')}
+            </div>
+          </a>
+        `;
+      }
+
+      if (resultType === 'column') {
+        const titleText = item.title || '無題コラム';
+        const colHref = item.column_id ? `/column/${encodeURIComponent(item.column_id)}` : '#';
+        const excerpt = buildExcerpt(item.body, keyword);
+        const subInfo = item.category ? `カテゴリ: ${item.category}` : excerpt;
+
+        return `
+          <a href="${escapeHtml(colHref)}"
+             data-result-type="column"
+             data-column-id="${escapeHtml(item.column_id || '')}"
+             style="display: block; text-decoration: none; background: #f5f8ff; border: 1px solid #c7d7fe; border-radius: 8px; padding: 9px 12px; margin-bottom: 6px; color: inherit;">
+            <div style="display: flex; justify-content: space-between; align-items: baseline; gap: 8px;">
+              <div style="font-weight: 900; color: #1d4ed8; font-size: 12.5px;">
+                <span style="display: inline-block; font-size: 9.5px; font-weight: 800; background: #dbeafe; color: #1e40af; padding: 1px 6px; border-radius: 4px; margin-right: 5px; vertical-align: middle;">コラム</span>
+                ${escapeHtml(titleText)}
+                ${readingText ? `<span style="font-weight: 600; color: #3b66b5; font-size: 11px;">${escapeHtml(readingText)}</span>` : ''}
+              </div>
+              <span style="font-size: 10px; color: #64748b; white-space: nowrap;">
+                PT: ${Number(item.total_pt || 0)}
+              </span>
+            </div>
+            ${subInfo ? `
+              <div style="font-size: 10.5px; color: #334155; margin-top: 3px;">
+                ${escapeHtml(subInfo)}
+              </div>
+            ` : ''}
+            <div style="font-size: 10px; color: #6b7280; margin-top: 3px;">
+              ID: ${escapeHtml(item.column_id || '')}
+            </div>
+          </a>
+        `;
+      }
+
+      const titleText = item.title || '無題ページ';
+      const pageHref = item.page_id ? `/wiki/${encodeURIComponent(item.page_id)}` : '#';
+      const subText = item.subtitle || item.label_text || item.logo_text || '';
+
+      return `
+        <a href="${escapeHtml(pageHref)}"
+           data-result-type="page"
+           data-page-id="${escapeHtml(item.page_id || '')}"
+           style="display: block; text-decoration: none; background: #f4fbf2; border: 1px solid #b7dfb0; border-radius: 8px; padding: 9px 12px; margin-bottom: 6px; color: inherit;">
+          <div style="display: flex; justify-content: space-between; align-items: baseline; gap: 8px;">
+            <div style="font-weight: 900; color: #236327; font-size: 12.5px;">
+              <span style="display: inline-block; font-size: 9.5px; font-weight: 800; background: #dcfce7; color: #166534; padding: 1px 6px; border-radius: 4px; margin-right: 5px; vertical-align: middle;">ページ</span>
+              ${escapeHtml(titleText)}
+              ${readingText ? `<span style="font-weight: 600; color: #4c7c50; font-size: 11px;">${escapeHtml(readingText)}</span>` : ''}
+            </div>
+            <span style="font-size: 10px; color: #64748b; white-space: nowrap;">
+              PT: ${Number(item.total_pt || 0)}
+            </span>
+          </div>
+          ${subText ? `
+            <div style="font-size: 10.5px; color: #4a3520; margin-top: 3px;">
+              ${escapeHtml(subText)}
+            </div>
+          ` : ''}
+          <div style="font-size: 10px; color: #6b7280; margin-top: 3px;">
+            ID: ${escapeHtml(item.page_id || '')}
+          </div>
+        </a>
+      `;
+    }).join('');
+  }
+
+  async function openAndRenderSearch() {
+    const keyword = searchInput.value.trim();
+    const currentSeq = ++searchSeq;
+    setSearchMode(true);
+
+    if (metaLabel) {
+      metaLabel.textContent = `条件: ${currentScope} / キーワード: ${keyword || '（未入力）'} / 検索中...`;
+    }
+
+    resultsList.innerHTML = `
+      <div style="background: #f4fbf2; border: 1px solid #b7dfb0; border-radius: 8px; padding: 10px 12px; font-size: 11px; color: #236327;">
+        ページ・コラム・シリーズ・アプリを検索しています...
+      </div>
+    `;
+
+    try {
+      const params = new URLSearchParams();
+      if (keyword) params.set('q', keyword);
+      if (currentScope) params.set('scope', currentScope);
+
+      const res = await fetch(`/api/wiki-search?${params.toString()}`, {
+        cache: 'no-store'
+      });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+      const data = await res.json();
+      if (currentSeq !== searchSeq) return;
+
+      const items = Array.isArray(data.results)
+        ? data.results
+        : [
+            ...(Array.isArray(data.pages) ? data.pages.map((p) => ({ ...p, resultType: 'page' })) : []),
+            ...(Array.isArray(data.columns) ? data.columns.map((c) => ({ ...c, resultType: 'column' })) : []),
+            ...(Array.isArray(data.series) ? data.series.map((s) => ({ ...s, resultType: 'series' })) : []),
+            ...(Array.isArray(data.apps) ? data.apps.map((a) => ({ ...a, resultType: 'app' })) : [])
+          ];
+
+      const pageCount = typeof data.pageCount === 'number'
+        ? data.pageCount
+        : items.filter((i) => i.resultType === 'page').length;
+      const columnCount = typeof data.columnCount === 'number'
+        ? data.columnCount
+        : items.filter((i) => i.resultType === 'column').length;
+      const seriesCount = typeof data.seriesCount === 'number'
+        ? data.seriesCount
+        : items.filter((i) => i.resultType === 'series').length;
+      const appCount = typeof data.appCount === 'number'
+        ? data.appCount
+        : items.filter((i) => i.resultType === 'app').length;
+
+      if (metaLabel) {
+        metaLabel.textContent = `条件: ${currentScope} / キーワード: ${keyword || '（未入力）'} / ${items.length}件（ページ:${pageCount} / コラム:${columnCount} / シリーズ:${seriesCount} / アプリ:${appCount}）`;
+      }
+      renderCombinedResults(keyword, items);
+    } catch (err) {
+      if (currentSeq !== searchSeq) return;
+      if (metaLabel) {
+        metaLabel.textContent = `条件: ${currentScope} / キーワード: ${keyword || '（未入力）'} / エラー`;
+      }
+      resultsList.innerHTML = `
+        <div style="background: #fef2f2; border: 1px solid #fecaca; border-radius: 8px; padding: 10px 12px; font-size: 11px; color: #991b1b;">
+          検索中にエラーが発生しました。APIエンドポイント（/api/wiki-search）を確認してください。
+        </div>
+      `;
+    }
+  }
+
+  searchBtn.addEventListener('click', openAndRenderSearch);
+
+  searchInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      openAndRenderSearch();
+    }
+  });
+
+  document.querySelectorAll('.ac-wiki-quick-tag').forEach((tagBtn) => {
+    tagBtn.addEventListener('click', () => {
+      const q = tagBtn.dataset.query || tagBtn.textContent.replace(/^#/, '').trim();
+      searchInput.value = q;
+      openAndRenderSearch();
+    });
+  });
+
+  if (closeBtn) {
+    closeBtn.addEventListener('click', () => {
+      setSearchMode(false);
+    });
+  }
+})();
+
+(function updateTopbarDomainTitle() {
+    const titleEl = document.getElementById('topbar-domain-title');
+    if (!titleEl) return;
+
+    const rawHost = (window.location && window.location.hostname) ? String(window.location.hostname).trim() : '';
+    const isLocalHost =
+      !rawHost ||
+      rawHost === 'localhost' ||
+      rawHost === '127.0.0.1' ||
+      rawHost === '0.0.0.0' ||
+      rawHost === '[::1]' ||
+      rawHost.endsWith('.local');
+
+    titleEl.textContent = isLocalHost ? 'localhost' : rawHost;
+  })();
+
+  (function applyRandomWikiImageBadge() {
+    const badgeEl = document.getElementById('topbar-char-badge');
+    const wikiImg = document.getElementById('topbar-wiki-img');
+    if (!badgeEl || !wikiImg) return;
+
+    const fallbackToLeaf = () => {
+      wikiImg.style.display = 'none';
+      badgeEl.textContent = '🍃';
+    };
+
+    // image_data の形式を判定して img.src に使える文字列へ変換
+    const normalizeImageData = (raw) => {
+      if (!raw) return null;
+
+      // Buffer / Uint8Array 形式で返ってきた場合の対応
+      if (typeof raw === 'object' && Array.isArray(raw.data)) {
+        const bytes = new Uint8Array(raw.data);
+        let binary = '';
+        for (let i = 0; i < bytes.length; i++) {
+          binary += String.fromCharCode(bytes[i]);
+        }
+        return `data:image/png;base64,${btoa(binary)}`;
+      }
+
+      const str = String(raw).trim();
+      if (!str) return null;
+
+      // すでに data: URL または http(s): / 相対パスになっている場合
+      if (
+        str.startsWith('data:image/') ||
+        str.startsWith('http://') ||
+        str.startsWith('https://') ||
+        str.startsWith('/') ||
+        str.startsWith('./')
+      ) {
+        return str;
+      }
+
+      // プレフィックス無しの Base64 文字列だった場合
+      const cleanBase64 = str.replace(/\s+/g, '');
+      const mime = cleanBase64.startsWith('/9j/')
+        ? 'image/jpeg'
+        : cleanBase64.startsWith('R0lGOD')
+          ? 'image/gif'
+          : cleanBase64.startsWith('UklGR')
+            ? 'image/webp'
+            : 'image/png';
+
+      return `data:${mime};base64,${cleanBase64}`;
+    };
+
+    fetch('/api/random-wiki-image', { cache: 'no-store' })
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      })
+      .then((data) => {
+        const src = normalizeImageData(data && data.image_data);
+        if (!src) {
+          fallbackToLeaf();
+          return;
+        }
+
+        wikiImg.onload = () => {
+          wikiImg.style.display = 'block';
+        };
+        wikiImg.onerror = fallbackToLeaf;
+        wikiImg.src = src;
+      })
+      .catch(() => {
+        fallbackToLeaf();
+      });
+  })();

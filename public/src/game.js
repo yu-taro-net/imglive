@@ -6036,44 +6036,77 @@ function renderZukanList(category) {
 
     // フィルタリング処理（categoryが'all'ならそのまま、それ以外ならtypeで絞り込み）
     // ※DBの item.type と、タブの data-category が一致している前提です
-    const filteredItems = (category === 'all') 
-        ? currentZukanItems 
+    const filteredItems = (category === 'all')
+        ? currentZukanItems
         : currentZukanItems.filter(item => item.type === category);
 
     filteredItems.forEach(item => {
-    const row = document.createElement('div');
-    row.className = "shop-item-row-div zukan-row";
-    
-    // 画像パスが空の場合の予備（デフォルト画像）
-    //const imgSrc = item.image_path ? `/images/items/${item.image_name}.png` : '/images/default_icon.png';
-	const imgSrc = `${IMAGE_DOMAIN}item_assets/${item.image_name}.png`;
-	
-    row.innerHTML = `
-        <img src="${imgSrc}" class="zukan-thumb" alt="icon">
-        <div style="width:72px; font-size:10px; color:#888; white-space:nowrap; flex-shrink:0;">ID:${item.item_id}</div>
-        <div style="flex-grow:1; font-weight:bold;">${item.display_name}</div>
-        <div style="font-size:10px; color:#666; width:80px; text-align:right;">${item.name}</div>
-    `;
-    
-    row.onclick = () => console.log("🔍 クリックしたアイテム詳細:", item);
-	// 💡 マウスを乗せた瞬間に、薄いデータとカタログデータを合体させる！
-row.onmouseenter = () => {
-    // 1. カタログが存在するか確認（エラー回避）
-    const catalog = (typeof window.ITEM_CATALOG !== 'undefined') ? window.ITEM_CATALOG : {};
-    
-    // 2. カタログから、そのアイテムの「詳細データ」を探す
-    const master = catalog[item.item_id] || {};
-    
-    // 3. 【結合！】スプレッド構文で2つを1つにする
-    // master(下) + item(上) で、itemが優先されるように合体
-    const richItem = { ...master, ...item };
-    
-    // 4. ツールチップ描画用の変数にセット
-    window.currentHoverSlot = richItem; 
-};
-	row.onmouseleave = () => { window.currentHoverSlot = null; };
-    container.appendChild(row);
-});
+        const row = document.createElement('div');
+        row.className = "shop-item-row-div zukan-row";
+
+        // 画像パスが空の場合の予備（デフォルト画像）
+        //const imgSrc = item.image_path ? `/images/items/${item.image_name}.png` : '/images/default_icon.png';
+        const imgSrc = `${IMAGE_DOMAIN}item_assets/${item.image_name}.png`;
+
+        row.innerHTML = `
+            <img src="${imgSrc}" class="zukan-thumb" alt="icon">
+            <div style="width:72px; font-size:10px; color:#888; white-space:nowrap; flex-shrink:0;">ID:${item.item_id}</div>
+            <div style="flex-grow:1; font-weight:bold;">${item.display_name}</div>
+            <div style="font-size:10px; color:#666; width:80px; text-align:right;">${item.name}</div>
+        `;
+
+        row.onclick = () => console.log("🔍 クリックしたアイテム詳細:", item);
+
+        // 💡 マウスを乗せた瞬間に、薄いデータとカタログデータを合体させる！
+        row.onmouseenter = () => {
+            // 1. カタログが存在するか確認（エラー回避）
+            const catalog = (typeof window.ITEM_CATALOG !== 'undefined' && window.ITEM_CATALOG)
+                ? window.ITEM_CATALOG
+                : ((typeof ITEM_CATALOG !== 'undefined' && ITEM_CATALOG) ? ITEM_CATALOG : {});
+
+            // 2. カタログから、そのアイテムの「詳細データ」を探す
+            const lookupKey = item.item_id ?? item.id;
+            const master = (lookupKey !== undefined && lookupKey !== null)
+                ? (catalog[lookupKey] || catalog[String(lookupKey)] || {})
+                : {};
+
+            // 3. 【結合！】スプレッド構文で2つを1つにする
+            // master(下) + item(上) で、itemが優先されるように合体しつつ、空文字・undefinedは補完
+            const richItem = { ...master, ...item };
+            for (const [k, v] of Object.entries(master)) {
+                if (richItem[k] === undefined || richItem[k] === null || richItem[k] === '') {
+                    richItem[k] = v;
+                }
+            }
+
+            // 装備アイテムと判定できる場合は mainCategory を補完してショップと同じ詳細ポップを表示
+            const rawType = String(richItem.type || richItem.item_type || '').toLowerCase();
+            const rawCat = String(richItem.category || '').toLowerCase();
+            const rawName = String(richItem.name || richItem.image_name || '').toLowerCase();
+            const hasEquipStats = ['str', 'dex', 'int', 'luk', 'atk', 'matk', 'def', 'pdef', 'mdef']
+                .some(statKey => Number(richItem[statKey]) > 0);
+
+            const looksLikeEquip = (
+                ['equip', 'equipment', 'weapon', 'weapon1', 'armor', 'armor1', 'sword', 'shield', 'cape', 'ring', 'helmet', 'gloves', 'shoes'].includes(rawType) ||
+                ['equip', 'equipment', 'weapon', 'weapon1', 'armor', 'armor1', 'sword', 'shield', 'cape', 'ring', 'helmet', 'gloves', 'shoes'].includes(rawCat) ||
+                rawName.startsWith('sword_') ||
+                rawName.startsWith('shield_') ||
+                rawName.startsWith('ring_') ||
+                rawName.startsWith('cape_') ||
+                hasEquipStats
+            );
+
+            if (looksLikeEquip && !richItem.mainCategory && !master.mainCategory) {
+                richItem.mainCategory = 'EQUIP';
+            }
+
+            // 4. ツールチップ描画用の変数にセット
+            window.currentHoverSlot = richItem;
+        };
+
+        row.onmouseleave = () => { window.currentHoverSlot = null; };
+        container.appendChild(row);
+    });
 }
 
 // 💡 タブクリック時のイベント設定（一度だけ実行）
@@ -10696,8 +10729,14 @@ function createVendingItemHTML(item) {
     };
     const targetItemId = Number(idCheck.item_id || idCheck.data_item_id || idCheck.itemData_id || idCheck.raw_id || 0);
 
-    const dbDisplayName = (item.data && item.data.display_name) || item.display_name;
-    const dbImageName = (item.data && item.data.image_name) || item.image_name;
+    const dbDisplayName =
+        (item.data && item.data.display_name) ||
+        (item.itemData && item.itemData.display_name) ||
+        item.display_name;
+    const dbImageName =
+        (item.data && item.data.image_name) ||
+        (item.itemData && item.itemData.image_name) ||
+        item.image_name;
 
     let finalIconPath = "";
     if (item?.iconUrl && item.iconUrl !== "") {
@@ -10712,40 +10751,115 @@ function createVendingItemHTML(item) {
         finalIconPath = `${IMAGE_DOMAIN}item_assets/${fallbackType}${String(fallbackType).includes('.') ? '' : '.png'}`;
     }
 
-    let displayName = dbDisplayName || item.displayName || item.name || (item.data && item.data.name) || "不明なアイテム";
+    let displayName =
+        dbDisplayName ||
+        item.displayName ||
+        item.name ||
+        (item.data && item.data.name) ||
+        (item.itemData && item.itemData.name) ||
+        "不明なアイテム";
     if (targetItemId === 201) {
         displayName = dbDisplayName || "おいしいケーキ";
     }
 
-    let iconGlowStyle = ""; 
+    let iconGlowStyle = "";
+    let slotBoxStyle = "background: radial-gradient(circle, #f8fafc 0%, #e2e8f0 100%); border: 1px solid #cbd5e1; box-shadow: inset 0 1px 2px rgba(255,255,255,0.8);";
+
+    const rawTypeOrCat = String(
+        item.type ||
+        item.item_type ||
+        item.category ||
+        (item.data && (item.data.type || item.data.category)) ||
+        (item.itemData && (item.itemData.type || item.itemData.category)) ||
+        ''
+    ).toLowerCase();
+
     const isEquipment = (
-        item.type === 'sword' || item.type === 'shield' || ['sword', 'shield'].includes(item.item_type)
+        ['sword', 'shield', 'cape', 'mantle', 'ring', 'helmet', 'armor', 'gloves', 'shoes', 'equip', 'equipment', 'weapon'].includes(rawTypeOrCat) ||
+        Boolean(item.equipment_id || item.equipmentId || item.instanceId || (item.data && (item.data.equipment_id || item.data.equipmentId)))
     );
 
-    const currentAllStats = item.totalALLStats ?? (item.data && item.data.totalALLStats);
-    const currentFirstStats = item.totalFirstStats ?? (item.data && item.data.totalFirstStats);
+    const sources = [item, item.data, item.itemData, item.equipment].filter(Boolean);
+    const pickNum = (keys) => {
+        for (const src of sources) {
+            for (const k of keys) {
+                if (src[k] !== undefined && src[k] !== null && src[k] !== '') {
+                    const n = Number(src[k]);
+                    if (Number.isFinite(n)) return n;
+                }
+            }
+        }
+        return NaN;
+    };
 
-    if (isEquipment && currentAllStats !== undefined && currentFirstStats !== undefined) {
-        const bonus = currentAllStats - currentFirstStats;
-        let rankGlowColor = "";
-        let rankName = "";
+    const calcStatsTotal = (srcList) => {
+        const statKeys = ['str', 'dex', 'int', 'luk', 'maxHp', 'maxMp', 'atk', 'matk', 'def', 'pdef', 'mdef'];
+        return statKeys.reduce((sum, key) => {
+            let val = 0;
+            for (const src of srcList) {
+                if (src && src[key] !== undefined && src[key] !== null && src[key] !== '') {
+                    val = Number(src[key]) || 0;
+                    break;
+                }
+            }
+            if (key === 'maxHp' || key === 'maxMp') {
+                val = Math.floor(val / 10);
+            }
+            return sum + val;
+        }, 0);
+    };
+
+    let currentAllStats = pickNum(['totalALLStats', 'totalAllStats', 'total_all_stats']);
+    let currentFirstStats = pickNum(['totalFirstStats', 'total_first_stats']);
+
+    const computedCurrentStats = calcStatsTotal(sources);
+    if (!Number.isFinite(currentAllStats) || computedCurrentStats > 0) {
+        if (computedCurrentStats > 0) {
+            currentAllStats = computedCurrentStats;
+        }
+    }
+
+    if (!Number.isFinite(currentFirstStats)) {
+        const catalogEntry =
+            (typeof ITEM_CATALOG !== 'undefined' && ITEM_CATALOG && (ITEM_CATALOG[targetItemId] || ITEM_CATALOG[String(targetItemId)])) ||
+            null;
+        if (catalogEntry) {
+            currentFirstStats = calcStatsTotal([catalogEntry]);
+        } else if (Number.isFinite(currentAllStats)) {
+            currentFirstStats = currentAllStats;
+        }
+    }
+
+    if (isEquipment) {
+        const bonus = (Number.isFinite(currentAllStats) && Number.isFinite(currentFirstStats))
+            ? (Math.floor(currentAllStats) - Math.floor(currentFirstStats))
+            : 0;
+
+        let rankGlowColor = "#94a3b8";
+        let rankName = "(標準)";
+
         if (bonus >= 30)      { rankGlowColor = "#ef4444"; rankName = "(神級)"; }
         else if (bonus >= 25) { rankGlowColor = "#22c55e"; rankName = "(超伝説)"; }
         else if (bonus >= 20) { rankGlowColor = "#eab308"; rankName = "(極上)"; }
         else if (bonus >= 15) { rankGlowColor = "#a855f7"; rankName = "(伝説)"; }
         else if (bonus >= 10) { rankGlowColor = "#06b6d4"; rankName = "(希少)"; }
         else if (bonus >= 5)  { rankGlowColor = "#f97316"; rankName = "(良品)"; }
-        else if (bonus >= 0)  { rankGlowColor = "";        rankName = "(標準)"; }
-        else                  { rankGlowColor = "";        rankName = "(粗悪)"; }
+        else if (bonus >= 0)  { rankGlowColor = "#94a3b8"; rankName = "(標準)"; }
+        else                  { rankGlowColor = "#64748b"; rankName = "(粗悪)"; }
 
-        if (!displayName.includes("(")) displayName = `${displayName} <span style="font-size:10px; font-weight:bold; color:${rankGlowColor || '#64748b'};">${rankName}</span>`;
-        if (rankGlowColor) { iconGlowStyle = `filter: drop-shadow(0 0 4px ${rankGlowColor});`; }
+        const hasRankTag = /\((神級|超伝説|極上|伝説|希少|良品|標準|粗悪)\)/.test(displayName);
+        if (!hasRankTag) {
+            displayName = `${displayName} <span style="font-size:10px; font-weight:bold; color:${rankGlowColor};">${rankName}</span>`;
+        }
+
+        iconGlowStyle = `filter: drop-shadow(0 0 2px ${rankGlowColor}) drop-shadow(0 0 7px ${rankGlowColor}) drop-shadow(0 0 14px ${rankGlowColor});`;
+        slotBoxStyle = `background: radial-gradient(circle, #1e293b 0%, #0f172a 100%); border: 1px solid ${rankGlowColor}; box-shadow: 0 0 8px ${rankGlowColor}66, inset 0 0 8px ${rankGlowColor}33;`;
     } else {
         displayName = displayName.replace(/\(標準\)$/, "");
     }
 
     const rawPrice = Number(item.price || 0);
-    let priceColor = "#2563eb"; 
+    let priceColor = "#2563eb";
     if (rawPrice >= 1000000000) { priceColor = "#7c3aed"; }
     else if (rawPrice >= 100000000) { priceColor = "#9333ea"; }
     else if (rawPrice >= 10000000) { priceColor = "#dc2626"; }
@@ -10756,7 +10870,7 @@ function createVendingItemHTML(item) {
 
     return `
         <div style="display: flex; align-items: center; gap: 10px; flex: 1; pointer-events: none;">
-            <div style="width: 36px; height: 36px; min-width: 36px; display: flex; align-items: center; justify-content: center; background: radial-gradient(circle, #f8fafc 0%, #e2e8f0 100%); border: 1px solid #cbd5e1; border-radius: 6px; position: relative; overflow: hidden; box-shadow: inset 0 1px 2px rgba(255,255,255,0.8);">
+            <div style="width: 36px; height: 36px; min-width: 36px; display: flex; align-items: center; justify-content: center; ${slotBoxStyle} border-radius: 6px; position: relative; overflow: hidden;">
                 <img src="${finalIconPath}" 
                      onerror="this.onerror=null; this.src='assets/items/default.png';" 
                      style="max-width: 28px; max-height: 28px; object-fit: contain; image-rendering: pixelated; ${iconGlowStyle}">

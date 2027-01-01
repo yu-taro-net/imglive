@@ -2477,34 +2477,58 @@ registerMediaCreateForm({
 })();
 
 // ============================================================
-// 📰 ログイン画面タブ切り替え（ログイン / 今日の新聞）
+// 📰 ログイン画面タブ切り替え（ログイン / 今日の新聞 / ランキング）
 // ============================================================
 function switchLoginOverlayTab(tabName = 'login') {
-  const isNews = tabName === 'news';
+  const validTabs = ['login', 'news', 'ranking'];
+  const currentTab = validTabs.includes(tabName) ? tabName : 'login';
+
+  const isLogin = currentTab === 'login';
+  const isNews = currentTab === 'news';
+  const isRanking = currentTab === 'ranking';
 
   const loginBtn = document.getElementById('tab-btn-login');
   const newsBtn = document.getElementById('tab-btn-news');
+  const rankingBtn = document.getElementById('tab-btn-ranking');
+
   const loginPanel = document.getElementById('login-tab-panel-login');
   const newsPanel = document.getElementById('login-tab-panel-news');
+  const rankingPanel = document.getElementById('login-tab-panel-ranking');
+
   const descEl = document.getElementById('form-mode-desc');
   const dateEl = document.getElementById('ac-today-newspaper-date');
 
   if (loginBtn) {
-    loginBtn.classList.toggle('is-active', !isNews);
-    loginBtn.setAttribute('aria-selected', String(!isNews));
+    loginBtn.classList.toggle('is-active', isLogin);
+    loginBtn.setAttribute('aria-selected', String(isLogin));
   }
   if (newsBtn) {
     newsBtn.classList.toggle('is-active', isNews);
     newsBtn.setAttribute('aria-selected', String(isNews));
   }
+  if (rankingBtn) {
+    rankingBtn.classList.toggle('is-active', isRanking);
+    rankingBtn.setAttribute('aria-selected', String(isRanking));
+  }
+
   if (loginPanel) {
-    loginPanel.hidden = isNews;
+    loginPanel.hidden = !isLogin;
   }
   if (newsPanel) {
     newsPanel.hidden = !isNews;
   }
+  if (rankingPanel) {
+    rankingPanel.hidden = !isRanking;
+  }
+
   if (descEl) {
-    descEl.textContent = isNews ? "TODAY'S VILLAGE NEWSPAPER" : 'WELCOME TO THE VILLAGE GATE';
+    if (isNews) {
+      descEl.textContent = "TODAY'S VILLAGE NEWSPAPER";
+    } else if (isRanking) {
+      descEl.textContent = 'VILLAGE RANKING';
+    } else {
+      descEl.textContent = 'WELCOME TO THE VILLAGE GATE';
+    }
   }
 
   if (isNews && dateEl) {

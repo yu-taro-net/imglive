@@ -1514,6 +1514,122 @@ function registerWikiAndExternal(socket, ctx) {
                 errorMessage: "音楽一覧の取得に失敗しました",
             })
         );
+		
+		    socket.on("list_users", async (payload, callback) => {
+        try {
+            const keyword =
+                typeof payload?.keyword === "string" ? payload.keyword.trim() : "";
+
+            // オンライン中プレイヤーの socketId / userId を収集
+            const onlineUserIds = new Set();
+            const onlineUsernames = new Set();
+            if (players && typeof players === "object") {
+                Object.values(players).forEach((p) => {
+                    if (!p || typeof p !== "object") return;
+                    if (p.userId !== undefined && p.userId !== null) onlineUserIds.add(String(p.userId));
+                    if (p.user_id !== undefined && p.user_id !== null) onlineUserIds.add(String(p.user_id));
+                    if (p.id !== undefined && p.id !== null) onlineUserIds.add(String(p.id));
+                    if (typeof p.username === "string" && p.username) onlineUsernames.add(p.username);
+                    if (typeof p.name === "string" && p.name) onlineUsernames.add(p.name);
+                });
+            }
+
+            let rows = [];
+            try {
+                const sql = `
+                    SELECT *
+                    FROM users
+                    ORDER BY id DESC
+                    LIMIT 200
+                `;
+                const [dbRows] = await pool.query(sql);
+                rows = Array.isArray(dbRows) ? dbRows : [];
+            } catch (dbErr) {
+                console.warn("[SERVER] list_users DB query fallback:", dbErr?.message || dbErr);
+                rows = [];
+            }
+
+            let users = rows.map((row, idx) => {
+                const rawId = row.user_id ?? row.id ?? (idx + 1);
+                const idStr = String(rawId);
+                const uname = row.username || row.user_name || row.name || "";
+                const isOnlineFlag =
+                    Number(row.is_online) === 1 ||
+                    row.online === true ||
+                    onlineUserIds.has(idStr) ||
+                    (uname && onlineUsernames.has(uname));
+
+                return {
+                    ...row,
+                    id: row.id ?? idx + 1,
+                    user_id: rawId,
+                    username: uname || "（名称未設定）",
+                    is_online: isOnlineFlag ? 1 : 0,
+                    last_login: row.last_login ?? row.last_access_time ?? row.updated_at ?? row.created_at ?? null,
+                    fame: row.fame ?? row.pt ?? row.user_popularity ?? 0,
+                };
+            });
+
+            // DBが空、またはテーブル未作成の場合のフォールバック（接続中プレイヤー一覧）
+            if (users.length === 0 && players && typeof players === "object") {
+                const seen = new Set();
+                users = Object.entries(players)
+                    .map(([sockId, p], idx) => {
+                        if (!p || typeof p !== "object") return null;
+                        const uid = p.userId ?? p.user_id ?? p.id ?? sockId;
+                        const key = String(uid);
+                        if (seen.has(key)) return null;
+                        seen.add(key);
+                        return {
+                            id: idx + 1,
+                            user_id: uid,
+                            username: p.username || p.name || `プレイヤー_${idx + 1}`,
+                            is_online: 1,
+                            rank: p.rank || "オンライン",
+                            last_login: new Date().toISOString(),
+                            fame: p.fame ?? p.pt ?? 0,
+                        };
+                    })
+                    .filter(Boolean);
+            }
+
+            if (keyword) {
+                const q = keyword.toLowerCase();
+                users = users.filter((u) => {
+                    const hay = [
+                        u.id,
+                        u.user_id,
+                        u.username,
+                        u.name,
+                        u.game_linked_wiki_id,
+                        u.game_linked_wiki_name,
+                        u.rank,
+                        Number(u.is_online) === 1 ? "オンライン" : "オフライン",
+                    ]
+                        .filter(Boolean)
+                        .join(" ")
+                        .toLowerCase();
+                    return hay.includes(q);
+                });
+            }
+
+            const response = { ok: true, users };
+            if (typeof callback === "function") {
+                callback(response);
+            } else {
+                socket.emit("list_users_result", response);
+            }
+        } catch (err) {
+            console.error("[SERVER] list_users エラー:", err);
+            const errResponse = { ok: false, message: "ユーザ一覧の取得に失敗しました" };
+            if (typeof callback === "function") {
+                callback(errResponse);
+            } else {
+                socket.emit("list_users_result", errResponse);
+            }
+        }
+    });
+
     }
 }
 
